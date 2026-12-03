@@ -208,6 +208,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
         definition: (payload) => ipcRenderer.invoke('lsp:definition', payload),
     },
 
+    testbay: {
+        call: (name, args = {}) => ipcRenderer.invoke('testbay:call', { name, args }),
+        status: () => ipcRenderer.invoke('testbay:status'),
+        stop: () => ipcRenderer.invoke('testbay:stop'),
+    },
+
     python: {
         checkEnv: () => ipcRenderer.invoke('python:check-env'),
         run: (payload) => ipcRenderer.invoke('python:run', payload),

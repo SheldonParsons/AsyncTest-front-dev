@@ -68,6 +68,11 @@ const routes = [
     name: 'generator',
     component: () => import('@/views/generator/index.vue')
   },
+  {
+    path: '/testbay',
+    name: 'testbay',
+    component: () => import('@/views/electron_views/testbay/index.vue')
+  },
   ...vibeRoutes] : []),
   {
     path: '/login',

@@ -14,6 +14,7 @@ import { initReportMain } from './generator/reportMain.node.js';
 import { initProjectFilesMain } from './projectFiles.node.js';
 import { initLspMain, cleanupLsp } from './lsp/pyrightServer.js';
 import { initPythonRunnerMain, cleanupPythonRunner } from './pythonRunner.js';
+import { initTestbayMain, cleanupTestbay } from './testbay/testbayMain.node.js';
 import { initVibeAgentMain } from './vibeAgent/ipcMain.node.js';
 import {
   handleMindMcpRendererProgress,
@@ -675,6 +676,7 @@ app.whenReady().then(async () => {
   initProjectFilesMain();
   initLspMain();
   initPythonRunnerMain();
+  initTestbayMain();
   vibeAgentMain = initVibeAgentMain({
     windowManager,
     isDevelopment: isDevelopmentRuntime,
@@ -727,6 +729,7 @@ app.on('activate', () => {
 app.on('before-quit', (event) => {
   cleanupLsp();
   cleanupPythonRunner();
+  cleanupTestbay();
   if (isQuitApproved || isQuittingForUpdate()) {
     if (!vibeAgentCleanupComplete && vibeAgentMain) {
       event.preventDefault();

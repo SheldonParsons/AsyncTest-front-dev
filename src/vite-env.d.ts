@@ -57,6 +57,27 @@ export interface IElectronAPI {
       connection?: Record<string, unknown>;
     }>;
   },
+  testbay?: {
+    call: (name: string, args?: Record<string, unknown>) => Promise<{
+      ok: boolean;
+      data: any;
+      error: { code: string; message: string } | null;
+    }>;
+    status: () => Promise<{
+      running: boolean;
+      pid: number | null;
+      initialized: boolean;
+      mode: string;
+      command: string;
+      args: string[];
+      cwd: string;
+      targetExists: boolean;
+      pending: number;
+      lastError: string | null;
+      stderrTail: string[];
+    }>;
+    stop: () => Promise<{ stopped: boolean }>;
+  },
   mindClipboard?: {
     writeNodeClipboard: (payload: { text: string; payload: string }) => Promise<boolean>;
     readNodeClipboard: () => Promise<string | null>;
