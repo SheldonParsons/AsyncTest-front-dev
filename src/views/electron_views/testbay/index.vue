@@ -2,10 +2,10 @@
   <div class="tb-skeleton">
     <header class="tb-titlebar">
       <div class="tb-brand">
-        <span class="tb-mark" aria-hidden="true">A</span>
+        <img class="tb-mark" src="/logo/testbay_full.png" alt="" aria-hidden="true" />
         <div class="tb-brand-text">
           <strong>掌测舱</strong>
-          <small>Android 设备调试</small>
+          <small>移动端模拟工具</small>
         </div>
       </div>
       <span class="tb-badge" :class="statusClass">{{ badgeText }}</span>
@@ -125,7 +125,7 @@ onMounted(loadStatus);
 .tb-skeleton { min-height: 100vh; display: flex; flex-direction: column; background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif; color: #1f2937; }
 .tb-titlebar { height: 44px; flex: 0 0 44px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; background: #ffffff; border-bottom: 1px solid #e5e7eb; }
 .tb-brand { display: flex; align-items: center; gap: 10px; }
-.tb-mark { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; background: #10b981; color: #fff; font-weight: 800; font-size: 14px; }
+.tb-mark { display: block; width: 22px; height: 22px; object-fit: contain; }
 .tb-brand-text { display: flex; align-items: baseline; gap: 8px; }
 .tb-brand-text strong { font-size: 13px; font-weight: 600; }
 .tb-brand-text small { font-size: 10px; color: #6b7280; }
