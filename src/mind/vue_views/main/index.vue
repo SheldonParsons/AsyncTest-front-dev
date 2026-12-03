@@ -1,196 +1,5 @@
 <template>
   <div class="main-layout">
-    <div v-if="showSearchPanel" class="search-panel-shell" @pointerdown.stop @mousedown.stop @click.stop>
-      <aside class="search-panel">
-        <div class="search-panel-header">
-          <button class="search-panel-tab" :class="{ 'is-active': searchPanelTab === 'text' }" type="button"
-            @click="searchPanelTab = 'text'">
-            文本
-          </button>
-          <button class="search-panel-tab" :class="{ 'is-active': searchPanelTab === 'mark' }" type="button"
-            @click="searchPanelTab = 'mark'">
-            标记
-          </button>
-        </div>
-        <div class="search-panel-body">
-          <div v-if="searchPanelTab === 'text'" class="search-pane">
-            <section class="search-query-card">
-              <input id="mind-search-text-input" v-model="searchTextQuery" class="search-query-input" type="text"
-                placeholder="查找内容" autocomplete="off" spellcheck="false" @keydown.stop />
-              <input v-model="searchReplaceText" class="search-query-input" type="text" placeholder="替换为"
-                autocomplete="off" spellcheck="false" @keydown.stop />
-              <div class="search-action-row">
-                <button class="search-action-button" type="button" :disabled="!canReplaceSelectedSearchResult"
-                  @click="replaceSelectedSearchResult">
-                  替换
-                </button>
-                <button class="search-action-button" type="button" :disabled="!canReplaceAllSearchResults"
-                  @click="replaceAllSearchResults">
-                  全部替换
-                </button>
-              </div>
-            </section>
-
-            <div class="search-results-meta">
-              <div class="search-results-meta-main">
-                <span v-if="searchTextResultCountLabel" class="search-results-count">{{ searchTextResultCountLabel }}</span>
-              </div>
-              <div class="search-results-actions">
-                <div ref="searchExportDropdownRef" class="search-export-dropdown"
-                  :class="{ 'is-open': searchExportDropdownOpen }">
-                  <button class="search-export-trigger" type="button" :disabled="isExportingSearchResults"
-                    @click.stop="toggleSearchExportDropdown">
-                    <span class="search-export-trigger-label">格式</span>
-                    <span class="search-export-trigger-value">{{ currentSearchExportFormatOption.label }}</span>
-                    <span class="search-export-trigger-caret" aria-hidden="true"></span>
-                  </button>
-                  <transition name="search-export-menu">
-                    <div v-if="searchExportDropdownOpen" class="search-export-menu" @click.stop>
-                      <button v-for="option in SEARCH_EXPORT_FORMAT_OPTIONS" :key="option.value"
-                        class="search-export-option" :class="{ 'is-active': searchExportFormat === option.value }"
-                        type="button" @click.stop="selectSearchExportFormat(option.value)">
-                        <span class="search-export-option-title">{{ option.label }}</span>
-                        <span class="search-export-option-check" aria-hidden="true">{{ searchExportFormat === option.value ? '✓' :
-                          '' }}</span>
-                      </button>
-                    </div>
-                  </transition>
-                </div>
-                <button class="search-action-button search-export-button" type="button"
-                  :disabled="!canExportCurrentSearchResults" @click="exportCurrentSearchResults">
-                  {{ isExportingSearchResults ? '导出中...' : '导出' }}
-                </button>
-              </div>
-            </div>
-
-            <div v-if="searchTextResults.length" class="search-result-shell">
-              <div ref="searchResultScrollRef" class="search-result-list-shell" @scroll.passive="updateSearchResultScrollMetrics">
-                <div class="search-result-list">
-                  <button v-for="(result, index) in searchTextResults" :key="result.nodeId" class="search-result-item"
-                    :class="{ 'is-active': selectedSearchResultNodeId === result.nodeId }" type="button"
-                    @click="onSearchTextResultClick(result.nodeId)">
-                    <span class="search-result-order">{{ index + 1 }}</span>
-                    <span class="search-result-text" :data-empty="result.singleLineText ? 'false' : 'true'">{{
-                      result.singleLineText }}</span>
-                  </button>
-                </div>
-              </div>
-              <div ref="searchResultHorizontalScrollbarRef" v-show="searchResultScrollMetrics.showHorizontal"
-                class="search-panel-scrollbar search-panel-scrollbar-x"
-                @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('horizontal', $event)">
-                <div class="search-panel-scrollbar-thumb"
-                  :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'horizontal', 'is-disabled': !searchResultScrollMetrics.horizontalScrollable }"
-                  :style="{
-                    width: `${searchResultScrollMetrics.horizontalThumbSize}px`,
-                    transform: `translateX(${searchResultScrollMetrics.horizontalThumbOffset}px)`,
-                  }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('horizontal', $event)" />
-              </div>
-              <div ref="searchResultVerticalScrollbarRef" v-show="searchResultScrollMetrics.showVertical"
-                class="search-panel-scrollbar search-panel-scrollbar-y"
-                @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('vertical', $event)">
-                <div class="search-panel-scrollbar-thumb"
-                  :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'vertical', 'is-disabled': !searchResultScrollMetrics.verticalScrollable }"
-                  :style="{
-                    height: `${searchResultScrollMetrics.verticalThumbSize}px`,
-                    transform: `translateY(${searchResultScrollMetrics.verticalThumbOffset}px)`,
-                  }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('vertical', $event)" />
-              </div>
-            </div>
-
-            <div v-else-if="searchTextEmptyState" class="search-empty-state">
-              {{ searchTextEmptyState }}
-            </div>
-          </div>
-
-          <div v-else class="search-pane">
-            <div class="search-marker-groups">
-              <section v-for="group in markerPanelGroups" :key="group.key" class="marker-group">
-                <h3 class="marker-group-title">{{ group.label }}</h3>
-                <div class="marker-grid">
-                  <button v-for="marker in group.items" :key="marker.key" class="marker-tile search-marker-tile"
-                    :class="{ 'is-selected': searchMarkerKeys.includes(marker.key) }" type="button" :title="marker.name"
-                    @click="onSearchMarkerTileClick(marker.key)">
-                    <img class="marker-tile-icon" :src="marker.src" :alt="marker.name" />
-                  </button>
-                </div>
-              </section>
-            </div>
-
-            <div class="search-results-meta">
-              <div class="search-results-meta-main">
-                <span v-if="searchMarkerResultCountLabel" class="search-results-count">{{ searchMarkerResultCountLabel }}</span>
-                <span v-if="selectedSearchMarkerSummary" class="search-results-chip">{{ selectedSearchMarkerSummary }}</span>
-              </div>
-              <div class="search-results-actions">
-                <div ref="searchExportDropdownRef" class="search-export-dropdown"
-                  :class="{ 'is-open': searchExportDropdownOpen }">
-                  <button class="search-export-trigger" type="button" :disabled="isExportingSearchResults"
-                    @click.stop="toggleSearchExportDropdown">
-                    <span class="search-export-trigger-label">格式</span>
-                    <span class="search-export-trigger-value">{{ currentSearchExportFormatOption.label }}</span>
-                    <span class="search-export-trigger-caret" aria-hidden="true"></span>
-                  </button>
-                  <transition name="search-export-menu">
-                    <div v-if="searchExportDropdownOpen" class="search-export-menu" @click.stop>
-                      <button v-for="option in SEARCH_EXPORT_FORMAT_OPTIONS" :key="option.value"
-                        class="search-export-option" :class="{ 'is-active': searchExportFormat === option.value }"
-                        type="button" @click.stop="selectSearchExportFormat(option.value)">
-                        <span class="search-export-option-title">{{ option.label }}</span>
-                        <span class="search-export-option-check" aria-hidden="true">{{ searchExportFormat === option.value ? '✓' :
-                          '' }}</span>
-                      </button>
-                    </div>
-                  </transition>
-                </div>
-                <button class="search-action-button search-export-button" type="button"
-                  :disabled="!canExportCurrentSearchResults" @click="exportCurrentSearchResults">
-                  {{ isExportingSearchResults ? '导出中...' : '导出' }}
-                </button>
-              </div>
-            </div>
-
-            <div v-if="searchMarkerResults.length" class="search-result-shell">
-              <div ref="searchResultScrollRef" class="search-result-list-shell" @scroll.passive="updateSearchResultScrollMetrics">
-                <div class="search-result-list">
-                  <button v-for="(result, index) in searchMarkerResults" :key="result.nodeId" class="search-result-item"
-                    :class="{ 'is-active': primarySelectedNodeId === result.nodeId }" type="button"
-                    @click="focusSearchResultNode(result.nodeId)">
-                    <span class="search-result-order">{{ index + 1 }}</span>
-                    <span class="search-result-text" :data-empty="result.singleLineText ? 'false' : 'true'">{{
-                      result.singleLineText }}</span>
-                  </button>
-                </div>
-              </div>
-              <div ref="searchResultHorizontalScrollbarRef" v-show="searchResultScrollMetrics.showHorizontal"
-                class="search-panel-scrollbar search-panel-scrollbar-x"
-                @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('horizontal', $event)">
-                <div class="search-panel-scrollbar-thumb"
-                  :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'horizontal', 'is-disabled': !searchResultScrollMetrics.horizontalScrollable }"
-                  :style="{
-                    width: `${searchResultScrollMetrics.horizontalThumbSize}px`,
-                    transform: `translateX(${searchResultScrollMetrics.horizontalThumbOffset}px)`,
-                  }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('horizontal', $event)" />
-              </div>
-              <div ref="searchResultVerticalScrollbarRef" v-show="searchResultScrollMetrics.showVertical"
-                class="search-panel-scrollbar search-panel-scrollbar-y"
-                @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('vertical', $event)">
-                <div class="search-panel-scrollbar-thumb"
-                  :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'vertical', 'is-disabled': !searchResultScrollMetrics.verticalScrollable }"
-                  :style="{
-                    height: `${searchResultScrollMetrics.verticalThumbSize}px`,
-                    transform: `translateY(${searchResultScrollMetrics.verticalThumbOffset}px)`,
-                  }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('vertical', $event)" />
-              </div>
-            </div>
-
-            <div v-else-if="searchMarkerEmptyState" class="search-empty-state">
-              {{ searchMarkerEmptyState }}
-            </div>
-          </div>
-        </div>
-      </aside>
-    </div>
-
     <div class="main-container" ref="viewportRef" tabindex="0">
       <MindAgentControlBar
         :visible="mindAgentControlVisible"
@@ -248,147 +57,402 @@
           }" @mousedown.stop.prevent="onScrollbarMouseDown('y', $event)" />
         </div>
       </div>
+
+      <MindMinimap
+        :visible="!!showMinimap"
+        :doc="props.doc"
+        :world-boxes="worldBoxes"
+        :layout-bounds="layoutBounds"
+        :camera="camera"
+        :viewport-w="viewportW"
+        :viewport-h="viewportH"
+        :revision="contentRevision"
+        :shift-left="!!showFormatPanel"
+        @navigate="onMinimapNavigate"
+        @navigate-end="onMinimapNavigateEnd"
+      />
     </div>
 
-    <div v-if="showFormatPanel" class="format-panel-shell" @pointerdown.stop @mousedown.stop @click.stop>
-      <aside class="format-panel">
-        <div class="format-panel-header">
-          <button class="format-panel-tab" :class="{ 'is-active': formatPanelTab === 'style' }" type="button"
-            @click="formatPanelTab = 'style'">
-            样式
-          </button>
-          <button class="format-panel-tab" :class="{ 'is-active': formatPanelTab === 'mark' }" type="button"
-            @click="formatPanelTab = 'mark'">
-            标记
-          </button>
-          <button class="format-panel-tab" :class="{ 'is-active': formatPanelTab === 'theme' }" type="button"
-            @click="formatPanelTab = 'theme'">
-            主题
-          </button>
-        </div>
-        <div class="format-panel-body" :class="{ 'is-disabled': !hasSelectedNodes }">
-          <div v-if="formatPanelTab === 'style'" class="style-panel" @pointerdown.prevent @mousedown.prevent>
-            <section class="style-section">
-              <div class="style-section-header">
-                <h3 class="style-section-title">形状</h3>
-              </div>
+    <transition name="mind-drawer-left">
+      <div v-if="showSearchPanel" class="search-panel-shell" @pointerdown.stop @mousedown.stop @click.stop>
+        <aside class="search-panel" aria-label="搜索与筛选面板">
+          <header class="drawer-header">
+            <div class="drawer-segmented" role="tablist" aria-label="搜索模式">
+              <button class="drawer-segment-btn" :class="{ 'is-active': searchPanelTab === 'text' }" type="button"
+                role="tab" :aria-selected="searchPanelTab === 'text'" @click="searchPanelTab = 'text'">
+                文本
+              </button>
+              <button class="drawer-segment-btn" :class="{ 'is-active': searchPanelTab === 'mark' }" type="button"
+                role="tab" :aria-selected="searchPanelTab === 'mark'" @click="searchPanelTab = 'mark'">
+                标记
+                <span v-if="searchMarkerKeys.length" class="drawer-segment-badge">{{ searchMarkerKeys.length }}</span>
+              </button>
+            </div>
+            <button class="drawer-close-btn" type="button" aria-label="关闭搜索面板" title="关闭搜索面板"
+              @click="emit('toggleSearchPanel')">
+              <X :size="14" :stroke-width="2" />
+            </button>
+          </header>
 
-              <div class="style-control-block">
-                <div class="style-control-labels">
-                  <span class="style-control-title">填充</span>
-                </div>
-                <div class="style-preview-grid style-preview-grid--fill">
-                  <button v-for="option in styleFillOptions" :key="option.key" class="style-preview-card"
-                    :class="{ 'is-selected': selectedFillPresetKey === option.key }" type="button" :title="option.label"
-                    @click="onFillPresetSelect(option.key)">
-                    <span class="style-preview-card-art" v-html="option.previewSvg" />
-                    <span class="style-preview-card-copy">
-                      <span class="style-preview-card-title">{{ option.label }}</span>
-                      <span class="style-preview-card-subtitle">{{ option.caption }}</span>
-                    </span>
+          <div class="search-panel-body">
+            <div v-if="searchPanelTab === 'text'" class="search-pane">
+              <section class="search-composer">
+                <div class="search-input-field">
+                  <Search class="search-input-icon" :size="14" :stroke-width="2" />
+                  <input id="mind-search-text-input" v-model="searchTextQuery" class="search-input-control" type="text"
+                    placeholder="查找节点内容..." autocomplete="off" spellcheck="false"
+                    @keydown.stop
+                    @keydown.enter.exact.prevent="stepSearchTextResult(1)"
+                    @keydown.shift.enter.prevent="stepSearchTextResult(-1)" />
+                  <button v-if="searchTextQuery" class="search-input-clear" type="button" aria-label="清空查找关键词"
+                    @click="clearSearchTextQuery">
+                    <X :size="12" :stroke-width="2.2" />
+                  </button>
+                  <button class="search-replace-toggle" :class="{ 'is-open': showReplaceControls }" type="button"
+                    aria-label="展开或收起替换" title="替换" @click="showReplaceControls = !showReplaceControls">
+                    <Replace :size="13" :stroke-width="1.9" />
                   </button>
                 </div>
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">填充颜色</span>
-                  <ColorSwatchPickerRoot :model-value="selectedFillColor" as-child orientation="horizontal"
-                    :highlight-on-hover="true" @update:model-value="onFillColorSelect">
-                    <div class="style-color-picker">
-                      <ColorSwatchPickerItem v-for="color in styleFillColorSwatches" :key="`fill-${color}`"
-                        :value="color" as-child>
-                        <button class="style-color-item" type="button">
-                          <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
-                          <ColorSwatchPickerItemIndicator as-child>
-                            <span class="style-color-indicator">✓</span>
-                          </ColorSwatchPickerItemIndicator>
-                        </button>
-                      </ColorSwatchPickerItem>
+
+                <transition name="search-replace-expand">
+                  <div v-if="showReplaceControls" class="search-replace-drawer">
+                    <div class="search-input-field search-input-field--replace">
+                      <Replace class="search-input-icon" :size="13" :stroke-width="1.9" />
+                      <input v-model="searchReplaceText" class="search-input-control" type="text"
+                        placeholder="替换为..." autocomplete="off" spellcheck="false" @keydown.stop />
+                      <button v-if="searchReplaceText" class="search-input-clear" type="button" aria-label="清空替换内容"
+                        @click="searchReplaceText = ''">
+                        <X :size="12" :stroke-width="2.2" />
+                      </button>
                     </div>
-                  </ColorSwatchPickerRoot>
+                    <div class="search-replace-actions">
+                      <button class="search-pill-btn" type="button" :disabled="!canReplaceSelectedSearchResult"
+                        @click="replaceSelectedSearchResult">
+                        替换当前
+                      </button>
+                      <button class="search-pill-btn search-pill-btn--dark" type="button" :disabled="!canReplaceAllSearchResults"
+                        @click="replaceAllSearchResults">
+                        全部替换
+                      </button>
+                    </div>
+                  </div>
+                </transition>
+              </section>
+
+              <div v-if="searchTextResultCountLabel" class="search-status-bar">
+                <span class="search-status-count">{{ searchTextResultCountLabel }}</span>
+                <div v-if="searchTextResults.length" class="search-step-group">
+                  <button class="search-step-btn" type="button" aria-label="上一个结果" title="上一个 (Shift+Enter)"
+                    @click="stepSearchTextResult(-1)">
+                    <ChevronUp :size="13" :stroke-width="2" />
+                  </button>
+                  <button class="search-step-btn" type="button" aria-label="下一个结果" title="下一个 (Enter)"
+                    @click="stepSearchTextResult(1)">
+                    <ChevronDown :size="13" :stroke-width="2" />
+                  </button>
                 </div>
               </div>
 
-              <div class="style-control-block">
-                <div class="style-control-labels">
-                  <span class="style-control-title">边框</span>
+              <div v-if="searchTextResults.length" class="search-result-shell">
+                <div ref="searchResultScrollRef" class="search-result-list-shell" @scroll.passive="updateSearchResultScrollMetrics">
+                  <div class="search-result-list">
+                    <button v-for="(result, index) in searchTextResults" :key="result.nodeId" class="search-result-item"
+                      :class="{ 'is-active': selectedSearchResultNodeId === result.nodeId }" type="button"
+                      @click="onSearchTextResultClick(result.nodeId)">
+                      <span class="search-result-order">{{ String(index + 1).padStart(2, '0') }}</span>
+                      <span class="search-result-text" :data-empty="result.singleLineText ? 'false' : 'true'">
+                        <template v-for="(seg, segIdx) in splitSearchHighlightSegments(result.singleLineText)" :key="segIdx">
+                          <mark v-if="seg.match" class="search-result-mark">{{ seg.text }}</mark>
+                          <template v-else>{{ seg.text }}</template>
+                        </template>
+                      </span>
+                    </button>
+                  </div>
                 </div>
-                <div class="style-preview-grid style-preview-grid--border">
-                  <button v-for="option in styleBorderOptions" :key="option.key" class="style-preview-card"
-                    :class="{ 'is-selected': selectedBorderPresetKey === option.key }" type="button"
-                    :title="option.label" @click="onBorderPresetSelect(option.key)">
-                    <span class="style-preview-card-art" v-html="option.previewSvg" />
-                    <span class="style-preview-card-copy">
-                      <span class="style-preview-card-title">{{ option.label }}</span>
-                      <span class="style-preview-card-subtitle">{{ option.caption }}</span>
-                    </span>
+                <div ref="searchResultHorizontalScrollbarRef" v-show="searchResultScrollMetrics.showHorizontal"
+                  class="search-panel-scrollbar search-panel-scrollbar-x"
+                  @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('horizontal', $event)">
+                  <div class="search-panel-scrollbar-thumb"
+                    :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'horizontal', 'is-disabled': !searchResultScrollMetrics.horizontalScrollable }"
+                    :style="{
+                      width: `${searchResultScrollMetrics.horizontalThumbSize}px`,
+                      transform: `translateX(${searchResultScrollMetrics.horizontalThumbOffset}px)`,
+                    }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('horizontal', $event)" />
+                </div>
+                <div ref="searchResultVerticalScrollbarRef" v-show="searchResultScrollMetrics.showVertical"
+                  class="search-panel-scrollbar search-panel-scrollbar-y"
+                  @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('vertical', $event)">
+                  <div class="search-panel-scrollbar-thumb"
+                    :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'vertical', 'is-disabled': !searchResultScrollMetrics.verticalScrollable }"
+                    :style="{
+                      height: `${searchResultScrollMetrics.verticalThumbSize}px`,
+                      transform: `translateY(${searchResultScrollMetrics.verticalThumbOffset}px)`,
+                    }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('vertical', $event)" />
+                </div>
+              </div>
+
+              <div v-else-if="searchTextEmptyState" class="search-empty-state">
+                <span class="search-empty-icon">
+                  <Search :size="16" :stroke-width="1.8" />
+                </span>
+                <p class="search-empty-title">{{ searchTextEmptyState }}</p>
+                <button class="search-empty-action" type="button" @click="clearSearchTextQuery">清空关键词</button>
+              </div>
+
+              <div v-else class="search-idle-state">
+                <span class="search-empty-icon">
+                  <Search :size="16" :stroke-width="1.8" />
+                </span>
+                <p class="search-empty-title">快速定位画布节点</p>
+                <p class="search-empty-desc">输入关键词查找，支持 Enter 逐项跳转、批量替换与导出匹配分支</p>
+              </div>
+            </div>
+
+            <div v-else class="search-pane">
+              <div class="search-marker-groups">
+                <section v-for="group in markerPanelGroups" :key="group.key" class="marker-group">
+                  <h3 class="marker-group-title">{{ group.label }}</h3>
+                  <div class="marker-grid">
+                    <button v-for="marker in group.items" :key="marker.key" class="marker-tile search-marker-tile"
+                      :class="{ 'is-selected': searchMarkerKeys.includes(marker.key) }" type="button" :title="marker.name"
+                      @click="onSearchMarkerTileClick(marker.key)">
+                      <img class="marker-tile-icon" :src="marker.src" :alt="marker.name" />
+                    </button>
+                  </div>
+                </section>
+              </div>
+
+              <div v-if="searchMarkerKeys.length" class="search-status-bar">
+                <div class="search-status-main">
+                  <span v-if="searchMarkerResultCountLabel" class="search-status-count">{{ searchMarkerResultCountLabel }}</span>
+                  <span v-if="selectedSearchMarkerSummary" class="search-results-chip">{{ selectedSearchMarkerSummary }}</span>
+                </div>
+                <button class="search-clear-link" type="button" @click="clearSearchMarkerKeys">清空</button>
+              </div>
+
+              <div v-if="searchMarkerResults.length" class="search-result-shell">
+                <div ref="searchResultScrollRef" class="search-result-list-shell" @scroll.passive="updateSearchResultScrollMetrics">
+                  <div class="search-result-list">
+                    <button v-for="(result, index) in searchMarkerResults" :key="result.nodeId" class="search-result-item"
+                      :class="{ 'is-active': primarySelectedNodeId === result.nodeId }" type="button"
+                      @click="focusSearchResultNode(result.nodeId)">
+                      <span class="search-result-order">{{ String(index + 1).padStart(2, '0') }}</span>
+                      <span class="search-result-text" :data-empty="result.singleLineText ? 'false' : 'true'">{{
+                        result.singleLineText }}</span>
+                    </button>
+                  </div>
+                </div>
+                <div ref="searchResultHorizontalScrollbarRef" v-show="searchResultScrollMetrics.showHorizontal"
+                  class="search-panel-scrollbar search-panel-scrollbar-x"
+                  @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('horizontal', $event)">
+                  <div class="search-panel-scrollbar-thumb"
+                    :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'horizontal', 'is-disabled': !searchResultScrollMetrics.horizontalScrollable }"
+                    :style="{
+                      width: `${searchResultScrollMetrics.horizontalThumbSize}px`,
+                      transform: `translateX(${searchResultScrollMetrics.horizontalThumbOffset}px)`,
+                    }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('horizontal', $event)" />
+                </div>
+                <div ref="searchResultVerticalScrollbarRef" v-show="searchResultScrollMetrics.showVertical"
+                  class="search-panel-scrollbar search-panel-scrollbar-y"
+                  @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('vertical', $event)">
+                  <div class="search-panel-scrollbar-thumb"
+                    :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'vertical', 'is-disabled': !searchResultScrollMetrics.verticalScrollable }"
+                    :style="{
+                      height: `${searchResultScrollMetrics.verticalThumbSize}px`,
+                      transform: `translateY(${searchResultScrollMetrics.verticalThumbOffset}px)`,
+                    }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('vertical', $event)" />
+                </div>
+              </div>
+
+              <div v-else-if="searchMarkerEmptyState" class="search-empty-state">
+                <span class="search-empty-icon">
+                  <Tag :size="15" :stroke-width="1.8" />
+                </span>
+                <p class="search-empty-title">{{ searchMarkerEmptyState }}</p>
+                <button class="search-empty-action" type="button" @click="clearSearchMarkerKeys">清除标记筛选</button>
+              </div>
+
+              <div v-else class="search-idle-state search-idle-state--compact">
+                <p class="search-empty-desc">点击上方标记筛选对应节点，支持多选组合</p>
+              </div>
+            </div>
+          </div>
+
+          <footer class="search-panel-footer">
+            <div ref="searchExportDropdownRef" class="search-export-dropdown"
+              :class="{ 'is-open': searchExportDropdownOpen }">
+              <button class="search-export-trigger" type="button" :disabled="isExportingSearchResults"
+                @click.stop="toggleSearchExportDropdown">
+                <span class="search-export-trigger-value">{{ currentSearchExportFormatOption.label }}</span>
+                <ChevronUp class="search-export-trigger-chevron" :size="13" :stroke-width="2" />
+              </button>
+              <transition name="search-export-menu">
+                <div v-if="searchExportDropdownOpen" class="search-export-menu" @click.stop>
+                  <button v-for="option in SEARCH_EXPORT_FORMAT_OPTIONS" :key="option.value"
+                    class="search-export-option" :class="{ 'is-active': searchExportFormat === option.value }"
+                    type="button" @click.stop="selectSearchExportFormat(option.value)">
+                    <span class="search-export-option-title">{{ option.label }}</span>
+                    <Check v-if="searchExportFormat === option.value" class="search-export-option-check" :size="13" :stroke-width="2.4" />
                   </button>
                 </div>
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">边框颜色</span>
-                  <ColorSwatchPickerRoot :model-value="selectedBorderColor" as-child orientation="horizontal"
-                    :highlight-on-hover="true" @update:model-value="onBorderColorSelect">
-                    <div class="style-color-picker">
-                      <ColorSwatchPickerItem v-for="color in styleOutlineColorSwatches" :key="`border-${color}`"
-                        :value="color" as-child>
-                        <button class="style-color-item" type="button">
-                          <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
-                          <ColorSwatchPickerItemIndicator as-child>
-                            <span class="style-color-indicator">✓</span>
-                          </ColorSwatchPickerItemIndicator>
-                        </button>
-                      </ColorSwatchPickerItem>
-                    </div>
-                  </ColorSwatchPickerRoot>
+              </transition>
+            </div>
+            <button class="search-export-submit" type="button"
+              :disabled="!canExportCurrentSearchResults" @click="exportCurrentSearchResults">
+              <Download :size="13" :stroke-width="2" />
+              <span>{{ isExportingSearchResults ? '导出中...' : '导出筛选结果' }}</span>
+            </button>
+          </footer>
+        </aside>
+      </div>
+    </transition>
+
+    <transition name="mind-drawer-right">
+      <div v-if="showFormatPanel" class="format-panel-shell" @pointerdown.stop @mousedown.stop @click.stop>
+        <aside class="format-panel" aria-label="格式与样式检查器">
+          <header class="drawer-header">
+            <div class="drawer-segmented drawer-segmented--triple" role="tablist" aria-label="格式分类">
+              <button class="drawer-segment-btn" :class="{ 'is-active': formatPanelTab === 'style' }" type="button"
+                role="tab" :aria-selected="formatPanelTab === 'style'" @click="formatPanelTab = 'style'">
+                样式
+              </button>
+              <button class="drawer-segment-btn" :class="{ 'is-active': formatPanelTab === 'mark' }" type="button"
+                role="tab" :aria-selected="formatPanelTab === 'mark'" @click="formatPanelTab = 'mark'">
+                标记
+              </button>
+              <button class="drawer-segment-btn" :class="{ 'is-active': formatPanelTab === 'theme' }" type="button"
+                role="tab" :aria-selected="formatPanelTab === 'theme'" @click="formatPanelTab = 'theme'">
+                主题
+              </button>
+            </div>
+            <button class="drawer-close-btn" type="button" aria-label="关闭格式面板" title="关闭格式面板"
+              @click="emit('toggleFormatPanel')">
+              <X :size="14" :stroke-width="2" />
+            </button>
+          </header>
+
+          <div v-if="(formatPanelTab === 'style' || formatPanelTab === 'mark') && !hasSelectedNodes"
+            class="format-selection-banner" role="status">
+            <MousePointerClick class="format-selection-banner-icon" :size="14" :stroke-width="2" />
+            <span>请先在画布中选中节点以编辑{{ formatPanelTab === 'style' ? '样式' : '标记' }}</span>
+          </div>
+
+          <div class="format-panel-body" :class="{ 'is-disabled': !hasSelectedNodes && formatPanelTab !== 'theme' }">
+            <div v-if="formatPanelTab === 'style'" class="style-panel" @pointerdown.prevent @mousedown.prevent>
+              <section class="inspector-section">
+                <div class="inspector-section-header">
+                  <h3 class="inspector-section-title">形状与填充</h3>
+                  <span v-if="hasSelectedNodes" class="inspector-selection-pill">已选 {{ selectedNodeCount }}</span>
                 </div>
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">线条粗细</span>
-                  <div class="style-weight-grid">
-                    <button v-for="option in styleStrokeWidthOptions" :key="option.key" class="style-weight-card"
+
+                <div class="inspector-field">
+                  <span class="inspector-label">填充样式</span>
+                  <div class="style-tile-strip style-tile-strip--5">
+                    <button v-for="option in styleFillOptions" :key="option.key" class="style-mini-tile"
+                      :class="{ 'is-selected': selectedFillPresetKey === option.key }" type="button" :title="option.label"
+                      @click="onFillPresetSelect(option.key)">
+                      <span class="style-mini-tile-art" v-html="option.previewSvg" />
+                      <span class="style-mini-tile-label">{{ option.shortLabel }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="inspector-field">
+                  <span class="inspector-label">填充颜色</span>
+                  <div class="style-color-picker" role="radiogroup" aria-label="填充颜色">
+                    <button v-for="color in styleFillColorSwatches" :key="`fill-${color}`" class="style-color-item"
+                      type="button" role="radio" :aria-checked="isSameSwatchColor(selectedFillColor, color)"
+                      :data-state="isSameSwatchColor(selectedFillColor, color) ? 'checked' : 'unchecked'"
+                      :aria-label="`填充颜色 ${color}`" @click="onFillColorSelect(color)">
+                      <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
+                      <span v-if="isSameSwatchColor(selectedFillColor, color)" class="style-color-indicator"
+                        :class="{ 'is-light': isDarkColorSwatch(color) }">
+                        <Check :size="11" :stroke-width="3" />
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <section class="inspector-section">
+                <div class="inspector-section-header">
+                  <h3 class="inspector-section-title">边框</h3>
+                </div>
+
+                <div class="inspector-field">
+                  <span class="inspector-label">边框样式</span>
+                  <div class="style-tile-strip style-tile-strip--4">
+                    <button v-for="option in styleBorderOptions" :key="option.key" class="style-mini-tile"
+                      :class="{ 'is-selected': selectedBorderPresetKey === option.key }" type="button"
+                      :title="option.label" @click="onBorderPresetSelect(option.key)">
+                      <span class="style-mini-tile-art" v-html="option.previewSvg" />
+                      <span class="style-mini-tile-label">{{ option.shortLabel }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="inspector-field">
+                  <span class="inspector-label">边框颜色</span>
+                  <div class="style-color-picker" role="radiogroup" aria-label="边框颜色">
+                    <button v-for="color in styleOutlineColorSwatches" :key="`border-${color}`" class="style-color-item"
+                      type="button" role="radio" :aria-checked="isSameSwatchColor(selectedBorderColor, color)"
+                      :data-state="isSameSwatchColor(selectedBorderColor, color) ? 'checked' : 'unchecked'"
+                      :aria-label="`边框颜色 ${color}`" @click="onBorderColorSelect(color)">
+                      <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
+                      <span v-if="isSameSwatchColor(selectedBorderColor, color)" class="style-color-indicator"
+                        :class="{ 'is-light': isDarkColorSwatch(color) }">
+                        <Check :size="11" :stroke-width="3" />
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="inspector-field">
+                  <span class="inspector-label">线条粗细</span>
+                  <div class="inspector-segmented inspector-segmented--5">
+                    <button v-for="option in styleStrokeWidthOptions" :key="option.key" class="style-weight-seg"
                       :class="{ 'is-selected': selectedBorderWidthKey === option.key }" type="button"
-                      :title="option.label" @click="onBorderWidthSelect(option.key)">
+                      :title="option.label" :aria-label="option.label" @click="onBorderWidthSelect(option.key)">
                       <span class="style-weight-line" :style="{ height: `${option.previewPx}px` }" />
-                      <span class="style-weight-label">{{ option.label }}</span>
                     </button>
                   </div>
                 </div>
-              </div>
-            </section>
+              </section>
 
-            <section class="style-section">
-              <div class="style-section-header">
-                <h3 class="style-section-title">文本</h3>
-              </div>
-
-              <div class="style-control-block">
-                <div class="style-control-labels">
-                  <span class="style-control-title">字体</span>
+              <section class="inspector-section">
+                <div class="inspector-section-header">
+                  <h3 class="inspector-section-title">文本</h3>
                 </div>
-                <div class="style-control-mask-shell">
-                  <div class="style-font-grid" :class="{ 'is-editing-locked': !!editingSession }">
-                    <button v-for="option in styleFontOptions" :key="option.key" class="style-font-card"
-                      :class="{
-                        'is-selected': selectedFontKey === option.key,
-                        'is-disabled': option.disabled,
-                        'is-busy': option.status === 'downloading',
-                        'is-failed': option.status === 'failed',
-                      }" type="button" :disabled="option.disabled" @click="onFontFamilySelect(option.key)">
-                      <span class="style-font-sample" :style="{ fontFamily: option.fontFamily }">Aa</span>
-                      <span class="style-font-copy">
-                        <span class="style-font-title">{{ option.label }}</span>
-                        <span class="style-font-stack">{{ option.helperText }}</span>
-                      </span>
-                      <span v-if="option.statusLabel" class="style-font-status" :class="`is-${option.status}`">
-                        <span v-if="option.status === 'downloading'" class="style-font-status-spinner" aria-hidden="true" />
-                        {{ option.statusLabel }}
-                      </span>
-                    </button>
+
+                <div class="inspector-field">
+                  <span class="inspector-label">字体</span>
+                  <div class="style-control-mask-shell">
+                    <div class="style-font-list" :class="{ 'is-editing-locked': !!editingSession }">
+                      <button v-for="option in styleFontOptions" :key="option.key" class="style-font-row"
+                        :class="{
+                          'is-selected': selectedFontKey === option.key,
+                          'is-disabled': option.disabled,
+                          'is-busy': option.status === 'downloading',
+                          'is-failed': option.status === 'failed',
+                        }" type="button" :disabled="option.disabled" @click="onFontFamilySelect(option.key)">
+                        <span class="style-font-sample" :style="{ fontFamily: option.fontFamily }">Aa</span>
+                        <span class="style-font-copy">
+                          <span class="style-font-title">{{ option.label }}</span>
+                          <span v-if="option.helperText" class="style-font-stack">{{ option.helperText }}</span>
+                        </span>
+                        <span v-if="option.statusLabel" class="style-font-status" :class="`is-${option.status}`">
+                          <span v-if="option.status === 'downloading'" class="style-font-status-spinner" aria-hidden="true" />
+                          {{ option.statusLabel }}
+                        </span>
+                        <Check v-else-if="selectedFontKey === option.key" class="style-font-check" :size="13" :stroke-width="2.4" />
+                      </button>
+                    </div>
+                    <div v-if="editingSession" class="style-control-mask" aria-hidden="true" />
                   </div>
-                  <div v-if="editingSession" class="style-control-mask" aria-hidden="true" />
                 </div>
-              </div>
 
-              <div class="style-control-block">
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">字号</span>
+                <div class="inspector-field">
+                  <span class="inspector-label">字号</span>
                   <div class="style-control-mask-shell">
                     <div class="style-size-grid" :class="{ 'is-editing-locked': !!editingSession }">
                       <button v-for="size in styleFontSizes" :key="size" class="style-size-chip"
@@ -401,148 +465,163 @@
                   </div>
                 </div>
 
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">字体颜色</span>
-                  <ColorSwatchPickerRoot :model-value="selectedTextColor" as-child orientation="horizontal"
-                    :highlight-on-hover="true" @update:model-value="onTextColorSelect">
-                    <div class="style-color-picker">
-                      <ColorSwatchPickerItem v-for="color in styleOutlineColorSwatches" :key="`text-${color}`"
-                        :value="color" as-child>
-                        <button class="style-color-item" type="button">
-                          <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
-                          <ColorSwatchPickerItemIndicator as-child>
-                            <span class="style-color-indicator">✓</span>
-                          </ColorSwatchPickerItemIndicator>
-                        </button>
-                      </ColorSwatchPickerItem>
-                    </div>
-                  </ColorSwatchPickerRoot>
-                </div>
-
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">字形</span>
-                  <div class="style-toggle-grid">
-                    <button v-for="option in styleTextToggleOptions" :key="option.key" class="style-toggle-button"
-                      :class="[
-                        option.previewClass,
-                        { 'is-selected': textToggleState[option.key] },
-                      ]" type="button" :title="option.label" @click="onTextToggleClick(option.key)">
-                      {{ option.glyph }}
-                    </button>
-                  </div>
-                </div>
-
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">对齐</span>
-                  <div class="style-align-grid">
-                    <button v-for="option in styleTextAlignOptions" :key="option.key" class="style-align-button"
-                      :class="{ 'is-selected': selectedTextAlign === option.key }" type="button" :title="option.label"
-                      @click="onTextAlignSelect(option.key)">
-                      <span class="style-align-preview" :class="`is-${option.key}`">
-                        <span />
-                        <span />
-                        <span />
+                <div class="inspector-field">
+                  <span class="inspector-label">文字颜色</span>
+                  <div class="style-color-picker" role="radiogroup" aria-label="文字颜色">
+                    <button v-for="color in styleOutlineColorSwatches" :key="`text-${color}`" class="style-color-item"
+                      type="button" role="radio" :aria-checked="isSameSwatchColor(selectedTextColor, color)"
+                      :data-state="isSameSwatchColor(selectedTextColor, color) ? 'checked' : 'unchecked'"
+                      :aria-label="`文字颜色 ${color}`" @click="onTextColorSelect(color)">
+                      <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
+                      <span v-if="isSameSwatchColor(selectedTextColor, color)" class="style-color-indicator"
+                        :class="{ 'is-light': isDarkColorSwatch(color) }">
+                        <Check :size="11" :stroke-width="3" />
                       </span>
                     </button>
                   </div>
                 </div>
-              </div>
-            </section>
-          </div>
-          <div v-if="formatPanelTab === 'mark'" class="marker-panel" :class="{ 'is-disabled': !hasSelectedNodes }">
-            <section v-for="group in markerPanelGroups" :key="group.key" class="marker-group">
-              <h3 class="marker-group-title">{{ group.label }}</h3>
-              <div class="marker-grid">
-                <button v-for="marker in group.items" :key="marker.key" class="marker-tile" type="button"
-                  :title="marker.name" @click="onMarkerTileClick(marker.key)">
-                  <img class="marker-tile-icon" :src="marker.src" :alt="marker.name" />
-                </button>
-              </div>
-            </section>
 
-            <div class="marker-mode-panel">
-              <div class="marker-mode-row">
-                <span class="marker-mode-label">{{ isMarkerDeleteMode ? '删除模式' : '添加模式' }}</span>
-                <button class="marker-mode-switch" :class="{ 'is-on': isMarkerDeleteMode }" type="button" role="switch"
-                  :aria-checked="isMarkerDeleteMode ? 'true' : 'false'"
-                  @click="isMarkerDeleteMode = !isMarkerDeleteMode">
-                  <span class="marker-mode-switch-thumb" />
-                </button>
-              </div>
+                <div class="inspector-field-row">
+                  <div class="inspector-field inspector-field--grow">
+                    <span class="inspector-label">字形</span>
+                    <div class="inspector-segmented inspector-segmented--4">
+                      <button v-for="option in styleTextToggleOptions" :key="option.key" class="style-seg-icon-btn"
+                        :class="{ 'is-selected': textToggleState[option.key] }" type="button"
+                        :title="option.label" :aria-label="option.label" @click="onTextToggleClick(option.key)">
+                        <Bold v-if="option.key === 'bold'" :size="13" :stroke-width="2.4" />
+                        <Italic v-else-if="option.key === 'italic'" :size="13" :stroke-width="2.2" />
+                        <Underline v-else-if="option.key === 'underline'" :size="13" :stroke-width="2.2" />
+                        <Strikethrough v-else :size="13" :stroke-width="2.2" />
+                      </button>
+                    </div>
+                  </div>
 
-              <button v-if="isMarkerDeleteMode" class="marker-clear-button" type="button"
-                @click="clearSelectedNodeMarkers">
-                清除所有
-              </button>
+                  <div class="inspector-field inspector-field--align">
+                    <span class="inspector-label">对齐</span>
+                    <div class="inspector-segmented inspector-segmented--3">
+                      <button v-for="option in styleTextAlignOptions" :key="option.key" class="style-seg-icon-btn"
+                        :class="{ 'is-selected': selectedTextAlign === option.key }" type="button"
+                        :title="option.label" :aria-label="option.label" @click="onTextAlignSelect(option.key)">
+                        <AlignLeft v-if="option.key === 'left'" :size="13" :stroke-width="2.1" />
+                        <AlignCenter v-else-if="option.key === 'center'" :size="13" :stroke-width="2.1" />
+                        <AlignRight v-else :size="13" :stroke-width="2.1" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
             </div>
-          </div>
-          <div v-if="formatPanelTab === 'theme'" class="theme-panel" @pointerdown.prevent @mousedown.prevent>
-            <section class="style-section">
-              <div class="style-section-header">
-                <h3 class="style-section-title">配色方案</h3>
-              </div>
-              <div class="theme-card-grid">
-                <button
-                  v-for="scheme in allColorSchemes"
-                  :key="scheme.key"
-                  class="theme-card"
-                  type="button"
-                  :title="scheme.name"
-                  @click="onColorSchemeSelect(scheme.key)"
-                >
-                  <span class="theme-preview" aria-hidden="true">
-                    <span class="theme-preview-strip">
-                      <span
-                        v-for="(color, colorIndex) in getThemePreviewPalette(scheme)"
-                        :key="`${scheme.key}-preview-${colorIndex}`"
-                        class="theme-preview-swatch"
-                        :style="{ backgroundColor: color }"
-                      />
-                    </span>
-                    <span class="theme-preview-glow" />
-                  </span>
-                  <span class="theme-card-copy">
-                    <span class="theme-card-title">{{ scheme.name }}</span>
-                    <span class="theme-card-description">{{ scheme.description }}</span>
-                  </span>
-                  <span
-                    v-if="scheme.custom"
-                    class="theme-card-action theme-card-edit"
-                    role="button"
-                    tabindex="0"
-                    title="编辑自定义方案"
-                    @click.stop="showCustomColorSchemeComingSoon"
-                    @keydown.enter.stop.prevent="showCustomColorSchemeComingSoon"
-                    @keydown.space.stop.prevent="showCustomColorSchemeComingSoon"
-                  >
-                    编辑
-                  </span>
-                  <span
-                    v-if="scheme.custom"
-                    class="theme-card-action theme-card-delete"
-                    role="button"
-                    tabindex="0"
-                    title="删除自定义方案"
-                    @click.stop="deleteCustomColorScheme(scheme.key)"
-                    @keydown.enter.stop.prevent="deleteCustomColorScheme(scheme.key)"
-                    @keydown.space.stop.prevent="deleteCustomColorScheme(scheme.key)"
-                  >
-                    删除
-                  </span>
+
+            <div v-if="formatPanelTab === 'mark'" class="marker-panel" :class="{ 'is-disabled': !hasSelectedNodes }">
+              <div class="marker-mode-segmented" role="group" aria-label="标记操作模式">
+                <button class="marker-mode-seg-btn" :class="{ 'is-active': !isMarkerDeleteMode }" type="button"
+                  @click="isMarkerDeleteMode = false">
+                  添加标记
+                </button>
+                <button class="marker-mode-seg-btn marker-mode-seg-btn--danger" :class="{ 'is-active': isMarkerDeleteMode }"
+                  type="button" @click="isMarkerDeleteMode = true">
+                  移除模式
                 </button>
               </div>
-              <button class="theme-custom-button" type="button" @click="showCustomColorSchemeComingSoon">
-                自定义配色方案
-              </button>
-            </section>
+
+              <section v-for="group in markerPanelGroups" :key="group.key" class="marker-group">
+                <h3 class="marker-group-title">{{ group.label }}</h3>
+                <div class="marker-grid">
+                  <button v-for="marker in group.items" :key="marker.key" class="marker-tile" type="button"
+                    :title="marker.name" @click="onMarkerTileClick(marker.key)">
+                    <img class="marker-tile-icon" :src="marker.src" :alt="marker.name" />
+                  </button>
+                </div>
+              </section>
+
+              <div class="marker-footer-actions">
+                <button class="marker-clear-button" type="button" @click="clearSelectedNodeMarkers">
+                  <Trash2 :size="13" :stroke-width="2" />
+                  <span>清除所选节点标记</span>
+                </button>
+              </div>
+            </div>
+
+            <div v-if="formatPanelTab === 'theme'" class="theme-panel" @pointerdown.prevent @mousedown.prevent>
+              <section class="inspector-section inspector-section--theme">
+                <div class="inspector-section-header">
+                  <h3 class="inspector-section-title">画板配色方案</h3>
+                </div>
+                <div class="theme-card-grid">
+                  <button
+                    v-for="scheme in allColorSchemes"
+                    :key="scheme.key"
+                    class="theme-card"
+                    type="button"
+                    :title="scheme.name"
+                    @click="onColorSchemeSelect(scheme.key)"
+                  >
+                    <span class="theme-mini-canvas" aria-hidden="true">
+                      <span class="theme-mini-root" :style="{
+                        backgroundColor: scheme.root.fill,
+                        color: scheme.root.textColor,
+                      }">
+                        主题
+                      </span>
+                      <span class="theme-mini-connector" />
+                      <span class="theme-mini-branches">
+                        <span
+                          v-for="(branchColor, branchIndex) in getThemeMiniBranches(scheme)"
+                          :key="`${scheme.key}-b-${branchIndex}`"
+                          class="theme-mini-branch-row"
+                        >
+                          <span class="theme-mini-pill" :style="{ backgroundColor: branchColor.secondary }" />
+                          <span class="theme-mini-leaf" :style="{ backgroundColor: branchColor.leaf }" />
+                        </span>
+                      </span>
+                    </span>
+                    <span class="theme-card-footer">
+                      <span class="theme-card-copy">
+                        <span class="theme-card-title">{{ scheme.name }}</span>
+                        <span class="theme-card-description">{{ scheme.description }}</span>
+                      </span>
+                      <span v-if="scheme.custom" class="theme-card-actions">
+                        <span
+                          class="theme-card-icon-btn"
+                          role="button"
+                          tabindex="0"
+                          title="编辑自定义方案"
+                          aria-label="编辑自定义方案"
+                          @click.stop="showCustomColorSchemeComingSoon"
+                          @keydown.enter.stop.prevent="showCustomColorSchemeComingSoon"
+                          @keydown.space.stop.prevent="showCustomColorSchemeComingSoon"
+                        >
+                          <Pencil :size="12" :stroke-width="2" />
+                        </span>
+                        <span
+                          class="theme-card-icon-btn is-danger"
+                          role="button"
+                          tabindex="0"
+                          title="删除自定义方案"
+                          aria-label="删除自定义方案"
+                          @click.stop="deleteCustomColorScheme(scheme.key)"
+                          @keydown.enter.stop.prevent="deleteCustomColorScheme(scheme.key)"
+                          @keydown.space.stop.prevent="deleteCustomColorScheme(scheme.key)"
+                        >
+                          <Trash2 :size="12" :stroke-width="2" />
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                </div>
+                <button class="theme-custom-button" type="button" @click="showCustomColorSchemeComingSoon">
+                  <Plus :size="14" :stroke-width="2" />
+                  <span>自定义配色方案</span>
+                </button>
+              </section>
+            </div>
+
+            <div v-if="(formatPanelTab === 'mark' || formatPanelTab === 'style') && !hasSelectedNodes"
+              class="format-panel-body-mask" aria-hidden="true" />
           </div>
-          <div v-if="formatPanelTab === 'mark' && !hasSelectedNodes" class="format-panel-body-mask"
-            aria-hidden="true" />
-          <div v-if="formatPanelTab === 'style' && !hasSelectedNodes" class="format-panel-body-mask"
-            aria-hidden="true" />
-        </div>
-      </aside>
-    </div>
+        </aside>
+      </div>
+    </transition>
 
     <Teleport to="body">
       <transition name="mind-close-dialog-fade">
@@ -861,7 +940,21 @@ import { richTextFromPlain } from '@/mind/core/richText';
 import { compareSelectionTargetInfo, getSelectionTargetInfo, type SelectionTargetInfo } from '@/mind/core/selection/normalizeSelection';
 import { getNodeSummaries, getRegularChildIds, getStructuralChildIds, hasSummaryRange, isSummaryNode, setNodeSummaries, type MindSummaryMeta } from '@/mind/core/summaryMeta';
 import { createSummaryTransition, createMoveSummaryTransition, remapSummariesByChildren } from '../../../../electron/amind/summaryTransition.js';
-import { DEFAULT_ROOT_H_GAP, DEFAULT_ROOT_V_GAP, ensureMindRoots, ensureMultiMindDoc, getActiveMind, setActiveMindId, toPlainDoc } from './actions/useDocUtils';
+import {
+  DEFAULT_ROOT_H_GAP,
+  DEFAULT_ROOT_V_GAP,
+  MAX_MIND_BOARDS,
+  addMindBoardToDoc,
+  deleteMindBoardFromDoc,
+  duplicateMindBoardInDoc,
+  ensureMindRoots,
+  ensureMultiMindDoc,
+  getActiveMind,
+  setActiveMindId,
+  toPlainDoc,
+} from './actions/useDocUtils';
+import { exportMindHighResPng } from './exportPreview';
+import MindMinimap from './components/MindMinimap.vue';
 import { useLayout } from './actions/useLayout';
 import { MAX_CAMERA_SCALE, getAxisConstraint, useCamera } from './actions/useCamera';
 import { useDraw } from './actions/useDraw';
@@ -952,6 +1045,7 @@ import {
   isRichTextEqual,
 } from './indexChild/nodeRichTextEditing';
 import {
+  isDarkColorSwatch,
   mapBorderPresetKeyToNodePreset,
   mapBorderWidthKeyToStrokeWidth,
   mapFillPresetKeyToNodePreset,
@@ -976,6 +1070,27 @@ import {
   type StyleTextAlignKey,
   type StyleTextToggleKey,
 } from './indexChild/stylePanelConfig';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Italic,
+  MousePointerClick,
+  Pencil,
+  Plus,
+  Replace,
+  Search,
+  Strikethrough,
+  Tag,
+  Trash2,
+  Underline,
+  X,
+} from '@/components/icons/lucide';
 import { useSaveFlow } from './indexChild/useSaveFlow';
 import { exportMindPreviewPng } from './exportPreview';
 import mindLogo from '@/mind/core/action_icon/mind.svg';
@@ -1026,12 +1141,15 @@ const props = defineProps<{
   docId?: string;
   windowKey?: any;
   active?: boolean;
+  initialDirty?: boolean;
   showSearchPanel?: boolean;
   showFormatPanel?: boolean;
+  showMinimap?: boolean;
 }>();
 const isDocumentActive = computed(() => props.active !== false);
 const emit = defineEmits<{
   (event: 'filePathChange', value: string | null): void;
+  (event: 'docReloaded', value: { doc: any; filePath: string | null }): void;
   (event: 'saveStateChange', value: { isDirty: boolean; isSaving: boolean; displayName: string }): void;
   (event: 'nodeCountChange', value: { totalNodes: number; selectedNodes: number; canCreateSummary: boolean; canCreateRelation: boolean }): void;
   (event: 'toggleSearchPanel'): void;
@@ -1055,6 +1173,7 @@ const {
 } = useMindAgentControl(() => typeof props.windowKey === 'string' ? props.windowKey : null);
 const SEARCH_TEXT_QUERY_DEBOUNCE_MS = 300;
 const searchPanelTab = ref<'text' | 'mark'>('text');
+const showReplaceControls = ref(false);
 const searchTextQuery = ref('');
 const searchResolvedTextQuery = ref('');
 const searchReplaceText = ref('');
@@ -1137,6 +1256,7 @@ const formatPanelTab = ref<'style' | 'mark' | 'theme'>('style');
 const isMarkerDeleteMode = ref(false);
 const markerPanelGroups = nodeMarkerGroups;
 const hasSelectedNodes = computed(() => selectedIds.value.size > 0);
+const selectedNodeCount = computed(() => selectedIds.value.size);
 const selectedFillPresetKey = ref<(typeof styleFillOptions)[number]['key']>('rough-hachure');
 const selectedFillColor = ref<string>('#ffffff');
 const selectedBorderPresetKey = ref<(typeof styleBorderOptions)[number]['key']>('rough-solid');
@@ -2091,7 +2211,7 @@ const historySnapshot = ref<HistorySnapshot>({
 });
 const isSaving = ref(false);
 const saveError = ref<string | null>(null);
-const contentRevision = ref(0);
+const contentRevision = ref(props.initialDirty ? 1 : 0);
 const lastSavedContentRevision = ref(0);
 const editorDebugState = ref({
   lastDeletedNodeId: null as string | null,
@@ -2175,6 +2295,7 @@ const {
   zoomAtViewportPoint,
   panByPixels,
   setCamera,
+  fitAndCenterCamera,
   centerCamera,
   constrainToBounds,
   fitScaleToViewport,
@@ -4530,6 +4651,63 @@ function onSearchMarkerTileClick(markerKey: string) {
   searchMarkerKeys.value = [...searchMarkerKeys.value, markerKey];
 }
 
+function clearSearchTextQuery() {
+  if (searchTextQueryDebounceTimerId != null) {
+    window.clearTimeout(searchTextQueryDebounceTimerId);
+    searchTextQueryDebounceTimerId = null;
+  }
+  searchTextQuery.value = '';
+  searchResolvedTextQuery.value = '';
+  selectedSearchResultNodeId.value = null;
+  nextTick(() => {
+    const input = document.getElementById('mind-search-text-input') as HTMLInputElement | null;
+    input?.focus();
+  });
+}
+
+function clearSearchMarkerKeys() {
+  searchMarkerKeys.value = [];
+}
+
+function splitSearchHighlightSegments(text: string): Array<{ text: string; match: boolean }> {
+  if (!text) return [];
+  const rawQuery = searchResolvedTextQuery.value.trim();
+  if (!rawQuery) return [{ text, match: false }];
+  const lowerText = text.toLowerCase();
+  const lowerQuery = rawQuery.toLowerCase();
+  const segments: Array<{ text: string; match: boolean }> = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const idx = lowerText.indexOf(lowerQuery, cursor);
+    if (idx === -1) {
+      segments.push({ text: text.slice(cursor), match: false });
+      break;
+    }
+    if (idx > cursor) {
+      segments.push({ text: text.slice(cursor, idx), match: false });
+    }
+    segments.push({ text: text.slice(idx, idx + rawQuery.length), match: true });
+    cursor = idx + rawQuery.length;
+  }
+  return segments;
+}
+
+async function stepSearchTextResult(delta: 1 | -1) {
+  const list = searchTextResults.value;
+  if (!list.length) return;
+  const currentIdx = list.findIndex((item) => item.nodeId === selectedSearchResultNodeId.value);
+  const nextIdx = currentIdx < 0
+    ? (delta > 0 ? 0 : list.length - 1)
+    : (currentIdx + delta + list.length) % list.length;
+  const target = list[nextIdx];
+  if (!target) return;
+  await onSearchTextResultClick(target.nodeId);
+  nextTick(() => {
+    const activeEl = searchResultScrollRef.value?.querySelector('.search-result-item.is-active') as HTMLElement | null;
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  });
+}
+
 function closeSearchExportDropdown() {
   searchExportDropdownOpen.value = false;
 }
@@ -4867,6 +5045,20 @@ function getThemePreviewPalette(scheme: MindColorScheme) {
     return [scheme.root.fill, ...scheme.branches.flatMap((branch) => [branch.secondary.fill, branch.default.fill])];
   }
   return [scheme.root.fill, scheme.secondary.fill, scheme.default.fill];
+}
+
+function getThemeMiniBranches(scheme: MindColorScheme) {
+  if (scheme.branches?.length) {
+    return scheme.branches.slice(0, 4).map((branch) => ({
+      secondary: branch.secondary.fill,
+      leaf: branch.default.fill,
+    }));
+  }
+  return [
+    { secondary: scheme.secondary.fill, leaf: scheme.default.fill },
+    { secondary: scheme.secondary.fill, leaf: scheme.default.fill },
+    { secondary: scheme.secondary.fill, leaf: scheme.default.fill },
+  ];
 }
 
 function getRoleFallbackFontSize(role: CustomThemeRoleKey) {
@@ -5241,6 +5433,13 @@ function getSliderColorModel(color: string | null | undefined) {
 
 function normalizePickerColorValue(value: AcceptableValue | undefined) {
   return typeof value === 'string' ? value : null;
+}
+
+function isSameSwatchColor(a: string | null | undefined, b: string | null | undefined) {
+  const norm = (v: string | null | undefined) => (v ?? '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!norm(a) || !norm(b)) return false;
+  if (isTransparentColorValue(a) && isTransparentColorValue(b)) return true;
+  return norm(a) === norm(b);
 }
 
 function getColorSwatchStyle(color: string | null | undefined): CSSProperties {
@@ -6007,6 +6206,7 @@ function createCollapsedStateCommand(
     setSelection(selection.ids, selection.primaryId, { suppressRender: true, suppressFocus: true });
     const rootAnchorSnapshots = snapshotRootBodyAnchors(requestedTargetNodeIds);
     void applyDocumentMutation(mutationReason, {
+      markDirty: false,
       invalidateSubtreeHeightNodeIds,
       hiddenNodeIds: (snapshotType === 'after' ? collapsed : !collapsed) ? hiddenNodeIdsForCollapsed : [],
       reuseDescendantCounts: true,
@@ -8104,6 +8304,140 @@ async function saveRemoteDocument(
   };
 }
 
+const AUTO_DRAFT_DEBOUNCE_MS = 2000;
+let autoDraftTimerId: number | null = null;
+let lastDraftSavedRevision = -1;
+
+function clearAutoDraftTimer() {
+  if (autoDraftTimerId != null) {
+    window.clearTimeout(autoDraftTimerId);
+    autoDraftTimerId = null;
+  }
+}
+
+async function flushRecoveryDraftNow() {
+  clearAutoDraftTimer();
+  const docId = props.docId;
+  const doc = props.doc;
+  if (!docId || !doc || !isDirty.value) return false;
+  const rev = contentRevision.value;
+  if (lastDraftSavedRevision === rev) return true;
+  try {
+    ensureMindRoots(doc);
+    writeViewportToDoc();
+    const plain = toPlainDoc(doc);
+    await window.electronAPI.amind.recoverySaveDraft?.({
+      docId,
+      doc: plain,
+      title: getDocumentTitleForSave(doc),
+    });
+    lastDraftSavedRevision = rev;
+    return true;
+  } catch (error) {
+    console.warn('[mind-recovery] auto-draft save failed', error);
+    return false;
+  }
+}
+
+async function applyRestoredDraft(nextDoc: any) {
+  if (!nextDoc || typeof nextDoc !== 'object' || !props.doc) return false;
+  if (editingSession.value) cancelEditingSession();
+  clearPersistTimer();
+  clearAutoDraftTimer();
+  clearImageInteraction('apply-restored-draft');
+  clearDragTransient('apply-restored-draft');
+  clearMarqueeTransient('apply-restored-draft');
+  clearRelationDraft({ suppressRender: true });
+  resetInteractionToIdle('apply-restored-draft');
+  hoverNodeId.value = null;
+  collapseTagHoverNodeId.value = null;
+  collapseTagStickyNodeId.value = null;
+  setSelection([], null);
+  setSelectedRelation(null, { suppressRender: true });
+
+  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
+  try {
+    for (const key of Object.keys(props.doc)) {
+      delete props.doc[key];
+    }
+    Object.assign(props.doc, nextDoc);
+    ensureMindRoots(props.doc);
+    history.clear();
+    contentRevision.value = Math.max(contentRevision.value, lastSavedContentRevision.value) + 1;
+    lastDraftSavedRevision = contentRevision.value;
+    saveError.value = null;
+    await redrawAllInternal('apply-restored-draft', { restoreViewport: true });
+  } finally {
+    releaseDocWatchSuppression();
+  }
+  emitSaveState(props.filePath ?? null);
+  emitNodeCountState();
+  syncStylePanelFromSelection();
+  requestRender();
+  return true;
+}
+
+async function reloadFromDisk() {
+  const docId = props.docId;
+  if (!docId || !props.doc) return false;
+  try {
+    if (editingSession.value) cancelEditingSession();
+    clearPersistTimer();
+    clearAutoDraftTimer();
+    clearImageInteraction('reload-from-disk');
+    clearDragTransient('reload-from-disk');
+    clearMarqueeTransient('reload-from-disk');
+    clearRelationDraft({ suppressRender: true });
+    resetInteractionToIdle('reload-from-disk');
+    hoverNodeId.value = null;
+    collapseTagHoverNodeId.value = null;
+    collapseTagStickyNodeId.value = null;
+    setSelection([], null);
+    setSelectedRelation(null, { suppressRender: true });
+
+    const reloaded = await window.electronAPI.amind.reloadFromDisk?.({ docId });
+    if (!reloaded?.ok || !reloaded?.doc) return false;
+
+    const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
+    try {
+      for (const key of Object.keys(props.doc)) {
+        delete props.doc[key];
+      }
+      Object.assign(props.doc, reloaded.doc);
+      ensureMindRoots(props.doc);
+      history.clear();
+      contentRevision.value += 1;
+      lastSavedContentRevision.value = contentRevision.value;
+      lastDraftSavedRevision = -1;
+      saveError.value = null;
+      if (typeof reloaded.filePath === 'string') {
+        emit('filePathChange', reloaded.filePath);
+      }
+      emit('docReloaded', {
+        doc: props.doc,
+        filePath: reloaded.filePath ?? props.filePath ?? null,
+      });
+      await redrawAllInternal('reload-from-disk', { restoreViewport: true });
+    } finally {
+      releaseDocWatchSuppression();
+    }
+    emitSaveState(reloaded.filePath ?? props.filePath ?? null);
+    emitNodeCountState();
+    syncStylePanelFromSelection();
+    requestRender();
+    return true;
+  } catch (error) {
+    console.error('[mind-reload-from-disk]', error);
+    const message = error instanceof Error ? error.message : '从磁盘重新加载失败';
+    if (typeof window.$toast === 'function') {
+      window.$toast({ title: message, type: 'error' });
+    } else {
+      window.alert(message);
+    }
+    return false;
+  }
+}
+
 const { saveDocument, saveDocumentAs } = useSaveFlow({
   getDoc: () => props.doc,
   getDocId: () => props.docId,
@@ -8120,6 +8454,7 @@ const { saveDocument, saveDocumentAs } = useSaveFlow({
   saveError,
   contentRevision,
   lastSavedContentRevision,
+  reloadFromDisk,
   getRemoteBinding: () => getRemoteBinding(props.doc),
   saveRemoteDocument,
   clearRemoteBindingOnFailure: async () => {
@@ -8308,6 +8643,12 @@ async function exportXmind() {
       defaultPath,
       thumbnailBytes: thumbnailBytes ?? undefined,
     });
+    if (result?.filePath && result?.skippedUnreachableNodes > 0) {
+      window.$toast?.({
+        title: `已跳过 ${result.skippedUnreachableNodes} 个历史残留节点并导出 XMind`,
+        type: 'success',
+      });
+    }
     return !!result?.filePath;
   } catch (error) {
     console.error('[mind-export-xmind]', error);
@@ -8365,6 +8706,197 @@ async function exportJson() {
   }
 }
 
+async function exportPng() {
+  if (!props.doc || !props.docId) return false;
+  try {
+    clearPersistTimer();
+    if (editingSession.value) commitEditingSession();
+    await flushPendingDocumentMutation();
+    ensureMindRoots(props.doc);
+    const rendered = await exportMindHighResPng(props.doc, { dpr: 2 });
+    if (!rendered?.bytes?.length) {
+      window.$toast?.({ title: '生成高清图片失败', type: 'error' });
+      return false;
+    }
+    const defaultPath = `${getExportXmindBaseName(props.doc, props.filePath)}.png`;
+    const result = await window.electronAPI.amind.exportPngDialog({
+      defaultPath,
+      bytes: rendered.bytes,
+    });
+    if (result?.filePath) {
+      window.$toast?.({ title: '已导出高清 PNG 图片', type: 'success' });
+      return true;
+    }
+    return false;
+  } catch (error) {
+    console.error('[mind-export-png]', error);
+    const title = error instanceof Error ? error.message : '导出 PNG 失败';
+    window.$toast?.({ title, type: 'error' });
+    return false;
+  }
+}
+
+async function writePngViaWebClipboard(bytes: Uint8Array) {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+    return false;
+  }
+  const pngBlob = new Blob([Uint8Array.from(bytes)], { type: 'image/png' });
+  const writeOnce = () => navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+  try {
+    if (!document.hasFocus()) {
+      window.focus();
+      await new Promise((resolve) => window.setTimeout(resolve, 60));
+    }
+    await writeOnce();
+    return true;
+  } catch (error) {
+    // Native context menu dismissal can momentarily blur the window; refocus and retry once.
+    if (error instanceof DOMException && error.name === 'NotAllowedError') {
+      window.focus();
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+      await writeOnce();
+      return true;
+    }
+    throw error;
+  }
+}
+
+async function copyBranchAsImage(nodeId: string) {
+  if (!props.doc || !nodeId) return false;
+  try {
+    if (editingSession.value) commitEditingSession();
+    await flushPendingDocumentMutation();
+    const rendered = await exportMindHighResPng(props.doc, { rootNodeId: nodeId, dpr: 2 });
+    if (!rendered?.bytes?.length) {
+      window.$toast?.({ title: '生成分支图片失败', type: 'error' });
+      return false;
+    }
+    let copied = false;
+    if (typeof window.electronAPI?.mindClipboard?.writePngImage === 'function') {
+      copied = await window.electronAPI.mindClipboard.writePngImage({
+        bytes: rendered.bytes,
+      });
+    }
+    if (!copied) {
+      copied = await writePngViaWebClipboard(rendered.bytes);
+    }
+    if (copied) {
+      window.$toast?.({ title: '已复制分支图片到剪贴板', type: 'success' });
+      return true;
+    }
+    window.$toast?.({ title: '写入剪贴板失败', type: 'error' });
+    return false;
+  } catch (error) {
+    console.error('[mind-copy-branch-image]', error);
+    const title = error instanceof Error ? error.message : '复制分支图片失败';
+    window.$toast?.({ title, type: 'error' });
+    return false;
+  }
+}
+
+function resetTransientBeforeBoardChange(reason: string) {
+  if (editingSession.value) commitEditingSession();
+  clearPersistTimer();
+  writeViewportToDoc();
+  clearImageInteraction(reason);
+  clearDragTransient(reason);
+  clearMarqueeTransient(reason);
+  clearRelationDraft({ suppressRender: true });
+  resetInteractionToIdle(reason);
+  hoverNodeId.value = null;
+  collapseTagHoverNodeId.value = null;
+  collapseTagStickyNodeId.value = null;
+  setSelection([], null);
+  setSelectedRelation(null, { suppressRender: true });
+}
+
+async function addMindBoard(title?: string) {
+  if (!props.doc) return false;
+  resetTransientBeforeBoardChange('add-mind-board');
+  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
+  const result = addMindBoardToDoc(props.doc, { title, maxBoards: MAX_MIND_BOARDS });
+  if (!result.ok) {
+    releaseDocWatchSuppression();
+    if (result.reason === 'limit') {
+      window.$toast?.({ title: `最多支持 ${MAX_MIND_BOARDS} 个画板（兼容 XMind 导出）`, type: 'warning' });
+    }
+    return false;
+  }
+  history.clear();
+  try {
+    await applyDocumentMutation('mind-board-add');
+    await redrawAllInternal('mind-board-add', { restoreViewport: true });
+  } finally {
+    releaseDocWatchSuppression();
+  }
+  emitSaveState();
+  emitNodeCountState();
+  syncStylePanelFromSelection();
+  requestRender();
+  return true;
+}
+
+async function duplicateMindBoard(boardId: string) {
+  if (!props.doc || !boardId) return false;
+  resetTransientBeforeBoardChange('duplicate-mind-board');
+  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
+  const result = duplicateMindBoardInDoc(props.doc, boardId, { maxBoards: MAX_MIND_BOARDS });
+  if (!result.ok) {
+    releaseDocWatchSuppression();
+    if (result.reason === 'limit') {
+      window.$toast?.({ title: `最多支持 ${MAX_MIND_BOARDS} 个画板（兼容 XMind 导出）`, type: 'warning' });
+    }
+    return false;
+  }
+  history.clear();
+  try {
+    await applyDocumentMutation('mind-board-duplicate');
+    await redrawAllInternal('mind-board-duplicate', { restoreViewport: true });
+  } finally {
+    releaseDocWatchSuppression();
+  }
+  emitSaveState();
+  emitNodeCountState();
+  syncStylePanelFromSelection();
+  requestRender();
+  return true;
+}
+
+async function deleteMindBoard(boardId: string, options: { skipConfirm?: boolean } = {}) {
+  if (!props.doc || !boardId) return false;
+  ensureMultiMindDoc(props.doc);
+  if ((props.doc?.mind?.order?.length ?? 0) <= 1) {
+    window.$toast?.({ title: '至少保留 1 个画板', type: 'warning' });
+    return false;
+  }
+  const board = props.doc?.mind?.minds?.[boardId];
+  if (!board) return false;
+  const nodeCount = board?.nodes && typeof board.nodes === 'object' ? Object.keys(board.nodes).length : 0;
+  if (!options.skipConfirm && nodeCount > 1) {
+    const confirmed = window.confirm(`确定要删除画板「${board.title || '未命名画板'}」（含 ${nodeCount} 个主题）吗？删除后无法撤销。`);
+    if (!confirmed) return false;
+  }
+  resetTransientBeforeBoardChange('delete-mind-board');
+  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
+  const result = deleteMindBoardFromDoc(props.doc, boardId);
+  if (!result.ok) {
+    releaseDocWatchSuppression();
+    return false;
+  }
+  history.clear();
+  try {
+    await applyDocumentMutation('mind-board-delete');
+    await redrawAllInternal('mind-board-delete', { restoreViewport: true });
+  } finally {
+    releaseDocWatchSuppression();
+  }
+  emitSaveState();
+  emitNodeCountState();
+  syncStylePanelFromSelection();
+  requestRender();
+  return true;
+}
+
 async function switchMindBoard(boardId: string) {
   if (!props.doc) return false;
   const activeBoardId = getActiveMind(props.doc)?.id ?? null;
@@ -8389,7 +8921,6 @@ async function switchMindBoard(boardId: string) {
     return false;
   }
 
-  markContentDirty();
   emitSaveState();
   try {
     await redrawAllInternal('switch-mind-board', { restoreViewport: true });
@@ -8600,6 +9131,122 @@ function zoomTo(scale: number) {
   const nextScale = clampScale(scale, getMinCameraScale(), MAX_CAMERA_SCALE);
   zoomAtViewportPoint(viewportW.value / 2, viewportH.value / 2, nextScale);
   requestRender();
+  schedulePersistViewport();
+}
+
+function fitToCanvas() {
+  if (!layoutBounds.value) return;
+  fitAndCenterCamera(layoutBounds.value);
+  requestRender();
+  schedulePersistViewport();
+}
+
+function centerOnRoot() {
+  const activeMind = getActiveMind(props.doc);
+  const mainRootId = activeMind?.roots?.[0]?.rootId ?? null;
+  const rootRect = mainRootId ? worldBoxes.value.get(mainRootId) : null;
+  if (rootRect && viewportW.value > 0 && viewportH.value > 0) {
+    const targetScale = 1;
+    const centerX = (rootRect.x1 + rootRect.x2) / 2;
+    const centerY = (rootRect.y1 + rootRect.y2) / 2;
+    setCamera({
+      scale: targetScale,
+      tx: viewportW.value / 2 - centerX * targetScale,
+      ty: viewportH.value / 2 - centerY * targetScale,
+    });
+  } else if (layoutBounds.value) {
+    centerCamera(1, layoutBounds.value);
+  }
+  requestRender();
+  schedulePersistViewport();
+}
+
+function onMinimapNavigate(payload: { worldX: number; worldY: number }) {
+  if (viewportW.value <= 0 || viewportH.value <= 0) return;
+  const s = camera.value.scale;
+  setCamera({
+    scale: s,
+    tx: viewportW.value / 2 - payload.worldX * s,
+    ty: viewportH.value / 2 - payload.worldY * s,
+  });
+  requestRender();
+}
+
+function onMinimapNavigateEnd() {
+  schedulePersistViewport();
+}
+
+function expandToLevel(level: number | 'all') {
+  const activeMind = getActiveMind(props.doc);
+  const nodes = getMindNodes();
+  if (!activeMind || !nodes) return false;
+  if (editingSession.value) commitEditingSession();
+
+  const changedStateByNodeId = new Map<string, { before: boolean; after: boolean }>();
+  const visited = new Set<string>();
+  const rootIds: string[] = Array.isArray(activeMind.roots)
+    ? activeMind.roots.map((r: any) => r?.rootId).filter((id: any): id is string => typeof id === 'string' && !!nodes[id])
+    : [];
+
+  const traverse = (nodeId: string, depth: number) => {
+    if (!nodeId || visited.has(nodeId)) return;
+    visited.add(nodeId);
+    const node = nodes[nodeId];
+    if (!node) return;
+    const children = Array.isArray(node.children) ? node.children : [];
+    if (children.length > 0) {
+      const before = !!node.collapsed;
+      const after = level === 'all' ? false : depth >= level;
+      if (before !== after) {
+        changedStateByNodeId.set(nodeId, { before, after });
+      }
+      for (const childId of children) {
+        traverse(childId, depth + 1);
+      }
+    }
+  };
+
+  for (const rootId of rootIds) {
+    traverse(rootId, 0);
+  }
+
+  if (!changedStateByNodeId.size) return false;
+  const previousSelection = snapshotSelection();
+  const changedIds = [...changedStateByNodeId.keys()];
+  const invalidateIds = Array.from(
+    new Set([
+      ...changedIds,
+      ...changedIds.flatMap((id) => collectSubtreeNodeIds(nodes, id)),
+      ...changedIds.flatMap((id) => collectAncestorNodeIds(id)),
+    ])
+  );
+
+  const applyLevelSnapshot = (which: 'before' | 'after', reason: string) => {
+    const currentNodes = getMindNodes();
+    if (!currentNodes) return;
+    changedStateByNodeId.forEach((state, nodeId) => {
+      const target = currentNodes[nodeId];
+      if (!target) return;
+      target.collapsed = which === 'after' ? state.after : state.before;
+    });
+    setSelection(previousSelection.ids, previousSelection.primaryId, { suppressRender: true, suppressFocus: true });
+    const rootAnchorSnapshots = snapshotRootBodyAnchors(rootIds);
+    void applyDocumentMutation(reason, {
+      markDirty: false,
+      invalidateSubtreeHeightNodeIds: invalidateIds,
+      reuseDescendantCounts: true,
+      reuseParentIndex: true,
+      rootAnchorSnapshots,
+    });
+  };
+
+  executeCommand({
+    name: `ExpandToLevel(${level})`,
+    do: () => applyLevelSnapshot('after', 'expand-to-level'),
+    undo: () => applyLevelSnapshot('before', 'undo-expand-to-level'),
+    redo: () => applyLevelSnapshot('after', 'redo-expand-to-level'),
+  });
+  return true;
 }
 
 watch(() => camera.value.scale, (s) => { emit('scaleChange', s); });
@@ -8607,11 +9254,19 @@ watch(() => camera.value.scale, (s) => { emit('scaleChange', s); });
 defineExpose({
   saveDocument,
   saveDocumentAs,
+  reloadFromDisk,
+  applyRestoredDraft,
+  flushRecoveryDraftNow,
   exportXmind,
   exportMarkdown,
   exportJson,
+  exportPng,
+  copyBranchAsImage,
   switchMindBoard,
   renameMindBoard,
+  addMindBoard,
+  duplicateMindBoard,
+  deleteMindBoard,
   updateRemoteBindingState,
   saveToRemoteBindingTarget,
   refreshSaveStatePresentation,
@@ -8620,6 +9275,9 @@ defineExpose({
   triggerHeaderRelationAction,
   triggerHeaderSummaryAction,
   zoomTo,
+  fitToCanvas,
+  centerOnRoot,
+  expandToLevel,
   handleMindMcpRequest,
   needsCloseConfirmation: () => shouldConfirmClose.value,
   requestDocumentClose,
@@ -12875,6 +13533,7 @@ async function onCanvasContextMenu(event: MouseEvent) {
     items: [
       { id: 'expand-all', label: '全部展开' },
       { id: 'collapse-all', label: '全部收起' },
+      { id: 'copy-branch-image', label: '复制分支为图片' },
       ...(secrecyMenuItem ? [secrecyMenuItem] : []),
       ...(relationMenuItem ? [relationMenuItem] : []),
       ...(summaryMenuItem ? [summaryMenuItem] : []),
@@ -12882,6 +13541,10 @@ async function onCanvasContextMenu(event: MouseEvent) {
   });
 
   if (applyBlankSelectionMenuAction(action)) return;
+  if (action === 'copy-branch-image') {
+    await copyBranchAsImage(hitId);
+    return;
+  }
   if (typeof action === 'string' && action.startsWith('secrecy-')) {
     applyRootSecrecyAction(hitId, action);
     return;
@@ -13424,6 +14087,8 @@ function onWindowKeyDown(event: KeyboardEvent) {
   const isSaveAsShortcut = isModifierPressed && !event.altKey && event.shiftKey && lowerKey === 's';
   const isToggleSearchPanelShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'f';
   const isToggleFormatPanelShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'w';
+  const isCenterOnRootShortcut = isModifierPressed && !event.altKey && !event.shiftKey && (event.key === '0' || event.code === 'Digit0');
+  const isFitToCanvasShortcut = isModifierPressed && !event.altKey && event.shiftKey && (event.key === '0' || event.code === 'Digit0');
   const isBoldShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'b';
   if (isSaveShortcut) {
     event.preventDefault();
@@ -13449,6 +14114,18 @@ function onWindowKeyDown(event: KeyboardEvent) {
     emit('toggleFormatPanel');
     return;
   }
+  if (isCenterOnRootShortcut) {
+    event.preventDefault();
+    event.stopPropagation();
+    centerOnRoot();
+    return;
+  }
+  if (isFitToCanvasShortcut) {
+    event.preventDefault();
+    event.stopPropagation();
+    fitToCanvas();
+    return;
+  }
   if (editingSession.value && !isTextEditingActive(event.target)) {
     return;
   }
@@ -13463,7 +14140,7 @@ function onWindowKeyDown(event: KeyboardEvent) {
   const isRedoShortcut =
     isModifierPressed && !event.altKey && (lowerKey === 'y' || (lowerKey === 'z' && event.shiftKey));
   const isSelectAllShortcut = isModifierPressed && !event.altKey && lowerKey === 'a';
-  const isSelectLeafNodesShortcut = isModifierPressed && !event.altKey && lowerKey === 't';
+  const isSelectLeafNodesShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 't';
   const isCopyShortcut = isModifierPressed && !event.altKey && lowerKey === 'c';
   const isCutShortcut = isModifierPressed && !event.altKey && lowerKey === 'x';
   const isLevelMarkerShortcut =
@@ -13477,8 +14154,11 @@ function onWindowKeyDown(event: KeyboardEvent) {
   const isEnterKey = event.key === 'Enter';
   const isAddParentShortcut = isEnterKey && isModifierPressed && !event.altKey && !event.shiftKey;
   const isEnterShortcut = isEnterKey && !isModifierPressed && !event.altKey && !event.shiftKey;
-  const isArrowNavigationShortcut = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key);
-  const isTabShortcut = event.key === 'Tab';
+  const isArrowNavigationShortcut =
+    !isModifierPressed &&
+    !event.altKey &&
+    ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key);
+  const isTabShortcut = event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey;
   const isSpaceShortcut = event.key === ' ' && !isModifierPressed && !event.altKey;
   const isPrintableCharacter =
     event.key.length === 1 &&
@@ -14506,13 +15186,19 @@ async function handleMindMcpRequest(method: string, params: any = {}) {
       const patchBuildMs = performance.now() - patchStartedAt;
       let playback;
       const playbackStartedAt = performance.now();
+      const preferInstant =
+        !isDocumentActive.value
+        || document.hidden
+        || params.windowVisible === false
+        || params.windowFocused === false;
       try {
         playback = await playMindTransactionPatch({
           target: props.doc,
           patch,
           activeBoardId: getActiveMind(props.doc)?.id ?? null,
+          preferInstant,
           applyMutation: applyDocumentMutation,
-          selectNode: (nodeId) => setSingleSelected(nodeId, { suppressRender: true }),
+          selectNode: (nodeId) => setSingleSelected(nodeId, { suppressRender: true, suppressFocus: true }),
           isCancelled: async () => {
             const status: any = await window.electronAPI.invoke('mind:mcpGetOperationStatus', { docId: props.docId });
             if (status?.stop?.reason === 'control-exited') {
@@ -14538,12 +15224,12 @@ async function handleMindMcpRequest(method: string, params: any = {}) {
         throw error;
       }
       const playbackMs = performance.now() - playbackStartedAt;
+      const plain = toPlainDoc(props.doc);
       if (playback.completedCount > 0 || playback.totalCount === 0) {
-        const committedDoc = toPlainDoc(props.doc);
         const command = createMindTransactionCommand({
           transactionId: String(params.transactionId || ''),
           expectedRevision,
-          afterDoc: committedDoc,
+          ...(playback.stopped ? { afterDoc: plain } : { patch }),
           changed: params.changed,
         }, {
           getCurrentDoc: () => beforeDoc,
@@ -14555,7 +15241,6 @@ async function handleMindMcpRequest(method: string, params: any = {}) {
         markContentDirty();
         history.recordExecuted(command);
       }
-      const plain = toPlainDoc(props.doc);
       const docSyncStartedAt = performance.now();
       await window.electronAPI.amind.docUpdate({ docId: props.docId, doc: plain });
       const docSyncMs = performance.now() - docSyncStartedAt;
@@ -14626,7 +15311,7 @@ async function handleMindMcpRequest(method: string, params: any = {}) {
       return { nodeIds: Array.from(selectedIds.value), primaryId: primarySelectedNodeId.value };
     case 'mind.setSelection': {
       const nodeIds = Array.isArray(params.nodeIds) ? params.nodeIds : [];
-      setSelection(nodeIds, params.primaryId ?? nodeIds[nodeIds.length - 1] ?? null);
+      setSelection(nodeIds, params.primaryId ?? nodeIds[nodeIds.length - 1] ?? null, { suppressFocus: true });
       return { ok: true, nodeIds: Array.from(selectedIds.value), primaryId: primarySelectedNodeId.value };
     }
     case 'mind.updateNodeText': {
@@ -14661,11 +15346,13 @@ async function handleMindMcpRequest(method: string, params: any = {}) {
         else if (op.type === 'copy_subtree') results.push(await handleMindMcpRequest('mind.copySubtree', op));
         else throw new Error(`Unsupported operation type: ${op.type}`);
       }
-      const saved = params.saveAfterApply === true ? await saveDocument() : null;
+      const saved = params.saveAfterApply === true
+        ? await saveDocument({ skipMinimumDuration: true, suppressAlert: true })
+        : null;
       return { ok: true, results, saved };
     }
     case 'mind.saveDocument': {
-      const saved = await saveDocument();
+      const saved = await saveDocument({ skipMinimumDuration: true, suppressAlert: true });
       return {
         ok: saved,
         needSaveAs: !props.filePath,
@@ -14836,6 +15523,25 @@ watch(
 );
 
 watch(
+  [contentRevision, isDirty],
+  ([, dirty], [, wasDirty]) => {
+    if (!props.docId) return;
+    if (!dirty) {
+      clearAutoDraftTimer();
+      lastDraftSavedRevision = -1;
+      if (wasDirty) {
+        void window.electronAPI.amind.recoveryClearDraft?.({ docId: props.docId }).catch(() => {});
+      }
+      return;
+    }
+    clearAutoDraftTimer();
+    autoDraftTimerId = window.setTimeout(() => {
+      void flushRecoveryDraftNow();
+    }, AUTO_DRAFT_DEBOUNCE_MS);
+  }
+);
+
+watch(
   [selectedIds, contentRevision],
   () => {
     scheduleNodeCountStateEmit();
@@ -15002,6 +15708,7 @@ onBeforeUnmount(() => {
   clearNodeWidthInteraction('beforeUnmount');
   clearImageInteraction('beforeUnmount');
   clearPersistTimer();
+  clearAutoDraftTimer();
   cleanup();
   cleanupMarquee();
   cancelInteraction('beforeUnmount');
@@ -15062,14 +15769,15 @@ onBeforeUnmount(() => {
 }
 
 .main-layout {
+  position: relative;
   height: 100%;
-  display: flex;
-  gap: 10px;
+  width: 100%;
   min-width: 0;
+  overflow: hidden;
 }
 
 .main-container {
-  flex: 1 1 auto;
+  width: 100%;
   height: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -15099,106 +15807,168 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
+/* ===== Floating Studio Drawers (Non-squeezing Overlays) ===== */
+
 .search-panel-shell,
 .format-panel-shell {
-  flex: 0 0 15%;
-  width: 15%;
-  min-width: 270px;
-  max-width: 15%;
-  height: 100%;
+  position: absolute;
+  top: 12px;
+  bottom: 14px;
+  z-index: 26;
   display: flex;
+  pointer-events: auto;
 }
 
 .search-panel-shell {
-  justify-content: flex-end;
+  left: 12px;
+  width: 274px;
+  max-width: calc(100% - 24px);
 }
 
 .format-panel-shell {
-  justify-content: flex-start;
-  // padding-right: 10px;
+  right: 14px;
+  width: 280px;
+  max-width: calc(100% - 28px);
+}
+
+.mind-drawer-left-enter-active,
+.mind-drawer-left-leave-active,
+.mind-drawer-right-enter-active,
+.mind-drawer-right-leave-active {
+  transition:
+    opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mind-drawer-left-enter-from,
+.mind-drawer-left-leave-to {
+  opacity: 0;
+  transform: translateX(-14px);
+}
+
+.mind-drawer-right-enter-from,
+.mind-drawer-right-leave-to {
+  opacity: 0;
+  transform: translateX(14px);
 }
 
 .search-panel,
 .format-panel {
   width: 100%;
   height: 100%;
-  border-radius: 10px;
+  border-radius: 14px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-.search-panel {
-  background:
-    linear-gradient(180deg, rgba(248, 252, 254, 0.96), rgba(240, 248, 251, 0.94)),
-    #ffffff;
-  border: 1px solid rgba(201, 216, 226, 0.96);
+  background: rgba(255, 255, 255, 0.93);
+  backdrop-filter: blur(22px) saturate(1.3);
+  -webkit-backdrop-filter: blur(22px) saturate(1.3);
+  border: 1px solid rgba(15, 23, 42, 0.085);
   box-shadow:
-    0 14px 28px rgba(15, 23, 42, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.84);
+    0 18px 42px -10px rgba(15, 23, 42, 0.13),
+    0 4px 14px -2px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
-.format-panel {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(245, 247, 250, 0.92)),
-    #ffffff;
-  border: 1px solid rgba(226, 232, 240, 0.92);
-  box-shadow:
-    0 12px 24px rgba(15, 23, 42, 0.07),
-    inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-
-.search-panel-header,
-.format-panel-header {
+.drawer-header {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 12px;
-  border-bottom: 1px solid rgba(226, 232, 240, 0.9);
-  background: rgba(255, 255, 255, 0.78);
+  padding: 10px 10px 9px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.065);
+  background: rgba(255, 255, 255, 0.65);
+  flex: 0 0 auto;
 }
 
-.search-panel-tab,
-.format-panel-tab {
-  min-width: 66px;
-  height: 30px;
-  padding: 0 14px;
+.drawer-segmented {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.055);
+}
+
+.drawer-segmented--triple {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.drawer-segment-btn {
+  height: 26px;
+  padding: 0 8px;
   border: none;
-  border-radius: 999px;
+  border-radius: 6.5px;
   background: transparent;
   color: #64748b;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   cursor: pointer;
   transition:
-    background-color 0.18s ease,
-    color 0.18s ease,
-    box-shadow 0.18s ease;
+    background-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 
-.search-panel-tab:hover,
-.format-panel-tab:hover {
-  background: rgba(148, 163, 184, 0.14);
+.drawer-segment-btn:hover:not(.is-active) {
+  color: #1e293b;
+}
+
+.drawer-segment-btn.is-active {
+  background: #ffffff;
   color: #0f172a;
+  font-weight: 700;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.1),
+    0 1px 1px rgba(15, 23, 42, 0.04);
 }
 
-.search-panel-tab.is-active {
+.drawer-segment-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
   background: #0f172a;
-  color: #f8fafc;
-  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.16);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
 }
 
-.format-panel-tab.is-active {
-  background: #0f172a;
-  color: #f8fafc;
-  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.16);
+.drawer-close-btn {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.drawer-close-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
 }
 
 .search-panel-body,
 .format-panel-body {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
-  padding: 14px 12px 18px;
 }
 
 .search-panel-body {
@@ -15206,343 +15976,338 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  padding: 10px 10px 8px;
 }
 
 .format-panel-body {
   overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 12px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.4) transparent;
 }
+
+.format-panel-body::-webkit-scrollbar {
+  width: 5px;
+}
+
+.format-panel-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.format-panel-body::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.36);
+  border-radius: 999px;
+}
+
+.format-panel-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.54);
+}
+
+/* ===== Left Drawer: Search & Filter ===== */
 
 .search-pane {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-height: 0;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 auto;
 }
 
-.search-query-card {
+.search-composer {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px;
-  border-radius: 16px;
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(241, 245, 249, 0.98)),
-    #ffffff;
-  box-shadow: 0 10px 22px rgba(15, 23, 42, 0.05);
+  gap: 6px;
   min-width: 0;
 }
 
-.search-query-label {
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-}
-
-.search-query-input {
-  width: 100%;
-  max-width: 100%;
-  height: 38px;
-  padding: 0 12px;
-  border: 1px solid rgba(148, 163, 184, 0.34);
-  border-radius: 12px;
-  outline: none;
-  box-sizing: border-box;
-  background: rgba(255, 255, 255, 0.95);
-  color: #0f172a;
-  font-size: 13px;
-  font-weight: 600;
-  transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease;
-}
-
-.search-query-input:focus {
-  border-color: rgba(14, 116, 144, 0.55);
-  box-shadow: 0 0 0 4px rgba(14, 116, 144, 0.12);
-}
-
-.search-action-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.search-action-button {
-  height: 32px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.96);
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
+.search-input-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 6px 0 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(248, 250, 252, 0.9);
   transition:
     border-color 0.16s ease,
     background-color 0.16s ease,
-    transform 0.16s ease,
     box-shadow 0.16s ease;
 }
 
-.search-action-button:hover:not(:disabled) {
-  transform: translateY(-1px);
-  border-color: rgba(14, 116, 144, 0.34);
-  background: rgba(240, 249, 255, 0.95);
-  box-shadow: 0 8px 14px rgba(14, 116, 144, 0.08);
+.search-input-field:focus-within {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.32);
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.06);
 }
 
-.search-action-button:disabled {
+.search-input-icon {
+  flex: 0 0 auto;
+  color: #94a3b8;
+  transition: color 0.15s ease;
+}
+
+.search-input-field:focus-within .search-input-icon {
+  color: #475569;
+}
+
+.search-input-control {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.search-input-control::placeholder {
+  color: #94a3b8;
+  font-weight: 400;
+}
+
+.search-input-clear {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.07);
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.search-input-clear:hover {
+  background: rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+}
+
+.search-replace-toggle {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.search-replace-toggle:hover {
+  background: rgba(15, 23, 42, 0.07);
+  color: #0f172a;
+}
+
+.search-replace-toggle.is-open {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.search-replace-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.search-replace-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.search-pill-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.search-pill-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.22);
+}
+
+.search-pill-btn--dark {
+  border-color: #0f172a;
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.search-pill-btn--dark:hover:not(:disabled) {
+  background: #1e293b;
+  border-color: #1e293b;
+}
+
+.search-pill-btn:disabled {
+  opacity: 0.38;
   cursor: not-allowed;
-  opacity: 0.45;
-  box-shadow: none;
 }
 
-.search-query-hint {
-  margin: 0;
+.search-replace-expand-enter-active,
+.search-replace-expand-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.search-replace-expand-enter-from,
+.search-replace-expand-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.search-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 2px 0;
+  min-height: 24px;
+}
+
+.search-status-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.search-status-count {
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.search-step-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.search-step-btn {
+  width: 22px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.search-step-btn:hover {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.search-clear-link {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
   color: #64748b;
   font-size: 11px;
-  line-height: 1.45;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 5px;
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+.search-clear-link:hover {
+  color: #0f172a;
+  background: rgba(15, 23, 42, 0.05);
 }
 
 .search-marker-groups {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
   flex: 0 0 auto;
   min-height: 0;
-  max-height: 30%;
+  max-height: 44%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding-right: 4px;
+  padding: 2px 4px 6px 2px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.4) transparent;
 }
 
-.search-results-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding: 0 2px;
+.search-marker-groups::-webkit-scrollbar {
+  width: 4px;
 }
 
-.search-results-meta-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  width: 100%;
-  flex-wrap: nowrap;
+.search-marker-groups::-webkit-scrollbar-track {
+  background: transparent;
 }
 
-.search-results-count {
-  color: #475569;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  white-space: nowrap;
-  flex: 0 0 auto;
+.search-marker-groups::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.38);
+  border-radius: 999px;
 }
 
 .search-results-chip {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-height: 22px;
-  max-width: 100%;
-  padding: 0 8px;
+  height: 20px;
+  max-width: 120px;
+  padding: 0 7px;
   border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  background: rgba(248, 250, 252, 0.9);
-  color: #475569;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
+  background: rgba(15, 23, 42, 0.06);
+  color: #334155;
+  font-size: 10.5px;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 0 1 auto;
-}
-
-.search-results-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  justify-content: flex-start;
-}
-
-.search-export-dropdown {
-  position: relative;
-  flex: 0 0 108px;
-}
-
-.search-export-trigger {
-  width: 100%;
-  height: 30px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.26);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease,
-    box-shadow 0.16s ease;
-}
-
-.search-export-trigger:hover:not(:disabled) {
-  border-color: rgba(14, 116, 144, 0.28);
-  background: rgba(248, 250, 252, 0.98);
-  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.06);
-}
-
-.search-export-trigger:disabled {
-  opacity: 0.56;
-  cursor: not-allowed;
-}
-
-.search-export-trigger-label {
-  color: #64748b;
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.search-export-trigger-value {
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.search-export-trigger-caret {
-  position: relative;
-  margin-left: auto;
-  width: 12px;
-  height: 12px;
-  flex: 0 0 auto;
-  overflow: visible;
-}
-
-.search-export-trigger-caret::before {
-  content: '';
-  position: absolute;
-  left: 2px;
-  top: 1px;
-  width: 7px;
-  height: 7px;
-  box-sizing: border-box;
-  border-right: 1.5px solid rgba(15, 23, 42, 0.72);
-  border-bottom: 1.5px solid rgba(15, 23, 42, 0.72);
-  transform: rotate(45deg);
-  transform-origin: center;
-  transition: transform 0.2s ease, border-color 0.2s ease;
-}
-
-.search-export-dropdown.is-open .search-export-trigger-caret::before {
-  transform: rotate(-135deg);
-}
-
-.search-export-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 12;
-  min-width: 108px;
-  padding: 5px;
-  border-radius: 10px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(255, 255, 255, 0.98);
-  box-shadow: 0 10px 18px rgba(15, 23, 42, 0.12);
-}
-
-.search-export-option {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 8px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color 0.18s ease,
-    border-color 0.18s ease;
-}
-
-.search-export-option:hover {
-  border-color: rgba(14, 116, 144, 0.2);
-  background: rgba(241, 245, 249, 0.9);
-}
-
-.search-export-option.is-active {
-  border-color: rgba(14, 116, 144, 0.24);
-  background: rgba(240, 249, 255, 0.92);
-}
-
-.search-export-option-title {
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.search-export-option-check {
-  width: 14px;
-  text-align: center;
-  color: #0284c7;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.search-export-button {
-  min-width: 56px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 9px;
-}
-
-.search-export-menu-enter-active,
-.search-export-menu-leave-active {
-  transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
-  transform-origin: top right;
-}
-
-.search-export-menu-enter-from,
-.search-export-menu-leave-to {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.97);
 }
 
 .search-result-shell {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
-  padding-top: 4px;
 }
 
 .search-result-list-shell {
-  flex: 1;
+  flex: 1 1 auto;
   height: 100%;
   min-height: 0;
   min-width: 0;
   overflow: auto;
   box-sizing: border-box;
-  padding-top: 4px;
-  padding-left: 4px;
-  padding-right: 14px;
-  padding-bottom: 14px;
+  padding: 2px 10px 10px 2px;
   scrollbar-width: none;
 }
 
@@ -15554,108 +16319,328 @@ onBeforeUnmount(() => {
 .search-result-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   width: max-content;
   min-width: 100%;
 }
 
 .search-result-item {
   position: relative;
-  z-index: 0;
   width: max-content;
   min-width: 100%;
   display: grid;
-  grid-template-columns: max-content auto;
-  align-items: start;
-  gap: 4px;
+  grid-template-columns: 22px auto;
+  align-items: center;
+  gap: 6px;
   padding: 7px 9px;
-  border: 1px solid rgba(203, 213, 225, 0.88);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.97);
-  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.03);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
   text-align: left;
   cursor: pointer;
   transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.18s ease,
-    background-color 0.18s ease;
+    background-color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .search-result-item:hover {
-  z-index: 2;
-  transform: translateY(-1px);
-  border-color: rgba(14, 116, 144, 0.3);
-  box-shadow: 0 8px 16px rgba(14, 116, 144, 0.08);
+  background: rgba(15, 23, 42, 0.045);
 }
 
 .search-result-item.is-active {
-  z-index: 3;
-  border-color: rgba(14, 116, 144, 0.6);
-  background: rgba(240, 249, 255, 0.98);
-  box-shadow:
-    0 0 0 3px rgba(14, 116, 144, 0.12),
-    0 8px 16px rgba(14, 116, 144, 0.08);
+  background: rgba(15, 23, 42, 0.075);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+.search-result-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: #0f172a;
 }
 
 .search-result-order {
-  color: #64748b;
-  font-size: 11px;
-  font-weight: 800;
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
 
-.search-result-text {
+.search-result-item.is-active .search-result-order {
   color: #0f172a;
+}
+
+.search-result-text {
+  color: #1e293b;
   font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-weight: 500;
+  line-height: 1.45;
   white-space: nowrap;
+}
+
+.search-result-item.is-active .search-result-text {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.search-result-mark {
+  background: rgba(250, 204, 21, 0.36);
+  color: #0f172a;
+  padding: 0 1px;
+  margin: 0 -1px;
+  border-radius: 3px;
+  font-weight: 700;
 }
 
 .search-result-text[data-empty='true']::before {
   content: ' ';
 }
 
+.search-idle-state,
 .search-empty-state {
-  flex: 1;
-  min-height: 100px;
+  flex: 1 1 auto;
+  min-height: 120px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 14px;
-  border: 1px dashed rgba(148, 163, 184, 0.3);
-  border-radius: 16px;
-  background: rgba(248, 250, 252, 0.86);
+  gap: 6px;
+  padding: 20px 16px;
+  text-align: center;
+}
+
+.search-idle-state--compact {
+  min-height: 72px;
+  padding: 12px;
+}
+
+.search-empty-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.045);
   color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+}
+
+.search-empty-title {
+  margin: 0;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.search-empty-desc {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 11.5px;
+  line-height: 1.55;
+  max-width: 210px;
+}
+
+.search-empty-action {
+  margin-top: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #ffffff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.search-empty-action:hover {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.24);
+  color: #0f172a;
+}
+
+.search-panel-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border-top: 1px solid rgba(15, 23, 42, 0.065);
+  background: rgba(248, 250, 252, 0.72);
+}
+
+.search-export-dropdown {
+  position: relative;
+  flex: 0 0 86px;
+}
+
+.search-export-trigger {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.search-export-trigger:hover:not(:disabled) {
+  border-color: rgba(15, 23, 42, 0.22);
+  background: #f8fafc;
+}
+
+.search-export-trigger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.search-export-trigger-value {
+  color: #0f172a;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.search-export-trigger-chevron {
+  color: #64748b;
+  transition: transform 0.18s ease;
+}
+
+.search-export-dropdown.is-open .search-export-trigger-chevron {
+  transform: rotate(180deg);
+}
+
+.search-export-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 16;
+  min-width: 112px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    0 12px 28px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+.search-export-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6.5px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.search-export-option:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.search-export-option.is-active {
+  background: rgba(15, 23, 42, 0.07);
+}
+
+.search-export-option-title {
+  color: #0f172a;
   font-size: 12px;
   font-weight: 600;
-  line-height: 1.6;
-  text-align: center;
+}
+
+.search-export-option-check {
+  color: #0f172a;
+}
+
+.search-export-submit {
+  flex: 1 1 auto;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #0f172a;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.search-export-submit:hover:not(:disabled) {
+  background: #1e293b;
+  border-color: #1e293b;
+}
+
+.search-export-submit:disabled {
+  border-color: rgba(15, 23, 42, 0.08);
+  background: rgba(15, 23, 42, 0.06);
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.search-export-menu-enter-active,
+.search-export-menu-leave-active {
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease;
+  transform-origin: bottom left;
+}
+
+.search-export-menu-enter-from,
+.search-export-menu-leave-to {
+  opacity: 0;
+  transform: translateY(4px) scale(0.97);
 }
 
 .search-panel-scrollbar {
   position: absolute;
   z-index: 8;
-  border: 1px solid rgba(203, 213, 225, 0.75);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.52);
-  backdrop-filter: blur(8px);
+  background: transparent;
   user-select: none;
 }
 
 .search-panel-scrollbar-x {
-  left: 0;
-  right: 14px;
+  left: 2px;
+  right: 10px;
   bottom: 0;
-  height: 8px;
+  height: 6px;
 }
 
 .search-panel-scrollbar-y {
-  top: 4px;
+  top: 2px;
   right: 0;
-  bottom: 14px;
-  width: 8px;
+  bottom: 10px;
+  width: 6px;
 }
 
 .search-panel-scrollbar-thumb {
@@ -15663,18 +16648,19 @@ onBeforeUnmount(() => {
   left: 0;
   top: 0;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(148, 163, 184, 0.34) 0%, rgba(100, 116, 139, 0.46) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  background: rgba(100, 116, 139, 0.28);
   cursor: pointer;
+  transition: background-color 0.15s ease;
 }
 
+.search-panel-scrollbar-thumb:hover,
 .search-panel-scrollbar-thumb.is-dragging {
-  background: linear-gradient(180deg, rgba(100, 116, 139, 0.5) 0%, rgba(71, 85, 105, 0.62) 100%);
+  background: rgba(71, 85, 105, 0.5);
 }
 
 .search-panel-scrollbar-thumb.is-disabled {
   cursor: default;
-  opacity: 0.55;
+  opacity: 0.4;
 }
 
 .search-panel-scrollbar-x .search-panel-scrollbar-thumb {
@@ -15685,173 +16671,171 @@ onBeforeUnmount(() => {
   width: 100%;
 }
 
-.search-marker-groups::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+/* ===== Right Drawer: Format & Style Inspector ===== */
+
+.format-selection-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 8px 10px 2px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(248, 250, 252, 0.92);
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
 }
 
-.search-marker-groups::-webkit-scrollbar-track {
-  background: rgba(226, 232, 240, 0.8);
-  border-radius: 999px;
-}
-
-.search-marker-groups::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.8);
-  border-radius: 999px;
-  border: 2px solid rgba(226, 232, 240, 0.8);
+.format-selection-banner-icon {
+  flex: 0 0 auto;
+  color: #64748b;
 }
 
 .style-panel {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 0;
 }
 
-.style-section {
+.inspector-section {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 14px;
-  border: 1px solid rgba(226, 232, 240, 0.96);
-  border-radius: 16px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.98) 100%);
-  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.04);
+  gap: 11px;
+  padding: 10px 0 13px;
 }
 
-.style-section+.style-section {
-  margin-top: 2px;
+.inspector-section + .inspector-section {
+  border-top: 1px solid rgba(15, 23, 42, 0.065);
 }
 
-.style-section-header {
+.inspector-section--theme {
+  padding-top: 6px;
+}
+
+.inspector-section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 2px;
-}
-
-.style-section-title {
-  margin: 0;
-  color: #0f172a;
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-}
-
-.style-control-block {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 2px;
-}
-
-.style-control-labels {
-  display: flex;
-  align-items: center;
-}
-
-.style-control-title,
-.style-inline-field-label {
-  color: #334155;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.style-preview-grid {
-  display: grid;
   gap: 8px;
 }
 
-.style-preview-grid--fill {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.inspector-section-title {
+  margin: 0;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
-.style-preview-grid--border {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.inspector-selection-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.065);
+  color: #334155;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-.style-preview-card {
+.inspector-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.inspector-field-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.inspector-field--grow {
+  flex: 4 1 0;
+}
+
+.inspector-field--align {
+  flex: 3 1 0;
+}
+
+.inspector-label {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.style-tile-strip {
+  display: grid;
+  gap: 5px;
+}
+
+.style-tile-strip--5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.style-tile-strip--4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.style-mini-tile {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px;
-  border: 1px solid rgba(203, 213, 225, 0.86);
-  border-radius: 14px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.96) 100%);
-  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.05);
+  align-items: center;
+  gap: 4px;
+  padding: 5px 3px 5px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(248, 250, 252, 0.85);
   cursor: pointer;
   transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.18s ease;
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
-.style-preview-card:hover,
-.style-font-card:hover,
-.style-weight-card:hover,
-.style-size-chip:hover,
-.style-toggle-button:hover,
-.style-align-button:hover {
-  transform: translateY(-1px);
+.style-mini-tile:hover {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.22);
 }
 
-.style-preview-card:hover,
-.style-font-card:hover,
-.style-weight-card:hover {
-  border-color: rgba(15, 23, 42, 0.26);
-  box-shadow: 0 10px 20px rgba(15, 23, 42, 0.08);
+.style-mini-tile.is-selected {
+  background: #ffffff;
+  border-color: #0f172a;
+  box-shadow: 0 0 0 1px #0f172a;
 }
 
-.style-preview-card.is-selected,
-.style-font-card.is-selected,
-.style-weight-card.is-selected,
-.style-size-chip.is-selected,
-.style-toggle-button.is-selected,
-.style-align-button.is-selected {
-  border-color: rgba(15, 23, 42, 0.82);
-  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.12);
-}
-
-.style-preview-card-art {
+.style-mini-tile-art {
   display: block;
   width: 100%;
-  border-radius: 12px;
-  overflow: hidden;
+  max-width: 44px;
 }
 
-.style-preview-card-art :deep(svg) {
+.style-mini-tile-art :deep(svg) {
   display: block;
   width: 100%;
   height: auto;
 }
 
-.style-preview-card-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  text-align: left;
+.style-mini-tile-label {
+  color: #475569;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
-.style-preview-card-title,
-.style-font-title {
+.style-mini-tile.is-selected .style-mini-tile-label {
   color: #0f172a;
-  font-size: 12px;
   font-weight: 700;
-}
-
-.style-preview-card-subtitle,
-.style-font-stack {
-  color: #64748b;
-  font-size: 11px;
-  line-height: 1.35;
-}
-
-.style-inline-field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .style-control-mask-shell {
@@ -15861,14 +16845,14 @@ onBeforeUnmount(() => {
 .style-control-mask {
   position: absolute;
   inset: 0;
-  border-radius: 14px;
-  background: rgba(241, 245, 249, 0.68);
-  backdrop-filter: saturate(0.85);
+  border-radius: 9px;
+  background: rgba(248, 250, 252, 0.65);
+  backdrop-filter: saturate(0.8);
   pointer-events: auto;
   z-index: 2;
 }
 
-.style-font-grid.is-editing-locked,
+.style-font-list.is-editing-locked,
 .style-size-grid.is-editing-locked {
   opacity: 0.45;
   filter: saturate(0.75);
@@ -15876,8 +16860,8 @@ onBeforeUnmount(() => {
 
 .style-color-picker {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .style-more-color-button {
@@ -15962,40 +16946,36 @@ onBeforeUnmount(() => {
 
 .style-color-item {
   position: relative;
-  width: 100%;
-  aspect-ratio: 1;
+  width: 26px;
+  height: 26px;
+  justify-self: center;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 1px solid rgba(203, 213, 225, 0.92);
+  border: none;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.98);
+  background: transparent;
   cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .style-color-item:hover {
-  border-color: rgba(15, 23, 42, 0.3);
-  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.08);
-  transform: translateY(-1px);
+  transform: scale(1.1);
 }
 
 .style-color-item[data-state='checked'] {
-  border-color: rgba(15, 23, 42, 0.82);
-  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.12);
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 0 0 3.5px #0f172a;
 }
 
 .style-color-swatch {
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   display: inline-block;
   border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.14);
 }
 
 .style-color-indicator {
@@ -16005,116 +16985,138 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   color: #0f172a;
-  font-size: 11px;
-  font-weight: 800;
-  text-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
   pointer-events: none;
 }
 
-.style-weight-grid,
-.style-size-grid,
-.style-toggle-grid,
-.style-align-grid {
+.style-color-indicator.is-light {
+  color: #ffffff;
+  filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.35));
+}
+
+.inspector-segmented {
   display: grid;
-  gap: 8px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.055);
 }
 
-.style-weight-grid {
+.inspector-segmented--5 {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
-.style-size-grid {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-
-.style-toggle-grid {
+.inspector-segmented--4 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.style-align-grid {
+.inspector-segmented--3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.style-weight-card,
-.style-size-chip,
-.style-toggle-button,
-.style-align-button {
+.style-weight-seg,
+.style-seg-icon-btn {
   min-width: 0;
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  background: rgba(255, 255, 255, 0.98);
-  color: #0f172a;
+  height: 26px;
+  border: none;
+  border-radius: 6.5px;
+  background: transparent;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease;
+    background-color 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
-.style-weight-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 6px 8px;
-  border-radius: 12px;
+.style-weight-seg:hover:not(.is-selected),
+.style-seg-icon-btn:hover:not(.is-selected) {
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.style-weight-seg.is-selected,
+.style-seg-icon-btn.is-selected {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.1),
+    0 1px 1px rgba(15, 23, 42, 0.04);
 }
 
 .style-weight-line {
-  width: 100%;
-  max-width: 30px;
+  width: 24px;
+  max-width: 72%;
   border-radius: 999px;
-  background: #0f172a;
+  background: currentColor;
 }
 
-.style-weight-label {
-  color: #475569;
-  font-size: 11px;
-  font-weight: 600;
+.style-font-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
-.style-font-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-
-.style-font-card {
+.style-font-row {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  border-radius: 14px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.96) 100%);
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.075);
+  background: rgba(248, 250, 252, 0.72);
   cursor: pointer;
   transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.18s ease,
-    opacity 0.18s ease;
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease,
+    opacity 0.15s ease;
 }
 
-.style-font-card.is-disabled {
+.style-font-row:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.2);
+}
+
+.style-font-row.is-selected {
+  background: #ffffff;
+  border-color: #0f172a;
+  box-shadow: 0 0 0 1px #0f172a;
+}
+
+.style-font-row.is-disabled {
   cursor: not-allowed;
-  opacity: 0.72;
+  opacity: 0.65;
 }
 
-.style-font-card.is-busy {
+.style-font-row.is-busy {
   border-color: rgba(59, 130, 246, 0.34);
 }
 
-.style-font-card.is-failed {
+.style-font-row.is-failed {
   border-color: rgba(239, 68, 68, 0.34);
 }
 
 .style-font-sample {
   flex: 0 0 auto;
-  width: 30px;
-  min-width: 30px;
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.05);
   color: #0f172a;
-  font-size: 20px;
-  line-height: 1;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.style-font-row.is-selected .style-font-sample {
+  background: #0f172a;
+  color: #ffffff;
 }
 
 .style-font-copy {
@@ -16122,25 +17124,43 @@ onBeforeUnmount(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   text-align: left;
 }
 
-.style-font-title,
+.style-font-title {
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .style-font-stack {
-  white-space: normal;
-  word-break: break-word;
+  color: #94a3b8;
+  font-size: 10px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.style-font-check {
+  flex: 0 0 auto;
+  color: #0f172a;
 }
 
 .style-font-status {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
+  gap: 5px;
+  padding: 3px 7px;
   border-radius: 999px;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
   white-space: nowrap;
 }
@@ -16161,136 +17181,120 @@ onBeforeUnmount(() => {
 }
 
 .style-font-status-spinner {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border-radius: 999px;
   border: 1.5px solid currentColor;
   border-right-color: transparent;
   animation: style-font-spin 0.75s linear infinite;
 }
 
-.style-size-chip,
-.style-toggle-button,
-.style-align-button {
-  height: 34px;
-  border-radius: 10px;
-  font-size: 12px;
-  font-weight: 700;
+.style-size-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
 }
 
 .style-size-chip {
+  min-width: 0;
+  height: 27px;
   padding: 0;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(248, 250, 252, 0.85);
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
-.style-toggle-button.is-bold {
-  font-weight: 800;
+.style-size-chip:hover:not(.is-selected) {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.22);
+  color: #0f172a;
 }
 
-.style-toggle-button.is-italic {
-  font-style: italic;
+.style-size-chip.is-selected {
+  border-color: #0f172a;
+  background: #0f172a;
+  color: #ffffff;
+  font-weight: 700;
 }
 
-.style-toggle-button.is-underline {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.style-toggle-button.is-strike {
-  text-decoration: line-through;
-}
-
-.style-align-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.style-align-preview {
-  width: 18px;
-  display: inline-flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.style-align-preview span {
-  height: 2px;
-  border-radius: 999px;
-  background: currentColor;
-}
-
-.style-align-preview.is-left span:nth-child(1) {
-  width: 100%;
-}
-
-.style-align-preview.is-left span:nth-child(2) {
-  width: 70%;
-}
-
-.style-align-preview.is-left span:nth-child(3) {
-  width: 86%;
-}
-
-.style-align-preview.is-center {
-  align-items: center;
-}
-
-.style-align-preview.is-center span:nth-child(1) {
-  width: 100%;
-}
-
-.style-align-preview.is-center span:nth-child(2) {
-  width: 74%;
-}
-
-.style-align-preview.is-center span:nth-child(3) {
-  width: 88%;
-}
-
-.style-align-preview.is-right {
-  align-items: flex-end;
-}
-
-.style-align-preview.is-right span:nth-child(1) {
-  width: 100%;
-}
-
-.style-align-preview.is-right span:nth-child(2) {
-  width: 70%;
-}
-
-.style-align-preview.is-right span:nth-child(3) {
-  width: 86%;
-}
+/* ===== Marker Panel ===== */
 
 .marker-panel {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
+  padding-top: 4px;
 }
 
 .marker-panel.is-disabled {
   user-select: none;
 }
 
+.marker-mode-segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.055);
+}
+
+.marker-mode-seg-btn {
+  height: 26px;
+  border: none;
+  border-radius: 6.5px;
+  background: transparent;
+  color: #64748b;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.marker-mode-seg-btn.is-active {
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 700;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.marker-mode-seg-btn--danger.is-active {
+  color: #be123c;
+  background: #fff1f2;
+  box-shadow: 0 1px 2px rgba(190, 18, 60, 0.12);
+}
+
 .marker-group {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 
 .marker-group-title {
   margin: 0;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .marker-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 6px;
+  gap: 4px;
 }
 
 .marker-tile {
@@ -16302,117 +17306,75 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
-  cursor: default;
+  cursor: pointer;
   transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    transform 0.16s ease;
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.14s ease;
 }
 
-.marker-panel.is-disabled .marker-tile {
+.marker-panel.is-disabled .marker-tile,
+.marker-panel.is-disabled .marker-mode-seg-btn,
+.marker-panel.is-disabled .marker-clear-button {
   pointer-events: none;
 }
 
 .marker-tile:hover {
-  background: rgba(15, 23, 42, 0.07);
-  border-color: rgba(148, 163, 184, 0.28);
-  cursor: pointer;
-  transform: translateY(-1px);
+  background: rgba(15, 23, 42, 0.06);
+  transform: scale(1.08);
 }
 
 .search-marker-tile.is-selected {
-  background: rgba(14, 116, 144, 0.12);
-  border-color: rgba(14, 116, 144, 0.38);
-  box-shadow: 0 0 0 3px rgba(14, 116, 144, 0.12);
+  background: rgba(15, 23, 42, 0.09);
+  border-color: rgba(15, 23, 42, 0.4);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.18);
 }
 
 .marker-tile-icon {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   object-fit: contain;
   pointer-events: none;
 }
 
-.marker-mode-panel {
-  margin-top: 4px;
+.marker-footer-actions {
+  margin-top: 2px;
   padding-top: 12px;
-  border-top: 1px solid rgba(226, 232, 240, 0.92);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.marker-mode-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.marker-mode-label {
-  color: #334155;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.marker-mode-switch {
-  position: relative;
-  width: 38px;
-  height: 22px;
-  border: none;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.38);
-  cursor: pointer;
-  transition: background-color 0.18s ease;
-}
-
-.marker-mode-switch.is-on {
-  background: rgba(208, 47, 72, 0.9);
-}
-
-.marker-mode-switch-thumb {
-  position: absolute;
-  left: 3px;
-  top: 3px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.2);
-  transition: transform 0.18s ease;
-}
-
-.marker-mode-switch.is-on .marker-mode-switch-thumb {
-  transform: translateX(16px);
+  border-top: 1px solid rgba(15, 23, 42, 0.065);
 }
 
 .marker-clear-button {
-  height: 32px;
-  border: 1px solid rgba(208, 47, 72, 0.2);
-  border-radius: 10px;
-  background: rgba(208, 47, 72, 0.08);
-  color: #9f1239;
-  font-size: 12px;
-  font-weight: 700;
+  width: 100%;
+  height: 30px;
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  border-radius: 8px;
+  background: rgba(255, 241, 242, 0.85);
+  color: #be123c;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   cursor: pointer;
   transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    transform 0.16s ease;
+    background-color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .marker-clear-button:hover {
-  background: rgba(208, 47, 72, 0.14);
-  border-color: rgba(208, 47, 72, 0.3);
-  transform: translateY(-1px);
+  background: rgba(255, 228, 230, 0.95);
+  border-color: rgba(225, 29, 72, 0.3);
 }
+
+/* ===== Theme Panel ===== */
 
 .theme-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .theme-card-grid {
@@ -16428,108 +17390,163 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
   padding: 8px;
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  border-radius: 10px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99) 0%, rgba(248, 250, 252, 0.98) 100%);
-  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.05);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  border-radius: 11px;
+  background: #ffffff;
   cursor: pointer;
   transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.18s ease;
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
 }
 
 .theme-card:hover {
+  border-color: rgba(15, 23, 42, 0.28);
+  box-shadow: 0 8px 18px -6px rgba(15, 23, 42, 0.1);
   transform: translateY(-1px);
-  border-color: rgba(15, 23, 42, 0.26);
-  box-shadow: 0 10px 20px rgba(15, 23, 42, 0.08);
 }
 
-.theme-preview {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 34px;
-  overflow: hidden;
-  border-radius: 8px;
-  border: 1px solid rgba(226, 232, 240, 0.92);
-  background: #ffffff;
-}
-
-.theme-preview-strip {
-  position: absolute;
-  inset: 7px;
+.theme-mini-canvas {
   display: flex;
-  overflow: hidden;
-  border-radius: 999px;
-  box-shadow:
-    inset 0 0 0 1px rgba(15, 23, 42, 0.08),
-    0 5px 12px rgba(15, 23, 42, 0.08);
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 62px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  background-color: #f8fafc;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.24) 1px, transparent 1px);
+  background-size: 10px 10px;
 }
 
-.theme-preview-swatch {
-  flex: 1 1 0;
-  min-width: 0;
+.theme-mini-root {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
 }
 
-.theme-preview-glow {
-  position: absolute;
-  inset: 7px;
+.theme-mini-connector {
+  width: 12px;
+  height: 1.5px;
+  background: rgba(148, 163, 184, 0.55);
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), transparent 58%);
-  pointer-events: none;
+}
+
+.theme-mini-branches {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.theme-mini-branch-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.theme-mini-pill {
+  width: 28px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.theme-mini-leaf {
+  width: 38px;
+  height: 7px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 0.75px rgba(15, 23, 42, 0.08);
+}
+
+.theme-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
 }
 
 .theme-card-copy {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
   text-align: left;
+  min-width: 0;
 }
 
 .theme-card-title {
   color: #0f172a;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
+  line-height: 1.3;
 }
 
 .theme-card-description {
   color: #64748b;
   font-size: 11px;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 
-.theme-card-action {
-  position: absolute;
-  bottom: 8px;
-  padding: 2px 6px;
+.theme-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.theme-card-icon-btn {
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
-  background: rgba(248, 250, 252, 0.96);
-  font-size: 10px;
-  font-weight: 800;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
-.theme-card-edit {
-  right: 42px;
-  color: #2563eb;
+.theme-card-icon-btn:hover {
+  background: rgba(15, 23, 42, 0.07);
+  color: #0f172a;
 }
 
-.theme-card-delete {
-  right: 8px;
-  color: #dc2626;
+.theme-card-icon-btn.is-danger:hover {
+  background: rgba(255, 228, 230, 0.9);
+  color: #be123c;
 }
 
 .theme-custom-button {
   width: 100%;
   height: 32px;
-  border: 1px solid rgba(15, 23, 42, 0.18);
+  border: 1px dashed rgba(15, 23, 42, 0.2);
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.98);
-  color: #0f172a;
+  background: rgba(248, 250, 252, 0.65);
+  color: #334155;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.theme-custom-button:hover {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.42);
+  color: #0f172a;
 }
 
 .theme-dialog-overlay {
@@ -16782,25 +17799,22 @@ onBeforeUnmount(() => {
   }
 }
 
-.marker-panel.is-disabled .marker-mode-switch,
-.marker-panel.is-disabled .marker-clear-button {
-  pointer-events: none;
-}
-
 .format-panel-body-mask {
   position: absolute;
   inset: 0;
-  border-radius: 0 0 10px 10px;
   z-index: 4;
-  background: rgba(241, 245, 249, 0.7);
-  backdrop-filter: saturate(0.85);
+  background: transparent;
   pointer-events: auto;
+  cursor: default;
 }
 
 .format-panel-body.is-disabled>.style-panel,
 .format-panel-body.is-disabled>.marker-panel {
-  opacity: 0.45;
-  filter: saturate(0.75);
+  opacity: 0.42;
+  filter: grayscale(0.18);
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 0.18s ease, filter 0.18s ease;
 }
 
 .mind-canvas {

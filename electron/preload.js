@@ -129,6 +129,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     mindClipboard: {
         writeNodeClipboard: (payload) => ipcRenderer.invoke('clipboard:writeMindNodes', payload),
         readNodeClipboard: () => ipcRenderer.invoke('clipboard:readMindNodes'),
+        writePngImage: (payload) => ipcRenderer.invoke('clipboard:writePngImage', payload),
     },
 
     amind: {
@@ -148,9 +149,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
         docGet: (payload) => ipcRenderer.invoke('amind:docGet', payload),
         docUpdate: (payload) => ipcRenderer.invoke('amind:docUpdate', payload),
+        viewportUpdate: (payload) => ipcRenderer.invoke('amind:viewportUpdate', payload),
+        checkExternalChange: (payload) => ipcRenderer.invoke('amind:checkExternalChange', payload),
+        reloadFromDisk: (payload) => ipcRenderer.invoke('amind:reloadFromDisk', payload),
+        confirmExternalConflict: (payload) => ipcRenderer.invoke('amind:confirmExternalConflict', payload),
+        recoverySaveDraft: (payload) => ipcRenderer.invoke('amind:recoverySaveDraft', payload),
+        recoveryClearDraft: (payload) => ipcRenderer.invoke('amind:recoveryClearDraft', payload),
+        recoveryListDrafts: () => ipcRenderer.invoke('amind:recoveryListDrafts'),
+        recoveryRestoreDraft: (payload) => ipcRenderer.invoke('amind:recoveryRestoreDraft', payload),
         workspaceGet: () => ipcRenderer.invoke('amind:workspaceGet'),
         workspaceActivateDocument: (payload) => ipcRenderer.invoke('amind:workspaceActivateDocument', payload),
         workspaceCloseDocument: (payload) => ipcRenderer.invoke('amind:workspaceCloseDocument', payload),
+        workspaceReorderDocuments: (payload) => ipcRenderer.invoke('amind:workspaceReorderDocuments', payload),
 
         save: (payload) => ipcRenderer.invoke('amind:save', payload),
         saveAsDialog: (payload) => ipcRenderer.invoke('amind:saveAsDialog', payload),
@@ -160,6 +170,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         exportAmindDialog: (payload) => ipcRenderer.invoke('amind:exportAmindDialog', payload),
         exportMarkdownDialog: (payload) => ipcRenderer.invoke('amind:exportMarkdownDialog', payload),
         exportJsonDialog: (payload) => ipcRenderer.invoke('amind:exportJsonDialog', payload),
+        exportPngDialog: (payload) => ipcRenderer.invoke('amind:exportPngDialog', payload),
         saveRecentPreview: (payload) => ipcRenderer.invoke('amind:saveRecentPreview', payload),
         prepareMindFonts: () => ipcRenderer.invoke('amind:prepareMindFonts'),
         retryMindFontDownload: (payload) => ipcRenderer.invoke('amind:retryMindFontDownload', payload),

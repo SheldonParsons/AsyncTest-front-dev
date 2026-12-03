@@ -10,6 +10,7 @@ import {
 import { collectSubtreeNodeIds } from '@/mind/core/commands/subtreeSnapshot';
 import { doSummaryRangesOverlap, getNodeSummaries, getRegularChildIds, getNodeSummaryLaneMap } from '@/mind/core/summaryMeta';
 import { measureNodeVisualLayout, type NodeTextLayout } from '../textLayout';
+import { getCollapsedNodeRightExtensionPx } from '../collapseTags';
 import { DEBUG_MIND_PERF_PROBE } from '../constants';
 
 /** 节点在 world 坐标系中的包围盒 */
@@ -517,6 +518,8 @@ export function useLayout(
         const summaryParents = Object.entries(nodes)
             .filter(([, parentNode]) => !!parentNode && !parentNode.collapsed && getNodeSummaries(parentNode).length > 0)
             .sort(([aId], [bId]) => resolveParentDepth(bId) - resolveParentDepth(aId));
+        if (!summaryParents.length) return;
+        const collapsedDescendantCountCache = new Map<string, number>();
         for (const [parentId, parentNode] of summaryParents) {
             if (!parentNode || parentNode.collapsed) continue;
             const summaries = getNodeSummaries(parentNode);
@@ -549,9 +552,14 @@ export function useLayout(
                 coveredNodeIds.forEach((coveredNodeId) => {
                     const rect = layoutLocal.get(coveredNodeId);
                     if (!rect) return;
+                    const collapseRightExt = getCollapsedNodeRightExtensionPx(
+                        nodes,
+                        coveredNodeId,
+                        collapsedDescendantCountCache
+                    );
                     rangeTop = Math.min(rangeTop, rect.y);
                     rangeBottom = Math.max(rangeBottom, rect.y + rect.h);
-                    rangeRight = Math.max(rangeRight, rect.x + rect.w);
+                    rangeRight = Math.max(rangeRight, rect.x + rect.w + collapseRightExt);
                 });
                 if (!Number.isFinite(rangeTop) || !Number.isFinite(rangeBottom) || !Number.isFinite(rangeRight)) {
                     return null;
@@ -591,7 +599,12 @@ export function useLayout(
                 for (const subtreeNodeId of collectSubtreeNodeIds(nodes, summary.summaryNodeId)) {
                     const rect = layoutLocal.get(subtreeNodeId);
                     if (!rect) continue;
-                    subtreeRight = Math.max(subtreeRight, rect.x + rect.w);
+                    const collapseRightExt = getCollapsedNodeRightExtensionPx(
+                        nodes,
+                        subtreeNodeId,
+                        collapsedDescendantCountCache
+                    );
+                    subtreeRight = Math.max(subtreeRight, rect.x + rect.w + collapseRightExt);
                 }
                 if (Number.isFinite(subtreeRight)) {
                     placedSummarySubtreeRightById.set(summary.id, subtreeRight);

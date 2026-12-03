@@ -151,9 +151,11 @@ export class WindowManager {
   async createOrFocus(key, config = {}) {
     const existing = this.get(key);
     if (existing) {
-      if (existing.isMinimized()) existing.restore();
-      existing.show();
-      existing.focus();
+      if (config.focusExisting !== false) {
+        if (existing.isMinimized()) existing.restore();
+        existing.show();
+        existing.focus();
+      }
       return existing;
     }
 
@@ -172,6 +174,7 @@ export class WindowManager {
       closeBehavior = 'platform',
       trafficLightPosition = { x: 12, y: 12 },
       show = true,
+      showInactive = false,
       resizable = true,
       route = '/',
       hash,
@@ -340,7 +343,13 @@ export class WindowManager {
     });
 
     win.once('ready-to-show', () => {
-      if (show) win.show();
+      if (show) {
+        if (showInactive === true && typeof win.showInactive === 'function') {
+          win.showInactive();
+        } else {
+          win.show();
+        }
+      }
       if (typeof onReadyToShow === 'function') onReadyToShow(win);
     });
 

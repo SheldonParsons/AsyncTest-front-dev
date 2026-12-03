@@ -3,13 +3,14 @@ import path from 'node:path';
 import { app, dialog, ipcMain, shell } from 'electron';
 import { AMIND_EXT } from './constants.js';
 import { buildAmindBuffer, createEmptyDoc, readAmindAsset, readAmindBuffer, readAmindFile, writeAmindFile } from './amindFileService.node.js';
-import { readXmindAsAmindDoc, writeXmindFile } from './xmindFileService.node.js';
+import { inspectAmindReachability, readXmindAsAmindDoc, writeXmindFile } from './xmindFileService.node.js';
 import { docToMarkdown, markdownToDoc, readMarkdownFile, writeMarkdownFile } from './markdownService.node.js';
 import { docToJson, jsonToDoc, readJsonFile, writeJsonFile } from './jsonService.node.js';
 import { createAmindAssetCache } from './amindAssetCache.node.js';
 import { createRecentStore } from './recentStore.js';
 import { createDocStore } from './docStore.node.js';
 import { createMindFontService } from './fontService.node.js';
+import { createMindRecoveryStore } from './recoveryStore.node.js';
 import { migrateLegacyMindStyles } from './styleMigration.node.js';
 import { removeMindRootDescendants } from './mcpDocumentService.node.js';
 
@@ -73,6 +74,8 @@ function getDocXmindDefaultPath(doc, requestedDefaultPath) {
 export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], windowManager }) {
   const recentStore = createRecentStore({ userDataPath, fallbackUserDataPaths: recentFallbackUserDataPaths });
   const assetCache = createAmindAssetCache();
+  const recoveryStore = createMindRecoveryStore({ userDataPath });
+  void recoveryStore.pruneOldDrafts().catch(() => {});
 
   const docStore = createDocStore();
   const mindFontService = createMindFontService({
@@ -120,12 +123,64 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     return filePath || docId;
   }
 
+  function readDiskFingerprint(filePath) {
+    if (!filePath || typeof filePath !== 'string') return null;
+    try {
+      const stat = fs.statSync(filePath);
+      return {
+        exists: true,
+        mtimeMs: Math.round(stat.mtimeMs),
+        size: stat.size,
+      };
+    } catch (error) {
+      if (error?.code === 'ENOENT') return { exists: false, mtimeMs: null, size: null };
+      return null;
+    }
+  }
+
+  function checkEntryExternalChange(entry) {
+    if (!entry?.filePath || !entry?.diskFingerprint) {
+      return { changed: false, missing: false, filePath: entry?.filePath ?? null };
+    }
+    const current = readDiskFingerprint(entry.filePath);
+    if (!current) {
+      return { changed: false, missing: false, filePath: entry.filePath };
+    }
+    if (!current.exists) {
+      return {
+        changed: true,
+        missing: true,
+        filePath: entry.filePath,
+        diskMtimeMs: null,
+        diskSize: null,
+        baselineMtimeMs: entry.diskFingerprint.mtimeMs ?? null,
+      };
+    }
+    const changed =
+      current.mtimeMs !== entry.diskFingerprint.mtimeMs
+      || current.size !== entry.diskFingerprint.size;
+    return {
+      changed,
+      missing: false,
+      filePath: entry.filePath,
+      diskMtimeMs: current.mtimeMs,
+      diskSize: current.size,
+      baselineMtimeMs: entry.diskFingerprint.mtimeMs ?? null,
+    };
+  }
+
   function buildMindWindowTitle(filePath) {
     return filePath ? `AsyncTest Mind - ${path.basename(filePath)}` : 'AsyncTest Mind';
   }
 
   function buildImportWindowTitle(title) {
     return title ? `AsyncTest Mind - ${title}` : 'AsyncTest Mind';
+  }
+
+  function shouldFocusMindWindow(focusWindow, existedBefore) {
+    if (focusWindow === false || focusWindow === 'never') return false;
+    if (focusWindow === 'if-created') return !existedBefore;
+    return true;
   }
 
   function showMindWindow(windowKey = MIND_WORKSPACE_WINDOW_KEY) {
@@ -155,6 +210,7 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
             docId,
             filePath: entry.filePath ?? null,
             doc: entry.doc,
+            recovered: !!entry.recoveredFromId,
           };
         })
         .filter(Boolean),
@@ -205,9 +261,17 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     return true;
   }
 
-  function removeDocumentFromIndexes(docId) {
+  function removeDocumentFromIndexes(docId, { clearRecovery = true } = {}) {
     const entry = docStore.get(docId);
     if (!entry) return;
+    if (clearRecovery) {
+      void recoveryStore.clearDraft({
+        docId,
+        filePath: entry.filePath,
+        recoveryId: entry.recoveredFromId,
+        onlyIfDocIdMatches: entry.recoveredFromId ? null : docId,
+      }).catch(() => {});
+    }
     if (entry.filePath) {
       const fk = normalizeFileKey(entry.filePath);
       if (fileIndex.get(fk) === docId) fileIndex.delete(fk);
@@ -232,7 +296,7 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     const documentIds = [...workspaceDocumentIds];
     workspaceDocumentIds.length = 0;
     activeWorkspaceDocId = null;
-    documentIds.forEach(removeDocumentFromIndexes);
+    documentIds.forEach((id) => removeDocumentFromIndexes(id));
   }
 
   function normalizeRemoteBindingKey(remoteBinding) {
@@ -267,10 +331,12 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     refreshWorkspaceWindowTitle();
   }
 
-  async function openMindWindow({ docId, filePath, title }) {
+  async function openMindWindow({ docId, filePath, title, focusWindow = 'always' }) {
     if (!windowManager) throw new Error('initAmindMain requires windowManager');
 
     const windowKey = MIND_WORKSPACE_WINDOW_KEY;
+    const existedBefore = !!windowManager.get(windowKey);
+    const shouldFocus = shouldFocusMindWindow(focusWindow, existedBefore);
     attachDocumentToWorkspace(docId, { activate: true });
 
     await windowManager.createOrFocus(windowKey, {
@@ -283,6 +349,8 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
       y: 120,
       modal: false,
       alwaysOnTop: false,
+      focusExisting: shouldFocus,
+      showInactive: !shouldFocus,
       trafficLightPosition: { x: 16, y: 20 },
       nativeHeaderless: true,
       openDevTools: true,
@@ -308,13 +376,14 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
 
     refreshWorkspaceWindowTitle();
     notifyWorkspaceChanged('open-document', docId);
-    showMindWindow(windowKey);
+    if (shouldFocus) showMindWindow(windowKey);
     return { windowKey, documentKey: getMindDocumentTargetKey(docId) };
   }
 
-  async function newAndOpenWindow(payload = {}) {
+  async function newAndOpenWindow(payload = {}, options = {}) {
     const docId = newDocId();
     const title = typeof payload.title === 'string' && payload.title.trim() ? payload.title.trim() : undefined;
+    const focusWindow = options.focusWindow ?? payload.focusWindow ?? 'always';
     const doc = createDocumentFromMcpOptions({ ...payload, title });
     console.info('[mind-style-debug:main] create new window doc manifest', {
       renderStylePreset: doc?.manifest?.renderStylePreset ?? null,
@@ -323,19 +392,27 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     });
     docStore.create(docId, { doc, filePath: null, windowKey: null });
 
-    const opened = await openMindWindow({ docId, filePath: null, title: buildImportWindowTitle(doc?.manifest?.title) });
+    const opened = await openMindWindow({
+      docId,
+      filePath: null,
+      title: buildImportWindowTitle(doc?.manifest?.title),
+      focusWindow,
+    });
     return { docId, filePath: null, windowKey: opened?.windowKey ?? null };
   }
 
-  async function openFileInWindow(filePath) {
+  async function openFileInWindow(filePath, options = {}) {
     const absInput = path.resolve(filePath);
+    const focusWindow = options.focusWindow ?? 'always';
 
     const fkInput = normalizeFileKey(absInput);
     const existingDocId = fileIndex.get(fkInput);
     if (existingDocId) {
       const entry = docStore.mustGet(existingDocId);
       activateWorkspaceDocument(existingDocId);
-      if (entry.windowKey) showMindWindow(entry.windowKey);
+      if (entry.windowKey && shouldFocusMindWindow(focusWindow, !!windowManager?.get(entry.windowKey))) {
+        showMindWindow(entry.windowKey);
+      }
       return { reused: true, docId: existingDocId, filePath: entry.filePath, windowKey: entry.windowKey ?? null };
     }
 
@@ -348,7 +425,9 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     if (existingDocId2) {
       const entry = docStore.mustGet(existingDocId2);
       activateWorkspaceDocument(existingDocId2);
-      if (entry.windowKey) showMindWindow(entry.windowKey);
+      if (entry.windowKey && shouldFocusMindWindow(focusWindow, !!windowManager?.get(entry.windowKey))) {
+        showMindWindow(entry.windowKey);
+      }
       return { reused: true, docId: existingDocId2, filePath: entry.filePath, windowKey: entry.windowKey ?? null };
     }
 
@@ -360,10 +439,15 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     notifyRecentEntriesChanged();
 
     const docId = newDocId();
-    docStore.create(docId, { doc, filePath: realAbs, windowKey: null });
+    docStore.create(docId, {
+      doc,
+      filePath: realAbs,
+      windowKey: null,
+      diskFingerprint: readDiskFingerprint(realAbs),
+    });
     fileIndex.set(fkReal, docId);
 
-    const opened = await openMindWindow({ docId, filePath: realAbs, title: buildMindWindowTitle(realAbs) });
+    const opened = await openMindWindow({ docId, filePath: realAbs, title: buildMindWindowTitle(realAbs), focusWindow });
 
     return { reused: false, docId, filePath: realAbs, windowKey: opened?.windowKey ?? null };
   }
@@ -402,7 +486,7 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     addRecentForMac(result.path);
     notifyRecentEntriesChanged();
     if (options.openWindow === true) {
-      const opened = await openFileInWindow(result.path);
+      const opened = await openFileInWindow(result.path, { focusWindow: options.focusWindow });
       return { ...opened, created: true };
     }
     return {
@@ -508,6 +592,10 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
 
     docStore.setFilePath(docId, abs);
     docStore.setDoc(docId, saved);
+    docStore.setDiskFingerprint(docId, readDiskFingerprint(abs));
+    void recoveryStore.clearDraft({ docId, filePath: oldFilePath, recoveryId: entry.recoveredFromId }).catch(() => {});
+    void recoveryStore.clearDraft({ docId, filePath: abs }).catch(() => {});
+    docStore.setRecoveredFromId(docId, null);
     refreshWindowTitle(docId);
 
     if (oldFk && fileIndex.get(oldFk) === docId) fileIndex.delete(oldFk);
@@ -529,7 +617,7 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     };
   }
 
-  async function importXmindFileInWindow(filePath) {
+  async function importXmindFileInWindow(filePath, options = {}) {
     const { path: abs, doc } = await readXmindAsAmindDoc(filePath);
     migrateLegacyMindStyles(doc);
     await mindFontService.normalizeDocFonts(doc);
@@ -544,6 +632,7 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
       docId,
       filePath: null,
       title: buildImportWindowTitle(doc?.manifest?.title || path.basename(abs, '.xmind')),
+      focusWindow: options.focusWindow ?? 'always',
     });
     return {
       reused: false,
@@ -717,13 +806,174 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
   });
 
   ipcMain.handle('amind:docGet', async (event, { docId }) => {
-    const { doc, filePath } = docStore.mustGet(docId);
-    return { docId, filePath, doc };
+    const { doc, filePath, recoveredFromId } = docStore.mustGet(docId);
+    return { docId, filePath, doc, recovered: !!recoveredFromId };
   });
 
   ipcMain.handle('amind:docUpdate', async (event, { docId, doc }) => {
     const entry = docStore.setDoc(docId, doc);
     return { docId, filePath: entry.filePath };
+  });
+
+  ipcMain.handle('amind:viewportUpdate', async (event, { docId, boardId, viewport } = {}) => {
+    const entry = docStore.get(docId);
+    if (!entry?.doc || !viewport || typeof viewport !== 'object') {
+      return { ok: false };
+    }
+    const targetBoardId = boardId || entry.doc?.mind?.activeMindId || entry.doc?.mind?.order?.[0];
+    const board = targetBoardId ? entry.doc?.mind?.minds?.[targetBoardId] : null;
+    if (!board || typeof board !== 'object') return { ok: false };
+    board.view = board.view && typeof board.view === 'object' ? board.view : {};
+    board.view.viewport = {
+      ...(board.view.viewport && typeof board.view.viewport === 'object' ? board.view.viewport : {}),
+      ...viewport,
+    };
+    return { ok: true, docId, boardId: targetBoardId };
+  });
+
+  ipcMain.handle('amind:checkExternalChange', async (event, { docId } = {}) => {
+    const entry = docStore.get(docId);
+    if (!entry) return { changed: false, missing: false, filePath: null };
+    return checkEntryExternalChange(entry);
+  });
+
+  ipcMain.handle('amind:reloadFromDisk', async (event, { docId } = {}) => {
+    const entry = docStore.mustGet(docId);
+    if (!entry.filePath) throw new Error('reloadFromDisk requires a saved filePath');
+    const { path: realAbs, doc } = await readAmindFile(entry.filePath);
+    migrateLegacyMindStyles(doc);
+    await mindFontService.normalizeDocFonts(doc);
+    docStore.setFilePath(docId, realAbs);
+    docStore.setDoc(docId, doc);
+    docStore.setDiskFingerprint(docId, readDiskFingerprint(realAbs));
+    void recoveryStore.clearDraft({ docId, filePath: realAbs, recoveryId: entry.recoveredFromId }).catch(() => {});
+    docStore.setRecoveredFromId(docId, null);
+    refreshWindowTitle(docId);
+    return {
+      ok: true,
+      docId,
+      filePath: realAbs,
+      doc,
+      savedAt: doc?.manifest?.updatedAt ?? null,
+      title: doc?.manifest?.title ?? null,
+    };
+  });
+
+  ipcMain.handle('amind:confirmExternalConflict', async (event, { filePath, missing = false } = {}) => {
+    const parentWin = windowManager?.get(MIND_WORKSPACE_WINDOW_KEY) || undefined;
+    const fileName = filePath ? path.basename(filePath) : '当前文档';
+    if (missing) {
+      const { response } = await dialog.showMessageBox(parentWin, {
+        type: 'warning',
+        title: '原文件已移动或删除',
+        message: `磁盘上的「${fileName}」已被移动或删除。`,
+        detail: '你可以选择直接重新写回原路径，或另存为新文件。',
+        buttons: ['重新写回原路径', '另存为新文件', '取消'],
+        defaultId: 0,
+        cancelId: 2,
+        noLink: true,
+      });
+      if (response === 0) return { action: 'overwrite' };
+      if (response === 1) return { action: 'saveAs' };
+      return { action: 'cancel' };
+    }
+    const { response } = await dialog.showMessageBox(parentWin, {
+      type: 'warning',
+      title: '文件已在外部修改',
+      message: `「${fileName}」在磁盘上的内容已发生变更。`,
+      detail: '直接保存将覆盖外部修改。请选择如何处理：',
+      buttons: ['从磁盘重新加载', '覆盖磁盘文件', '另存为新文件', '取消'],
+      defaultId: 0,
+      cancelId: 3,
+      noLink: true,
+    });
+    if (response === 0) return { action: 'reload' };
+    if (response === 1) return { action: 'overwrite' };
+    if (response === 2) return { action: 'saveAs' };
+    return { action: 'cancel' };
+  });
+
+  ipcMain.handle('amind:recoverySaveDraft', async (event, { docId, doc, title } = {}) => {
+    const entry = docStore.get(docId);
+    if (!entry) return null;
+    const targetDoc = doc && typeof doc === 'object' ? doc : entry.doc;
+    return await recoveryStore.saveDraft({
+      docId,
+      filePath: entry.filePath ?? null,
+      title: title ?? targetDoc?.manifest?.title ?? null,
+      doc: targetDoc,
+    });
+  });
+
+  ipcMain.handle('amind:recoveryClearDraft', async (event, { docId = null, filePath = null, recoveryId = null } = {}) => {
+    const entry = docId ? docStore.get(docId) : null;
+    return await recoveryStore.clearDraft({
+      docId,
+      filePath: filePath ?? entry?.filePath ?? null,
+      recoveryId: recoveryId ?? entry?.recoveredFromId ?? null,
+    });
+  });
+
+  ipcMain.handle('amind:recoveryListDrafts', async () => {
+    const openEntries = docStore.entries();
+    const excludeDocIds = openEntries.map(([id]) => id);
+    const excludeRecoveryIds = openEntries.map(([, entry]) => entry?.recoveredFromId).filter(Boolean);
+    return await recoveryStore.listDrafts({ excludeDocIds, excludeRecoveryIds });
+  });
+
+  ipcMain.handle('amind:recoveryRestoreDraft', async (event, { recoveryId } = {}) => {
+    if (!recoveryId || typeof recoveryId !== 'string') throw new Error('recoveryId is required');
+    const draft = await recoveryStore.readDraft(recoveryId);
+    const doc = draft.doc;
+    migrateLegacyMindStyles(doc);
+    await mindFontService.normalizeDocFonts(doc);
+
+    const hasExistingFile = !!(draft.filePath && fs.existsSync(draft.filePath));
+    const targetFilePath = hasExistingFile ? path.resolve(draft.filePath) : null;
+
+    if (targetFilePath) {
+      const fk = normalizeFileKey(targetFilePath);
+      const existingDocId = fileIndex.get(fk);
+      if (existingDocId) {
+        const existingEntry = docStore.mustGet(existingDocId);
+        docStore.setDoc(existingDocId, doc);
+        docStore.setRecoveredFromId(existingDocId, recoveryId);
+        activateWorkspaceDocument(existingDocId);
+        if (windowManager?.get(MIND_WORKSPACE_WINDOW_KEY)) {
+          windowManager.sendTo(MIND_WORKSPACE_WINDOW_KEY, 'amind:draft-restored', {
+            docId: existingDocId,
+            filePath: existingEntry.filePath,
+            doc,
+          });
+        }
+        showMindWindow();
+        return {
+          reused: true,
+          docId: existingDocId,
+          filePath: existingEntry.filePath,
+          doc,
+          recovered: true,
+        };
+      }
+    }
+
+    const docId = newDocId();
+    docStore.create(docId, {
+      doc,
+      filePath: targetFilePath,
+      windowKey: null,
+      diskFingerprint: targetFilePath ? readDiskFingerprint(targetFilePath) : null,
+      recoveredFromId: recoveryId,
+    });
+    if (targetFilePath) {
+      fileIndex.set(normalizeFileKey(targetFilePath), docId);
+    }
+
+    const title = targetFilePath
+      ? buildMindWindowTitle(targetFilePath)
+      : buildImportWindowTitle(draft.title || doc?.manifest?.title);
+    const opened = await openMindWindow({ docId, filePath: targetFilePath, title, focusWindow: 'always' });
+    return { reused: false, docId, filePath: targetFilePath, windowKey: opened?.windowKey ?? null, recovered: true };
   });
 
   ipcMain.handle('amind:workspaceGet', async () => getWorkspaceSnapshot());
@@ -737,6 +987,25 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
   ipcMain.handle('amind:workspaceCloseDocument', async (event, { docId } = {}) => {
     if (!docId) return { closed: false, ...getWorkspaceSnapshot() };
     return closeWorkspaceDocument(docId);
+  });
+
+  ipcMain.handle('amind:workspaceReorderDocuments', async (event, { docIds } = {}) => {
+    if (!Array.isArray(docIds) || !docIds.length) {
+      return { reordered: false, ...getWorkspaceSnapshot() };
+    }
+    const currentSet = new Set(workspaceDocumentIds);
+    const nextOrder = [];
+    for (const id of docIds) {
+      if (typeof id === 'string' && currentSet.has(id) && !nextOrder.includes(id)) {
+        nextOrder.push(id);
+      }
+    }
+    for (const id of workspaceDocumentIds) {
+      if (!nextOrder.includes(id)) nextOrder.push(id);
+    }
+    workspaceDocumentIds.length = 0;
+    workspaceDocumentIds.push(...nextOrder);
+    return { reordered: true, ...getWorkspaceSnapshot() };
   });
 
   ipcMain.handle('amind:prepareMindFonts', async () => {
@@ -787,6 +1056,34 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     return await openFileInWindow(selectedPath);
   });
 
+  async function writeXmindForManualExport(filePath, doc, thumbnail) {
+    try {
+      const result = await writeXmindFile(filePath, doc, thumbnail);
+      return { path: result.path, skippedUnreachableNodes: 0 };
+    } catch (error) {
+      if (error?.details?.reason !== 'UNREACHABLE_NODES') throw error;
+      const summary = inspectAmindReachability(doc);
+      const unreachableCount = summary.unreachableNodeCount || error?.details?.unreachableNodeCount || 0;
+      const reachableCount = summary.reachableNodeCount || error?.details?.reachableNodeCount || 0;
+      const parentWin = windowManager?.get(MIND_WORKSPACE_WINDOW_KEY) || undefined;
+      const { response } = await dialog.showMessageBox(parentWin, {
+        type: 'warning',
+        title: '检测到历史残留节点',
+        message: `当前文档包含 ${unreachableCount} 个不在画布中的历史残留节点。`,
+        detail: `这些节点在画布中不可见（通常由旧版本删除或移动操作残留）。是否跳过这些残留节点，仅将画布上全部 ${reachableCount} 个有效节点导出为 XMind？（原 .amind 文件不会被修改）`,
+        buttons: ['跳过残留并导出', '取消'],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      });
+      if (response !== 0) return null;
+      const result = await writeXmindFile(filePath, doc, thumbnail, {
+        ignoreUnreachableNodes: true,
+      });
+      return { path: result.path, skippedUnreachableNodes: unreachableCount };
+    }
+  }
+
   ipcMain.handle('amind:exportXmindDialog', async (event, { docId, defaultPath, thumbnailBytes }) => {
     const entry = docStore.mustGet(docId);
     const { canceled, filePath } = await dialog.showSaveDialog({
@@ -795,10 +1092,12 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     });
     if (canceled || !filePath) return null;
     const thumbnail = thumbnailBytes ? Buffer.from(thumbnailBytes) : null;
-    const result = await writeXmindFile(filePath, entry.doc, thumbnail);
+    const result = await writeXmindForManualExport(filePath, entry.doc, thumbnail);
+    if (!result) return null;
     return {
       docId,
       filePath: result.path,
+      skippedUnreachableNodes: result.skippedUnreachableNodes,
     };
   });
 
@@ -809,9 +1108,11 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     });
     if (canceled || !filePath) return null;
     const thumbnail = thumbnailBytes ? Buffer.from(thumbnailBytes) : null;
-    const result = await writeXmindFile(filePath, doc, thumbnail);
+    const result = await writeXmindForManualExport(filePath, doc, thumbnail);
+    if (!result) return null;
     return {
       filePath: result.path,
+      skippedUnreachableNodes: result.skippedUnreachableNodes,
     };
   });
 
@@ -851,6 +1152,23 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     return { docId, filePath: result.path };
   });
 
+  ipcMain.handle('amind:exportPngDialog', async (event, { defaultPath, bytes } = {}) => {
+    if (!bytes) throw new Error('exportPngDialog requires PNG bytes');
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      defaultPath: defaultPath || '思维导图.png',
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+    });
+    if (canceled || !filePath) return null;
+    const abs = path.resolve(filePath.toLowerCase().endsWith('.png') ? filePath : `${filePath}.png`);
+    const buffer = Buffer.isBuffer(bytes)
+      ? bytes
+      : bytes instanceof Uint8Array
+        ? Buffer.from(bytes)
+        : Buffer.from(bytes);
+    await fs.promises.writeFile(abs, buffer);
+    return { filePath: abs };
+  });
+
   ipcMain.handle('amind:buildUploadPayload', async (event, { docId, fallbackFileName } = {}) => {
     const entry = docStore.mustGet(docId);
     const fileKey = getFileKey({ docId, filePath: entry.filePath });
@@ -867,9 +1185,25 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     };
   });
 
-  ipcMain.handle('amind:save', async (event, { docId, doc }) => {
+  ipcMain.handle('amind:save', async (event, { docId, doc, forceOverwrite = false }) => {
     const entry = docStore.mustGet(docId);
     if (!entry.filePath) return { needSaveAs: true };
+
+    if (forceOverwrite !== true) {
+      const externalStatus = checkEntryExternalChange(entry);
+      if (externalStatus.changed) {
+        return {
+          needSaveAs: false,
+          externalConflict: true,
+          missing: externalStatus.missing === true,
+          docId,
+          filePath: entry.filePath,
+          diskMtimeMs: externalStatus.diskMtimeMs ?? null,
+          baselineMtimeMs: externalStatus.baselineMtimeMs ?? null,
+        };
+      }
+    }
+
     const docToSave = doc && typeof doc === 'object' ? doc : entry.doc;
 
     const fileKey = getFileKey({ docId, filePath: entry.filePath });
@@ -883,6 +1217,9 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
 
     docStore.setFilePath(docId, abs);
     docStore.setDoc(docId, saved);
+    docStore.setDiskFingerprint(docId, readDiskFingerprint(abs));
+    void recoveryStore.clearDraft({ docId, filePath: abs, recoveryId: entry.recoveredFromId }).catch(() => {});
+    docStore.setRecoveredFromId(docId, null);
     refreshWindowTitle(docId);
 
     await recentStore.add(abs, {
@@ -894,6 +1231,7 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
 
     return {
       needSaveAs: false,
+      externalConflict: false,
       docId,
       filePath: abs,
       savedAt: saved?.manifest?.updatedAt ?? null,
@@ -944,6 +1282,10 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     // 更新 docStore
     docStore.setFilePath(docId, abs);
     docStore.setDoc(docId, saved);
+    docStore.setDiskFingerprint(docId, readDiskFingerprint(abs));
+    void recoveryStore.clearDraft({ docId, filePath: oldFilePath, recoveryId: entry.recoveredFromId }).catch(() => {});
+    void recoveryStore.clearDraft({ docId, filePath: abs }).catch(() => {});
+    docStore.setRecoveredFromId(docId, null);
     refreshWindowTitle(docId);
 
     // 更新 fileIndex：解绑旧，绑定新
@@ -1024,6 +1366,7 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
 
   return {
     recentStore,
+    recoveryStore,
     assetCache,
     docStore,
     fileIndex,

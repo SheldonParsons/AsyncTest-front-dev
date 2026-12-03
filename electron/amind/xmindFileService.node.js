@@ -1078,6 +1078,7 @@ function buildXmindRelationships(board, nodeIdMap) {
             const fromNodeId = typeof relation?.fromNodeId === 'string' ? relation.fromNodeId : null;
             const toNodeId = typeof relation?.toNodeId === 'string' ? relation.toNodeId : null;
             if (!fromNodeId || !toNodeId || !board?.nodes?.[fromNodeId] || !board?.nodes?.[toNodeId]) return null;
+            if (nodeIdMap && (!nodeIdMap.has(fromNodeId) || !nodeIdMap.has(toNodeId))) return null;
             const payload = {
                 id: randomUUID(),
                 end1Id: toXmindTopicId(fromNodeId, nodeIdMap),
@@ -1626,7 +1627,7 @@ export async function readXmindAsAmindDoc(filePath) {
     };
 }
 
-export function convertAmindDocToXmindWorkbook(doc, { warnings = [] } = {}) {
+export function convertAmindDocToXmindWorkbook(doc, { warnings = [], ignoreUnreachableNodes = false } = {}) {
     const order = Array.isArray(doc?.mind?.order) ? doc.mind.order : [];
     const minds = doc?.mind?.minds && typeof doc.mind.minds === 'object' ? doc.mind.minds : {};
     const resourceEntries = [];
@@ -1657,12 +1658,31 @@ export function convertAmindDocToXmindWorkbook(doc, { warnings = [] } = {}) {
         board.roots.forEach((root) => visit(root.rootId));
         const orphanIds = Object.keys(board.nodes).filter((id) => !seen.has(id));
         if (orphanIds.length) {
-            const error = new Error(`Invalid board ${boardId}: ${orphanIds.length} unreachable nodes; conversion stopped to avoid data loss`);
-            error.details = { reason: 'UNREACHABLE_NODES', boardId, unreachableNodeCount: orphanIds.length };
-            throw error;
+            if (ignoreUnreachableNodes === true) {
+                warn(
+                    warnings,
+                    'UNREACHABLE_NODES_SKIPPED',
+                    `画板 ${board.title || boardId} 已跳过 ${orphanIds.length} 个不在画布树中的历史残留节点，仅导出全部可见有效内容。`,
+                    { boardId, unreachableNodeCount: orphanIds.length, reachableNodeCount: seen.size }
+                );
+            } else {
+                const error = new Error(`Invalid board ${boardId}: ${orphanIds.length} unreachable nodes; conversion stopped to avoid data loss`);
+                error.details = {
+                    reason: 'UNREACHABLE_NODES',
+                    boardId,
+                    unreachableNodeCount: orphanIds.length,
+                    reachableNodeCount: seen.size,
+                };
+                throw error;
+            }
         }
         if (!board.xmindMeta) warn(warnings, 'LAYOUT_ADAPTED', '画板使用 XMind 布局，字体、主题和自由定位可能与 AsyncTest 不同。', { boardId });
-        if ((board.relations || []).some((relation) => !board.nodes[relation.fromNodeId] || !board.nodes[relation.toNodeId] || relation.fromNodeId === relation.toNodeId)) throw new Error(`Invalid relationship in board ${boardId}`);
+        const invalidRelation = (board.relations || []).some((relation) => {
+            if (relation.fromNodeId === relation.toNodeId) return true;
+            if (ignoreUnreachableNodes === true) return false;
+            return !board.nodes[relation.fromNodeId] || !board.nodes[relation.toNodeId];
+        });
+        if (invalidRelation) throw new Error(`Invalid relationship in board ${boardId}`);
     }
     const sheets = order
         .map((boardId) => minds?.[boardId])
@@ -1711,9 +1731,45 @@ export async function buildXmindBuffer(doc, thumbnailBuffer = null, options = {}
     return await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
 }
 
-export async function writeXmindFile(filePath, doc, thumbnailBuffer = null) {
+export function inspectAmindReachability(doc) {
+    const order = Array.isArray(doc?.mind?.order) ? doc.mind.order : [];
+    const minds = doc?.mind?.minds && typeof doc.mind.minds === 'object' ? doc.mind.minds : {};
+    let reachableNodeCount = 0;
+    let unreachableNodeCount = 0;
+    const affectedBoards = [];
+    for (const boardId of order) {
+        const board = minds[boardId];
+        if (!board?.nodes || !Array.isArray(board.roots)) continue;
+        const seen = new Set();
+        const walk = (id) => {
+            if (!id || seen.has(id) || !board.nodes[id]) return;
+            seen.add(id);
+            const node = board.nodes[id];
+            for (const child of node.children || []) walk(child);
+            for (const summary of node.summaries || []) {
+                if (summary?.summaryNodeId) walk(summary.summaryNodeId);
+            }
+        };
+        board.roots.forEach((root) => walk(root?.rootId));
+        const total = Object.keys(board.nodes).length;
+        const unreachable = Math.max(0, total - seen.size);
+        reachableNodeCount += seen.size;
+        unreachableNodeCount += unreachable;
+        if (unreachable > 0) {
+            affectedBoards.push({
+                boardId,
+                title: board.title || boardId,
+                reachableNodeCount: seen.size,
+                unreachableNodeCount: unreachable,
+            });
+        }
+    }
+    return { reachableNodeCount, unreachableNodeCount, affectedBoards };
+}
+
+export async function writeXmindFile(filePath, doc, thumbnailBuffer = null, options = {}) {
     const abs = path.resolve(ensureXmindExt(filePath));
-    const out = await buildXmindBuffer(doc, thumbnailBuffer);
+    const out = await buildXmindBuffer(doc, thumbnailBuffer, options);
     await fs.writeFile(abs, out);
     return { path: abs };
 }

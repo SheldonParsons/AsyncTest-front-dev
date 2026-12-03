@@ -1,9 +1,16 @@
 export function createDocStore() {
-  // docId -> { doc, filePath, windowKey }
+  // docId -> { doc, filePath, windowKey, importedFrom, diskFingerprint, recoveredFromId }
   const map = new Map();
 
-  function create(docId, { doc, filePath = null, windowKey = null, importedFrom = null }) {
-    map.set(docId, { doc, filePath, windowKey, importedFrom });
+  function create(docId, {
+    doc,
+    filePath = null,
+    windowKey = null,
+    importedFrom = null,
+    diskFingerprint = null,
+    recoveredFromId = null,
+  }) {
+    map.set(docId, { doc, filePath, windowKey, importedFrom, diskFingerprint, recoveredFromId });
     return map.get(docId);
   }
 
@@ -35,6 +42,18 @@ export function createDocStore() {
     return entry;
   }
 
+  function setDiskFingerprint(docId, diskFingerprint) {
+    const entry = mustGet(docId);
+    entry.diskFingerprint = diskFingerprint ?? null;
+    return entry;
+  }
+
+  function setRecoveredFromId(docId, recoveredFromId) {
+    const entry = mustGet(docId);
+    entry.recoveredFromId = recoveredFromId ?? null;
+    return entry;
+  }
+
   function remove(docId) {
     map.delete(docId);
   }
@@ -43,5 +62,16 @@ export function createDocStore() {
     return Array.from(map.entries());
   }
 
-  return { create, get, mustGet, setDoc, setFilePath, setWindowKey, remove, entries };
+  return {
+    create,
+    get,
+    mustGet,
+    setDoc,
+    setFilePath,
+    setWindowKey,
+    setDiskFingerprint,
+    setRecoveredFromId,
+    remove,
+    entries,
+  };
 }

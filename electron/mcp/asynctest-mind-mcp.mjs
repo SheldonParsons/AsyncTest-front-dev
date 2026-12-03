@@ -31,10 +31,11 @@ export {
 };
 export const ASYNCTEST_MIND_MCP_INSTRUCTIONS = [
   'Prefer outline -> subtree when needed -> one batched write -> save.',
-  'Use mind_apply_node_operations for mixed edits and mind_create_nodes for large additions.',
+  'Use mind_apply_node_operations for mixed edits (create, update text/note/metadata, delete_node, move_node, copy_subtree, markers, secrecy, titles), mind_create_nodes for large additions, and mind_delete_node for deleting a single node or branch (set deleteSubtree=true if the node has children). Never recreate a new file just to delete nodes.',
   'Write tools edit the open window and already return a compact changed summary.',
   'For disk file conversion use mind_convert_xmind_to_amind or mind_convert_amind_to_xmind with absolute sourceFilePath and outputFilePath. No document window or dialog is needed. Read the saved disk version, never autosave a dirty source. An open output document is protected even with overwrite=true.',
   'For a slow or uncertain file conversion, query mind_get_operation_status with outputFilePath (known before dispatch) or the returned operationId; never repeat an in-progress conversion. Report conversion warnings and do not confuse node counts or priority counts with business case counts.',
+  'When a Mind window is already open, MCP operations run in the background without stealing foreground focus; only opening the very first Mind window brings it forward. Never call mind_manage_windows(action="focus_window") unless the user explicitly asks to bring AsyncTest Mind to the front.',
   'When multiple Mind windows are open, every write must pass the intended windowKey. Never infer a destructive target from window focus.',
   'Do not close an open document or rewrite its .amind file offline unless the user explicitly asks.',
   'Do not call diagnostic tools in the normal edit path unless a result requires investigation.',
@@ -48,6 +49,68 @@ export const ASYNCTEST_MIND_MCP_INSTRUCTIONS = [
   'After the user says they approved, read mind_get_control_status and resume business calls only when controlEnabled=true. For an interrupted write, check mind_get_operation_status and wait while inProgress=true, then read the current document before continuing. Do not blindly replay the cancelled write.',
 ].join('\n');
 
+const MIND_OPERATION_TYPES = [
+  'update_text',
+  'update_note',
+  'update_metadata',
+  'set_markers',
+  'add_marker',
+  'remove_marker',
+  'set_root_secrecy',
+  'create_node',
+  'create_nodes',
+  'delete_node',
+  'move_node',
+  'copy_subtree',
+  'update_document_title',
+  'update_board_title',
+];
+
+const MIND_NODE_SPEC_ITEM_SCHEMA = {
+  type: 'object',
+  description: 'Node definition for tree creation. Nested children may repeat this same structure.',
+  properties: {
+    text: { type: 'string', description: 'Node display text.' },
+    note: { type: 'string', description: 'Optional plain-text note.' },
+    markers: { type: 'array', items: { type: 'string' }, description: 'Optional marker keys.' },
+    children: { type: 'array', items: { type: 'object' }, description: 'Optional nested child node specs with the same fields.' },
+    secrecy: { type: ['object', 'null'], description: 'Optional secrecy object or null.' },
+    metadata: { type: 'object', description: 'Optional extra node fields.' },
+    index: { type: 'number', description: 'Optional insertion index.' },
+    id: { type: 'string', description: 'Optional caller-supplied correlation id returned in idMap.' },
+  },
+  additionalProperties: true,
+};
+
+const MIND_OPERATION_ITEM_SCHEMA = {
+  type: 'object',
+  description: 'One atomic operation inside mind_apply_node_operations. Required fields depend on type: delete_node(nodeId, deleteSubtree?), update_text(nodeId, text), update_note(nodeId, note), update_metadata(nodeId, metadata), create_node(parentId, text, index?), create_nodes(parentId, nodes, maxNodes?), move_node(nodeId, newParentId, index?), copy_subtree(nodeId, newParentId, index?), set_markers(nodeId, markers), add_marker/remove_marker(nodeId, markerKey), set_root_secrecy(secrecy, nodeId?), update_document_title(title), update_board_title(title, boardId?).',
+  properties: {
+    type: {
+      type: 'string',
+      enum: MIND_OPERATION_TYPES,
+      description: 'Operation kind. Use delete_node (with deleteSubtree=true when deleting a branch with children) to remove nodes.',
+    },
+    nodeId: { type: 'string', description: 'Target node id (required for update_text, update_note, update_metadata, delete_node, move_node, copy_subtree, set_markers, add_marker, remove_marker).' },
+    parentId: { type: 'string', description: 'Parent node id (required for create_node and create_nodes).' },
+    text: { type: 'string', description: 'Node text (for update_text and create_node).' },
+    note: { type: 'string', description: 'Node plain-text note (for update_note).' },
+    nodes: { type: 'array', items: MIND_NODE_SPEC_ITEM_SCHEMA, description: 'Nested node specs (for create_nodes).' },
+    deleteSubtree: { type: 'boolean', description: 'For delete_node: must be true when the node has children; deletes the node and its entire subtree.' },
+    newParentId: { type: 'string', description: 'Destination parent node id (for move_node and copy_subtree).' },
+    index: { type: 'number', description: 'Optional zero-based insertion index (for create_node, move_node, copy_subtree).' },
+    metadata: { type: 'object', description: 'Metadata patch object (for update_metadata).' },
+    markers: { type: 'array', items: { type: 'string' }, description: 'Full marker key list (for set_markers).' },
+    markerKey: { type: 'string', description: 'Single marker key (for add_marker and remove_marker).' },
+    secrecy: { type: ['object', 'null'], description: 'Secrecy config or null (for set_root_secrecy).' },
+    title: { type: 'string', description: 'New title (for update_document_title and update_board_title).' },
+    boardId: { type: 'string', description: 'Optional board id; defaults to active board.' },
+    maxNodes: { type: 'number', description: 'Optional safety limit for create_nodes (default 1000, max 5000).' },
+  },
+  required: ['type'],
+  additionalProperties: true,
+};
+
 const TOOL_TIERS = {
   preferred: [
     'mind_list_windows',
@@ -55,6 +118,7 @@ const TOOL_TIERS = {
     'mind_get_subtree',
     'mind_search_nodes',
     'mind_create_nodes',
+    'mind_delete_node',
     'mind_apply_node_operations',
     'mind_save_document',
     'mind_save_as_document',
@@ -111,14 +175,19 @@ export function getAsyncTestMindMcpCapabilities() {
       '多窗口环境下写工具必须显式传入 windowKey；Agent 只锁定实际写入的窗口。',
       '新增两个磁盘文件转换工具：XMind 与 amind 双向转换；保留全部画板、备注、标记、折叠与内嵌图片，返回格式差异 warnings。',
       '文件转换默认禁止覆盖，拒绝覆盖已打开的目标；源文档的未保存编辑不参与转换。状态查询支持 operationId 或 outputFilePath。',
+      'tools/list 公开 mind_delete_node，并完整声明 mind_apply_node_operations 的全部 14 种操作类型与字段（含 delete_node 与 deleteSubtree=true）。',
+      'Mind 窗口已存在时，MCP 打开/新建文档、编辑与保存均在后台静默运行，不再抢占前台窗口焦点；仅首次新建 Mind 窗口时聚焦一次。',
+      '优化后台窗口直提交、MCP 保存免去人为 1 秒等待以及事务重复拷贝，显著缩短写入与保存耗时。',
     ],
     recommendedUsage: [
       '读取精简树结构时，优先使用 mind_get_subtree 或 mind_get_document_outline。',
       '在已打开窗口中批量创建节点时，优先使用 mind_create_nodes。',
+      '删除单个节点或整个分支时使用 mind_delete_node（有子节点需传 deleteSubtree=true）；需要批量删除或与增改移动合并为单步撤销时，使用 mind_apply_node_operations。',
       '需要把 .amind 或 .xmind 文件中的分支导入已打开窗口时，使用 mind_import_file_subtree。',
       '转换整份磁盘文件时使用 mind_convert_xmind_to_amind 或 mind_convert_amind_to_xmind；不需要先打开文件，也不要自行改后缀或解包重打包。',
       '编辑已打开且已有文件路径的文档后，使用 mind_save_document 保存。',
       '未保存窗口需要指定保存路径时，使用 mind_save_as_document。',
+      '除非用户明确要求切到前台，否则不要调用 focus_window；Mind 窗口已打开时 MCP 会自动在后台完成操作。',
       '除非用户明确要求关闭窗口，否则不要关闭窗口后离线编辑 .amind 文件。',
       '收到 USER_STOPPED 后停止当前操作，不要重试被暂停的窗口；其他窗口不受影响。',
       '写调用结果未知或客户端超时时，先调用 mind_get_operation_status；状态为 working 时等待，failed 时遵循 retryAllowed 和 suggestedAction。',
@@ -130,11 +199,12 @@ export function getAsyncTestMindMcpCapabilities() {
     goldenPath: [
       'mind_get_document_outline',
       'mind_get_subtree (only when local detail is needed)',
-      'mind_apply_node_operations or mind_create_nodes',
+      'mind_apply_node_operations, mind_create_nodes, or mind_delete_node',
       'mind_save_document or mind_save_as_document',
     ],
+    supportedOperationTypes: MIND_OPERATION_TYPES,
     toolTiers: TOOL_TIERS,
-    advertisedToolCount: 20,
+    advertisedToolCount: 21,
     errorProtocol: {
       shape: '{ ok: false, error: { code, message, recoverable, retryAllowed, suggestedAction, details? } }',
       userStopped: 'USER_STOPPED only stops the current window operation.',
@@ -294,7 +364,7 @@ const tools = [
   },
   {
     name: 'mind_manage_windows',
-    description: '[Scenario] Perform less frequent window actions through one entry point. Never use close_window or close_all_windows unless the user explicitly asks to close windows.',
+    description: '[Scenario] Perform less frequent window actions through one entry point (app_status, recent_files, create_window, open_amind, open_xmind, focus_window, close_window, close_all_windows). Opening or creating a document focuses Mind only on the very first Mind window open; when a Mind window already exists it stays in the background without stealing focus. Never call focus_window, close_window, or close_all_windows unless the user explicitly asks.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -368,14 +438,14 @@ const tools = [
   },
   {
     name: 'mind_create_document',
-    description: 'Create a Mind document using AsyncTest Mind internals. If filePath is provided, save it as .amind; if open=true, open it in a Mind window. Use this instead of directly modifying .amind files.',
+    description: 'Create a Mind document using AsyncTest Mind internals. If filePath is provided, save it as .amind; if open=true (or filePath is omitted), open it in a Mind window (focusing only when opening the first Mind window; if a Mind window is already open, opens in the background without stealing focus). Use this instead of directly modifying .amind files.',
     inputSchema: {
       type: 'object',
       properties: {
         filePath: { type: 'string' },
         title: { type: 'string' },
         rootText: { type: 'string' },
-        children: { type: 'array', items: { type: 'object' } },
+        children: { type: 'array', items: MIND_NODE_SPEC_ITEM_SCHEMA, description: 'Optional nested child nodes under the root node.' },
         rootMarkers: { type: 'array', items: { type: 'string' } },
         rootSecrecy: { type: 'object' },
         overwrite: { type: 'boolean' },
@@ -721,13 +791,13 @@ const tools = [
   },
   {
     name: 'mind_create_nodes',
-    description: '[Preferred] Add many nodes or a large tree in one open-window transaction. Do not loop single-node tools, close the window, or modify .amind files directly.',
+    description: '[Preferred] Add many nodes or a nested tree in one open-window transaction. Do not loop single-node tools, close the window, or modify .amind files directly.',
     inputSchema: {
       type: 'object',
       properties: {
         windowKey: { type: 'string' },
         parentId: { type: 'string' },
-        nodes: { type: 'array', items: { type: 'object' } },
+        nodes: { type: 'array', items: MIND_NODE_SPEC_ITEM_SCHEMA, description: 'Array of node specs ({ text, note?, markers?, children?, secrecy?, metadata?, index?, id? }).' },
         maxNodes: { type: 'number', description: 'Safety limit, default 1000 and max 5000.' },
         saveAfterApply: { type: 'boolean' },
         includeCreated: { type: 'boolean', description: 'Default false. Include per-node creation details only when needed.' },
@@ -739,13 +809,13 @@ const tools = [
   },
   {
     name: 'mind_delete_node',
-    description: 'Delete a node in an open Mind document.',
+    description: '[Preferred] Delete a node (or an entire branch when deleteSubtree=true) in an open Mind document. Root nodes cannot be deleted. Set deleteSubtree=true whenever the target node has children. For deleting multiple nodes or mixing deletes with other edits in one undo step, use mind_apply_node_operations with type="delete_node".',
     inputSchema: {
       type: 'object',
       properties: {
         windowKey: { type: 'string' },
-        nodeId: { type: 'string' },
-        deleteSubtree: { type: 'boolean' },
+        nodeId: { type: 'string', description: 'ID of the non-root node to delete.' },
+        deleteSubtree: { type: 'boolean', description: 'Must be true when the node has children; deletes the node and all descendants.' },
         includeDeletedIds: { type: 'boolean', description: 'Default false. Include all deleted node ids only when needed.' },
       },
       required: ['nodeId'],
@@ -788,12 +858,12 @@ const tools = [
   },
   {
     name: 'mind_apply_node_operations',
-    description: '[Preferred] Apply mixed edits as one revision-protected, single-undo open-window transaction. Use mind_create_nodes for large pure additions. Use dryRun only when the requested edit is genuinely risky.',
+    description: '[Preferred] Apply mixed edits (create, update text/note/metadata, delete nodes or subtrees, move, copy subtree, markers, secrecy, titles) in one revision-protected, single-undo open-window transaction. Supported operation types: delete_node (set deleteSubtree=true if the node has children), update_text, update_note, update_metadata, create_node, create_nodes, move_node, copy_subtree, set_markers, add_marker, remove_marker, set_root_secrecy, update_document_title, update_board_title. Use mind_create_nodes for large pure additions. Use dryRun only when the requested edit is genuinely risky.',
     inputSchema: {
       type: 'object',
       properties: {
         windowKey: { type: 'string' },
-        operations: { type: 'array', items: { type: 'object' } },
+        operations: { type: 'array', items: MIND_OPERATION_ITEM_SCHEMA, description: 'Ordered list of atomic node/document operations to apply in one transaction.' },
         saveAfterApply: { type: 'boolean' },
         rollbackOnError: { type: 'boolean' },
         dryRun: { type: 'boolean', description: 'Default false. Validate and summarize without committing; use only for genuinely risky edits.' },
@@ -1094,6 +1164,7 @@ const ADVERTISED_TOOL_NAMES = new Set([
   'mind_get_subtree',
   'mind_search_nodes',
   'mind_create_nodes',
+  'mind_delete_node',
   'mind_apply_node_operations',
   'mind_save_document',
   'mind_save_as_document',

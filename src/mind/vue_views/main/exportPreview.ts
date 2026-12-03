@@ -1,6 +1,6 @@
 import { ref } from 'vue';
 import { getInlineFont } from '@/mind/core/richText';
-import { ensureMindRoots, getActiveMind } from './actions/useDocUtils';
+import { ensureMindRoots, getActiveMind, toPlainDoc } from './actions/useDocUtils';
 import { useEdges } from './actions/useEdges';
 import { useLayout, type Box, type LayoutBounds } from './actions/useLayout';
 import { getNodeImageWorldRect } from './imageInteraction';
@@ -30,6 +30,10 @@ const PREVIEW_BACKGROUND = '#ffffff';
 const NODE_CORNER_RADIUS = 10;
 const MIN_PREVIEW_SCALE = 0.04;
 const MAX_PREVIEW_SCALE = 2.5;
+const HD_DEFAULT_PADDING = 48;
+const HD_DEFAULT_DPR = 2;
+const HD_MAX_EDGE_PX = 8192;
+const HD_MAX_AREA_PX = 48_000_000;
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -308,4 +312,243 @@ export async function exportMindPreviewPng(doc: any) {
 
   ctx.restore();
   return await exportCanvasToPngBytes(canvas);
+}
+
+function buildBranchSubtreeDoc(sourceDoc: any, rootNodeId: string) {
+  const plain = toPlainDoc(sourceDoc);
+  const activeBoardId = plain?.mind?.activeMindId;
+  const activeBoard = activeBoardId ? plain?.mind?.minds?.[activeBoardId] : null;
+  if (!activeBoard?.nodes?.[rootNodeId]) return null;
+
+  const collectedIds = new Set<string>();
+  const visit = (nodeId: string) => {
+    if (!nodeId || collectedIds.has(nodeId)) return;
+    const node = activeBoard.nodes[nodeId];
+    if (!node) return;
+    collectedIds.add(nodeId);
+    const children = Array.isArray(node.children) ? node.children : [];
+    for (const childId of children) visit(childId);
+    const summaries = Array.isArray(node.summaries) ? node.summaries : [];
+    for (const summary of summaries) {
+      if (typeof summary?.summaryNodeId === 'string') visit(summary.summaryNodeId);
+    }
+  };
+  visit(rootNodeId);
+
+  const subNodes: Record<string, any> = {};
+  for (const id of collectedIds) {
+    subNodes[id] = activeBoard.nodes[id];
+  }
+  const sourceLayout = activeBoard.roots?.[0]?.layout ?? { direction: 'right', hGap: 30, vGap: 10 };
+  const subRelations = Array.isArray(activeBoard.relations)
+    ? activeBoard.relations.filter((rel: any) => collectedIds.has(rel?.fromNodeId) && collectedIds.has(rel?.toNodeId))
+    : [];
+
+  plain.mind = {
+    version: 1,
+    activeMindId: 'branch-export',
+    order: ['branch-export'],
+    minds: {
+      'branch-export': {
+        id: 'branch-export',
+        title: activeBoard.title || '分支',
+        roots: [
+          {
+            rootId: rootNodeId,
+            pos: { x: 200, y: 140 },
+            layout: { ...sourceLayout },
+            rootKind: 'main',
+          },
+        ],
+        nodes: subNodes,
+        relations: subRelations,
+        view: { viewport: {} },
+      },
+    },
+  };
+  return plain;
+}
+
+export async function exportMindHighResPng(
+  sourceDoc: any,
+  options: {
+    rootNodeId?: string | null;
+    dpr?: number;
+    padding?: number;
+    background?: string;
+  } = {}
+): Promise<{ bytes: Uint8Array; width: number; height: number; dpr: number } | null> {
+  if (typeof document === 'undefined' || !getActiveMind(sourceDoc)?.nodes) return null;
+
+  const targetDoc = options.rootNodeId
+    ? buildBranchSubtreeDoc(sourceDoc, options.rootNodeId)
+    : toPlainDoc(sourceDoc);
+  if (!targetDoc) return null;
+  ensureMindRoots(targetDoc);
+
+  const measureCanvas = document.createElement('canvas');
+  measureCanvas.width = 16;
+  measureCanvas.height = 16;
+  const measureCanvasRef = ref<HTMLCanvasElement | null>(measureCanvas);
+  const { layoutLocal, rebuildLayout } = useLayout({ doc: targetDoc }, measureCanvasRef);
+  rebuildLayout();
+  if (!layoutLocal.size) return null;
+
+  const worldBoxes = buildWorldBoxesForPreview(layoutLocal);
+  const activeNodes = getActiveMind(targetDoc)?.nodes ?? {};
+  const { parentEdgeGeoms, rebuildEdgeCache } = useEdges();
+  rebuildEdgeCache(targetDoc, worldBoxes);
+  const markerBBoxes = Array.from(worldBoxes.entries())
+    .map(([nodeId, rect]) => getNodeMarkerRowWorldRect(activeNodes[nodeId], rect))
+    .filter((rect): rect is WorldRect => !!rect);
+  const bounds = computePreviewBounds(
+    worldBoxes,
+    [...parentEdgeGeoms.value.map((geom) => geom.bbox), ...markerBBoxes]
+  );
+  if (!bounds) return null;
+
+  const padding = Math.max(16, options.padding ?? HD_DEFAULT_PADDING);
+  const cssWidth = Math.max(64, Math.ceil(bounds.width + padding * 2));
+  const cssHeight = Math.max(64, Math.ceil(bounds.height + padding * 2));
+  const requestedDpr = Math.max(1, Math.min(3, options.dpr ?? HD_DEFAULT_DPR));
+  const edgeDprCap = Math.min(HD_MAX_EDGE_PX / cssWidth, HD_MAX_EDGE_PX / cssHeight);
+  const areaDprCap = Math.sqrt(HD_MAX_AREA_PX / (cssWidth * cssHeight));
+  const effectiveScale = Math.max(0.05, Math.min(requestedDpr, edgeDprCap, areaDprCap));
+
+  const pixelWidth = Math.min(HD_MAX_EDGE_PX, Math.max(1, Math.round(cssWidth * effectiveScale)));
+  const pixelHeight = Math.min(HD_MAX_EDGE_PX, Math.max(1, Math.round(cssHeight * effectiveScale)));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = pixelWidth;
+  canvas.height = pixelHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const imageMap = await loadPreviewImages(targetDoc);
+
+  ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
+  ctx.clearRect(0, 0, cssWidth, cssHeight);
+  ctx.fillStyle = options.background ?? PREVIEW_BACKGROUND;
+  ctx.fillRect(0, 0, cssWidth, cssHeight);
+
+  const tx = padding - bounds.minX;
+  const ty = padding - bounds.minY;
+
+  ctx.save();
+  ctx.translate(tx, ty);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Draw colorful branch edges matching live canvas visuals
+  for (const geom of parentEdgeGeoms.value) {
+    const childIds = Array.from(geom.childBranchPaths.keys());
+    const firstChildVisual = childIds[0] ? getMindNodeDefaultVisualStyle(targetDoc, childIds[0]) : null;
+    const parentVisual = getMindNodeDefaultVisualStyle(targetDoc, geom.parentId);
+    const trunkStroke = firstChildVisual?.stroke || parentVisual?.stroke || '#111111';
+    if (geom.trunkPath) {
+      ctx.strokeStyle = trunkStroke;
+      ctx.lineWidth = 1.6;
+      ctx.stroke(geom.trunkPath);
+    }
+    for (const [childId, branchPath] of geom.childBranchPaths.entries()) {
+      const childVisual = getMindNodeDefaultVisualStyle(targetDoc, childId);
+      ctx.strokeStyle = childVisual?.stroke || trunkStroke;
+      ctx.lineWidth = 1.6;
+      ctx.stroke(branchPath);
+    }
+  }
+
+  const textCache = new Map();
+  for (const [nodeId, rect] of worldBoxes.entries()) {
+    const node = activeNodes[nodeId];
+    if (!node) continue;
+    const bodyRect = getNodeBodyWorldRect(node, rect);
+    const visual = getMindNodeDefaultVisualStyle(targetDoc, nodeId);
+    const fill = visual.fillPreset === 'none' ? 'rgba(0, 0, 0, 0)' : visual.fill;
+    const stroke = visual.borderPreset === 'none' ? 'rgba(0, 0, 0, 0)' : visual.stroke;
+    const lineWidth = visual.borderPreset === 'none' ? 0 : 1.4;
+
+    if (visual.borderPreset === 'rough-dashed') {
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      drawRoundedRect(ctx, bodyRect, getNodeCornerRadius(bodyRect), fill, stroke, lineWidth);
+      ctx.restore();
+    } else {
+      drawRoundedRect(ctx, bodyRect, getNodeCornerRadius(bodyRect), fill, stroke, lineWidth);
+    }
+
+    const visualLayout = measureNodeVisualLayout(ctx, node, textCache, { doc: targetDoc, nodeId, collapseEmptyText: true });
+    const markerIW = visualLayout.markerInlineWidth;
+
+    if (visualLayout.image?.src) {
+      const loadedImage = imageMap.get(visualLayout.image.src);
+      const contentRect = markerIW > 0
+        ? { x1: bodyRect.x1 + markerIW, y1: bodyRect.y1, x2: bodyRect.x2, y2: bodyRect.y2 }
+        : bodyRect;
+      const imageRect = loadedImage
+        ? getNodeImageWorldRect(contentRect, {
+            w: visualLayout.image.width,
+            h: visualLayout.image.height,
+          })
+        : null;
+      if (loadedImage && imageRect) {
+        ctx.drawImage(loadedImage, imageRect.x, imageRect.y, imageRect.width, imageRect.height);
+      }
+    }
+
+    const resolvedMarkers = resolveNodeMarkers(node);
+    if (resolvedMarkers.length) {
+      const bodyH = bodyRect.y2 - bodyRect.y1;
+      const startX = getNodeMarkerRowStartX(node, bodyRect);
+      const markerY = bodyRect.y1 + (bodyH - NODE_MARKER_ICON_SIZE_PX) / 2;
+      for (let i = resolvedMarkers.length - 1; i >= 0; i--) {
+        const mImg = imageMap.get(resolvedMarkers[i].src);
+        if (mImg) {
+          const mx = startX + i * NODE_MARKER_STEP_PX;
+          ctx.drawImage(mImg, mx, markerY, NODE_MARKER_ICON_SIZE_PX, NODE_MARKER_ICON_SIZE_PX);
+        }
+      }
+    }
+
+    const textStyle = getNodeTextStyle(node, { doc: targetDoc, nodeId });
+    const textRegionWidth = rectWidth(bodyRect) - NODE_TEXT_INSET_X * 2 - markerIW;
+    const textLeftX = bodyRect.x1 + NODE_TEXT_INSET_X + markerIW;
+    let lineY = bodyRect.y1 + visualLayout.textGeometry.textGlyphTop;
+    ctx.textBaseline = 'top';
+    for (const line of visualLayout.textLayout.richLines) {
+      const effectiveAlign = line.align ?? textStyle.textAlign;
+      const baseX =
+        effectiveAlign === 'center'
+          ? textLeftX + Math.max(0, (textRegionWidth - line.width) / 2)
+          : effectiveAlign === 'right'
+            ? bodyRect.x2 - NODE_TEXT_INSET_X - line.width
+            : textLeftX;
+      let cursorX = baseX;
+      for (const segment of line.segments) {
+        ctx.font =
+          segment.font ||
+          getInlineFont(
+            segment.marks,
+            NODE_DEFAULT_FONT_FAMILY,
+            NODE_DEFAULT_FONT_SIZE,
+            textStyle.fontWeight,
+            textStyle.fontStyle
+          );
+        ctx.fillStyle = segment.color || textStyle.color;
+        ctx.fillText(segment.text, cursorX, lineY);
+        cursorX += segment.width;
+      }
+      lineY += line.height;
+    }
+  }
+
+  ctx.restore();
+  const bytes = await exportCanvasToPngBytes(canvas);
+  if (!bytes) return null;
+  return {
+    bytes,
+    width: pixelWidth,
+    height: pixelHeight,
+    dpr: effectiveScale,
+  };
 }

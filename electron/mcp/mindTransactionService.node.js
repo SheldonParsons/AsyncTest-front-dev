@@ -48,6 +48,38 @@ const OPERATION_METHODS = {
   },
 };
 
+const OPERATION_TYPE_ALIASES = {
+  delete: 'delete_node',
+  remove: 'delete_node',
+  remove_node: 'delete_node',
+  update: 'update_text',
+  set_text: 'update_text',
+  rename: 'update_text',
+  rename_node: 'update_text',
+  set_note: 'update_note',
+  create: 'create_node',
+  add: 'create_node',
+  add_node: 'create_node',
+  add_nodes: 'create_nodes',
+  create_tree: 'create_nodes',
+  move: 'move_node',
+  copy: 'copy_subtree',
+  set_metadata: 'update_metadata',
+  patch_metadata: 'update_metadata',
+};
+
+export const SUPPORTED_MIND_OPERATION_TYPES = Object.keys(OPERATION_METHODS);
+
+export function resolveMindOperationType(rawType) {
+  if (typeof rawType !== 'string') return null;
+  const trimmed = rawType.trim();
+  if (!trimmed) return null;
+  if (OPERATION_METHODS[trimmed]) return trimmed;
+  const lowered = trimmed.toLowerCase();
+  if (OPERATION_METHODS[lowered]) return lowered;
+  return OPERATION_TYPE_ALIASES[lowered] || null;
+}
+
 function normalizeMarkers(value) {
   if (!Array.isArray(value)) return [];
   return value.map((item) => String(item || '').trim()).filter(Boolean);
@@ -120,28 +152,52 @@ export function summarizeMindDocumentChanges(beforeDoc, afterDoc, maxAffectedNod
 }
 
 function validateOperations(operations) {
-  if (!Array.isArray(operations)) throw new Error('operations must be an array');
-  if (!operations.length) throw new Error('operations must not be empty');
+  if (!Array.isArray(operations)) {
+    const error = new Error('operations must be an array');
+    error.code = 'INVALID_ARGUMENT';
+    throw error;
+  }
+  if (!operations.length) {
+    const error = new Error('operations must not be empty');
+    error.code = 'INVALID_ARGUMENT';
+    throw error;
+  }
   if (operations.length > 5000) {
     const error = new Error('operations exceeds the maximum of 5000');
     error.code = 'TOO_MANY_OPERATIONS';
     throw error;
   }
-  operations.forEach((operation, index) => {
+  return operations.map((operation, index) => {
     if (!operation || typeof operation !== 'object' || Array.isArray(operation)) {
-      throw new Error(`operations[${index}] must be an object`);
+      const error = new Error(`operations[${index}] must be an object`);
+      error.code = 'INVALID_ARGUMENT';
+      throw error;
     }
-    if (!OPERATION_METHODS[operation.type]) {
-      throw new Error(`Unsupported operation type: ${operation.type}`);
+    const resolvedType = resolveMindOperationType(operation.type);
+    if (!resolvedType) {
+      const error = new Error(
+        `Unsupported operation type: ${operation.type}. Supported types: ${SUPPORTED_MIND_OPERATION_TYPES.join(', ')}`
+      );
+      error.code = 'INVALID_ARGUMENT';
+      error.recoverable = true;
+      error.retryAllowed = true;
+      error.suggestedAction = `Use one of the supported operation types: ${SUPPORTED_MIND_OPERATION_TYPES.join(', ')}. To delete a node or branch, use type="delete_node" (with deleteSubtree=true if it has children).`;
+      error.details = {
+        index,
+        receivedType: operation.type ?? null,
+        supportedTypes: SUPPORTED_MIND_OPERATION_TYPES,
+      };
+      throw error;
     }
+    return resolvedType === operation.type ? operation : { ...operation, type: resolvedType };
   });
 }
 
 export function buildMindDocumentTransaction({ beforeDoc, operations, transactionId, includeResults = false }) {
-  validateOperations(operations);
+  const normalizedOperations = validateOperations(operations);
   const afterDoc = cloneJson(beforeDoc);
   const results = [];
-  for (const operation of operations) {
+  for (const operation of normalizedOperations) {
     results.push(OPERATION_METHODS[operation.type](afterDoc, operation));
   }
   if (!afterDoc.manifest || typeof afterDoc.manifest !== 'object') afterDoc.manifest = {};
@@ -151,7 +207,7 @@ export function buildMindDocumentTransaction({ beforeDoc, operations, transactio
     beforeDoc,
     afterDoc,
     transactionId,
-    appliedCount: operations.length,
+    appliedCount: normalizedOperations.length,
     ...(includeResults ? { results } : {}),
   });
 }

@@ -4,7 +4,15 @@ import { readXmindAsAmindDoc } from '../amind/xmindFileService.node.js';
 import { structuralChildIds, remapSummariesByChildren, createSummaryTransition, createMoveSummaryTransition } from '../amind/summaryTransition.js';
 
 export function cloneJson(value) {
-  return value == null ? value : JSON.parse(JSON.stringify(value));
+  if (value == null || typeof value !== 'object') return value;
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(value);
+    } catch {
+      // Fallback for values containing non-cloneable fields.
+    }
+  }
+  return JSON.parse(JSON.stringify(value));
 }
 
 export function getActiveBoard(doc, boardId) {
@@ -66,6 +74,13 @@ export function getImageSummary(node) {
 }
 
 function findParentId(board, nodeId) {
+  const directParentId = board?.nodes?.[nodeId]?.parentId;
+  if (typeof directParentId === 'string' && directParentId) {
+    const directParent = board?.nodes?.[directParentId];
+    if (directParent && structuralChildIds(directParent).includes(nodeId)) {
+      return directParentId;
+    }
+  }
   for (const [parentId, parent] of Object.entries(board?.nodes || {})) {
     if (structuralChildIds(parent).includes(nodeId)) return parentId;
   }
@@ -318,13 +333,15 @@ export function outlineToMarkdown(outline) {
   return lines.join('\n');
 }
 
+let nodeIdSequence = 0;
+
 function makeNodeId(board, base = 'mcp-node') {
-  let index = 1;
-  let id = `${base}-${Date.now().toString(36)}-${index}`;
-  while (board.nodes?.[id]) {
-    index += 1;
-    id = `${base}-${Date.now().toString(36)}-${index}`;
-  }
+  const timestamp = Date.now().toString(36);
+  let id;
+  do {
+    nodeIdSequence += 1;
+    id = `${base}-${timestamp}-${nodeIdSequence}`;
+  } while (board.nodes?.[id]);
   return id;
 }
 
@@ -490,9 +507,19 @@ export function deleteMindDocNode(doc, nodeId, options = {}) {
   const { boardId, board } = getActiveBoard(doc, options.boardId);
   const node = board?.nodes?.[nodeId];
   if (!node) throw new Error(`Node not found: ${nodeId}`);
-  if ((board.roots || []).some((root) => root.rootId === nodeId)) throw new Error('Cannot delete root node');
+  if ((board.roots || []).some((root) => root.rootId === nodeId)) {
+    const error = new Error('Cannot delete root node');
+    error.code = 'INVALID_ARGUMENT';
+    error.suggestedAction = 'Root nodes cannot be deleted. Delete its child branches (with deleteSubtree=true) or update the root text instead.';
+    throw error;
+  }
   const childIds = structuralChildIds(node);
-  if (childIds.length && options.deleteSubtree !== true) throw new Error('Node has children; set deleteSubtree=true');
+  if (childIds.length && options.deleteSubtree !== true) {
+    const error = new Error('Node has children; set deleteSubtree=true');
+    error.code = 'INVALID_ARGUMENT';
+    error.suggestedAction = 'Retry with deleteSubtree=true to delete this node together with all of its descendant nodes.';
+    throw error;
+  }
   const parentId = findParentId(board, nodeId);
   const parent = parentId ? board.nodes?.[parentId] : null;
   const beforeChildren = Array.isArray(parent?.children) ? [...parent.children] : [];

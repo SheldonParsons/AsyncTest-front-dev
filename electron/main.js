@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, ipcMain, shell, clipboard, dialog } from 'electron';
+import { app, BrowserWindow, Menu, ipcMain, shell, clipboard, dialog, nativeImage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -356,6 +356,22 @@ ipcMain.handle('clipboard:readMindNodes', async () => {
   if (!mindNodesClipboardPayload) return null;
   if (clipboard.readText() !== mindNodesClipboardText) return null;
   return mindNodesClipboardPayload;
+});
+
+ipcMain.handle('clipboard:writePngImage', async (event, { bytes } = {}) => {
+  if (!bytes) return false;
+  const buffer = Buffer.isBuffer(bytes)
+    ? bytes
+    : bytes instanceof Uint8Array
+      ? Buffer.from(bytes)
+      : Array.isArray(bytes)
+        ? Buffer.from(bytes)
+        : null;
+  if (!buffer || !buffer.length) return false;
+  const image = nativeImage.createFromBuffer(buffer);
+  if (image.isEmpty()) return false;
+  clipboard.writeImage(image);
+  return true;
 });
 
 ipcMain.on('set-traffic-lights', (event, visible) => {

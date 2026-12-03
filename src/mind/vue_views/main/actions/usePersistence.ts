@@ -35,9 +35,25 @@ export function usePersistence(
     timer = setTimeout(async () => {
       if (!props.doc || !props.docId) return;
 
-      writeViewportToDoc();
+      const viewport = writeViewportToDoc();
+      const activeMind = getActiveMind(props.doc);
+      const amindApi = (window as any).electronAPI?.amind;
+      if (viewport && activeMind?.id && typeof amindApi?.viewportUpdate === 'function') {
+        await amindApi.viewportUpdate({
+          docId: props.docId,
+          boardId: activeMind.id,
+          viewport: {
+            camera: {
+              scale: camera.value.scale,
+              tx: camera.value.tx,
+              ty: camera.value.ty,
+            },
+          },
+        });
+        return;
+      }
       const plain = toPlainDoc(props.doc);
-      await (window as any).electronAPI.amind.docUpdate({ docId: props.docId, doc: plain });
+      await amindApi?.docUpdate?.({ docId: props.docId, doc: plain });
     }, 600);
   }
 

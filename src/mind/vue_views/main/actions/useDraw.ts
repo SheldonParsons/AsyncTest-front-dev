@@ -17,7 +17,7 @@ import { DEBUG_CANVAS_OVERLAY, DEBUG_SPATIAL, DEBUG_SPATIAL_LOG, DEBUG_SPATIAL_S
 import { formatCamera, formatWorldRect } from '../diagnostics';
 import { getMindNodeDefaultVisualStyle } from '../nodeStyles';
 import { getMindColorSchemeStyleForRole, resolveMindDocumentColorSchemeKey } from '../colorSchemes';
-import type { CollapseTagInfo } from '../collapseTags';
+import { getCollapsedNodeRightExtensionPx, type CollapseTagInfo } from '../collapseTags';
 import {
   getNodeBodyWorldRect,
   NODE_MARKER_ICON_SIZE_PX,
@@ -2030,17 +2030,31 @@ export function useDraw(
       targetCtx.restore();
     }
 
+    const summaryCollapseCountCache = new Map<string, number>();
+
     function resolveSubtreeWorldRect(rootNodeId: string): WorldRect | null {
-      const subtreeRects = collectSubtreeNodeIds(nodes, rootNodeId)
-        .map((nodeId) => nodeWorldBoxes.get(nodeId))
-        .filter((rect): rect is WorldRect => !!rect);
-      if (!subtreeRects.length) return null;
-      return {
-        x1: Math.min(...subtreeRects.map((rect) => rect.x1)),
-        y1: Math.min(...subtreeRects.map((rect) => rect.y1)),
-        x2: Math.max(...subtreeRects.map((rect) => rect.x2)),
-        y2: Math.max(...subtreeRects.map((rect) => rect.y2)),
-      };
+      const subtreeIds = collectSubtreeNodeIds(nodes, rootNodeId);
+      let x1 = Number.POSITIVE_INFINITY;
+      let y1 = Number.POSITIVE_INFINITY;
+      let x2 = Number.NEGATIVE_INFINITY;
+      let y2 = Number.NEGATIVE_INFINITY;
+      for (const nodeId of subtreeIds) {
+        const rect = nodeWorldBoxes.get(nodeId);
+        if (!rect) continue;
+        const collapseRightExt = getCollapsedNodeRightExtensionPx(
+          nodes,
+          nodeId,
+          summaryCollapseCountCache
+        );
+        x1 = Math.min(x1, rect.x1);
+        y1 = Math.min(y1, rect.y1);
+        x2 = Math.max(x2, rect.x2 + collapseRightExt);
+        y2 = Math.max(y2, rect.y2);
+      }
+      if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) {
+        return null;
+      }
+      return { x1, y1, x2, y2 };
     }
 
     function resolveSummaryCoveredWorldRect(parentNode: any, summaryStartIndex: number, summaryEndIndex: number): WorldRect | null {

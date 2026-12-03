@@ -60,11 +60,19 @@ export function createHistory(onChange?: (snapshot: HistorySnapshot) => void) {
     emit();
   }
 
+  function clear() {
+    if (!undoStack.length && !redoStack.length) return;
+    undoStack.length = 0;
+    redoStack.length = 0;
+    emit();
+  }
+
   return {
     execute,
     recordExecuted,
     undo,
     redo,
+    clear,
     snapshot,
   };
 }

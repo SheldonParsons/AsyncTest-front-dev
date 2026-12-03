@@ -4,6 +4,7 @@ import {
   buildMindDocumentPatch,
   getMindDocumentPatchMutationOptions,
   includeMindDocumentPatchAncestorInvalidations,
+  type MindDocumentPatch,
 } from '@/mind/mcp/documentPatch';
 
 export type MindTransactionChangeSummary = {
@@ -19,7 +20,8 @@ export type MindTransactionChangeSummary = {
 export type MindTransactionCommit = {
   transactionId: string;
   expectedRevision?: string | null;
-  afterDoc: any;
+  afterDoc?: any;
+  patch?: MindDocumentPatch;
   changed: MindTransactionChangeSummary;
 };
 
@@ -43,9 +45,10 @@ export function createMindTransactionCommand(
   commit: MindTransactionCommit,
   context: MindTransactionCommandContext
 ): Command {
-  const beforeDoc = clonePlain(context.getCurrentDoc());
-  const afterDoc = clonePlain(commit.afterDoc);
-  const patch = buildMindDocumentPatch(beforeDoc, afterDoc);
+  const patch = commit.patch ?? buildMindDocumentPatch(
+    clonePlain(context.getCurrentDoc()),
+    clonePlain(commit.afterDoc)
+  );
 
   const apply = (direction: 'before' | 'after', reason: string) => {
     applyMindDocumentPatch(context.getMutableDoc(), patch, direction);

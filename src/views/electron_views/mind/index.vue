@@ -32,6 +32,38 @@
             <span>请重启 AI Agent，使其加载 AsyncTest 内置的最新 MCP。</span>
         </section>
 
+        <section v-if="recoveryDrafts.length" class="mind-recovery-card" role="status">
+            <div class="mind-recovery-card-head">
+                <div class="mind-recovery-card-title">
+                    <History :size="16" :stroke-width="2" />
+                    <strong>检测到 {{ recoveryDrafts.length }} 份未保存的异常退出草稿</strong>
+                </div>
+                <span class="mind-recovery-card-subtitle">你可以恢复到编辑窗口继续保存，或直接丢弃。</span>
+            </div>
+            <div class="mind-recovery-card-list">
+                <div v-for="draft in recoveryDrafts" :key="draft.recoveryId" class="mind-recovery-card-item">
+                    <div class="mind-recovery-card-item-info">
+                        <span class="mind-recovery-card-item-name" :title="draft.filePath || draft.title">{{ draft.title }}</span>
+                        <span class="mind-recovery-card-item-meta">
+                            {{ formatUpdatedAt(draft.savedAt) }} · {{ draft.nodeCount }} 个主题
+                        </span>
+                    </div>
+                    <div class="mind-recovery-card-item-actions">
+                        <button class="mind-recovery-btn mind-recovery-btn--primary" type="button"
+                            @click="restoreRecoveryDraft(draft.recoveryId)">
+                            <RotateCcw :size="13" :stroke-width="2" />
+                            <span>恢复草稿</span>
+                        </button>
+                        <button class="mind-recovery-btn" type="button"
+                            @click="discardRecoveryDraft(draft.recoveryId)">
+                            <Trash2 :size="13" :stroke-width="2" />
+                            <span>丢弃</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
         <section class="mind-recents-shell">
             <section v-if="recentMindEntries.length" class="mind-recents-grid">
                 <article
@@ -167,6 +199,7 @@
 
 <script lang="ts" setup>
 import { DEBUG_NEW_MIND_SEED } from '@/mind/vue_views/main/constants';
+import { History, RotateCcw, Trash2 } from '@/components/icons/lucide';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 const mindLogo = 'https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/logo/mind_full.svg';
@@ -176,6 +209,15 @@ type RecentMindEntry = {
     title?: string | null;
     updatedAt?: string | null;
     previewUrl?: string | null;
+};
+
+type RecoveryDraftItem = {
+    recoveryId: string;
+    docId: string | null;
+    filePath: string | null;
+    title: string;
+    savedAt: string | null;
+    nodeCount: number;
 };
 
 type MindMcpConfig = {
@@ -213,6 +255,7 @@ type MindMcpConnectionState = {
 };
 
 const recentMindEntries = ref<RecentMindEntry[]>([]);
+const recoveryDrafts = ref<RecoveryDraftItem[]>([]);
 const mcpConfigVisible = ref(false);
 const mcpConfigLoading = ref(false);
 const mcpConfigError = ref<string | null>(null);
@@ -233,8 +276,10 @@ let removeMcpControlListener: (() => void) | null = null;
 
 onMounted(() => {
     void loadRecentMindEntries();
+    void loadRecoveryDrafts();
     removeRecentUpdateListener = window.electronAPI.on('amind:recents-updated', () => {
         void loadRecentMindEntries();
+        void loadRecoveryDrafts();
     });
     window.addEventListener('focus', handleWindowFocus);
     removeMcpControlListener = window.electronAPI.on('mind:mcp-control', (_event: unknown, payload: MindMcpConnectionState) => {
@@ -256,6 +301,35 @@ onBeforeUnmount(() => {
 
 function handleWindowFocus() {
     void loadRecentMindEntries();
+    void loadRecoveryDrafts();
+}
+
+async function loadRecoveryDrafts() {
+    try {
+        const list = await window.electronAPI.amind.recoveryListDrafts?.();
+        recoveryDrafts.value = Array.isArray(list) ? list : [];
+    } catch {
+        recoveryDrafts.value = [];
+    }
+}
+
+async function restoreRecoveryDraft(recoveryId: string) {
+    try {
+        await window.electronAPI.amind.recoveryRestoreDraft?.({ recoveryId });
+        await loadRecoveryDrafts();
+        window.$toast({ title: '已恢复未保存草稿', type: 'success' });
+    } catch {
+        window.$toast({ title: '恢复草稿失败', type: 'error' });
+    }
+}
+
+async function discardRecoveryDraft(recoveryId: string) {
+    try {
+        await window.electronAPI.amind.recoveryClearDraft?.({ recoveryId });
+        await loadRecoveryDrafts();
+    } catch {
+        window.$toast({ title: '丢弃草稿失败', type: 'error' });
+    }
 }
 
 async function loadRecentMindEntries() {
@@ -469,6 +543,123 @@ function formatUpdatedAt(value?: string | null) {
 
 .mcp-version-warning strong {
     white-space: nowrap;
+}
+
+.mind-recovery-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 16px;
+    border: 1px solid #e5e7eb;
+    border-radius: 14px;
+    background: linear-gradient(180deg, #ffffff, #f8fafc);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+    color: #0f172a;
+}
+
+.mind-recovery-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+}
+
+.mind-recovery-card-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: #0f172a;
+}
+
+.mind-recovery-card-title svg {
+    color: #2563eb;
+}
+
+.mind-recovery-card-subtitle {
+    font-size: 12px;
+    color: #64748b;
+}
+
+.mind-recovery-card-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.mind-recovery-card-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px 8px 12px;
+    border-radius: 10px;
+    background: #ffffff;
+    border: 1px solid rgba(15, 23, 42, 0.07);
+}
+
+.mind-recovery-card-item-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.mind-recovery-card-item-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: #0f172a;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mind-recovery-card-item-meta {
+    flex: 0 0 auto;
+    font-size: 12px;
+    color: #64748b;
+}
+
+.mind-recovery-card-item-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+.mind-recovery-btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    background: #ffffff;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.mind-recovery-btn:hover {
+    background: #f8fafc;
+    border-color: rgba(15, 23, 42, 0.28);
+}
+
+.mind-recovery-btn--primary {
+    border-color: #111418;
+    background: #111418;
+    color: #ffffff;
+}
+
+.mind-recovery-btn--primary:hover {
+    border-color: #252a31;
+    background: #252a31;
+    color: #ffffff;
 }
 
 .mind-hero {

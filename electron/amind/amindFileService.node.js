@@ -304,8 +304,6 @@ export function createEmptyDoc(title = '思维导图', options = {}) {
     const resolvedSeedConfig = resolveSeedConfig(options);
     const boardDefinitions = [
         { id: 'mind-1', title, seedConfig: resolvedSeedConfig },
-        { id: 'mind-2', title: '画板 2', seedNodeCount: 0 },
-        { id: 'mind-3', title: '画板 3', seedNodeCount: 0 },
     ];
     const minds = Object.fromEntries(
         boardDefinitions.map((definition) => [

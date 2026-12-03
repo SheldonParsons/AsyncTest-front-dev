@@ -6,4 +6,8 @@ export {
   Building2, FolderOpen, X, Search, ChevronDown, ChevronLeft, ChevronRight, ArrowRight,
   ChevronsLeft, ChevronsRight, CalendarDays, CircleX, LoaderCircle, Ellipsis,
   CircleCheck, CircleAlert, TriangleAlert, Info,
+  Pin, PinOff, Save, FileDown, RotateCcw, ArrowRightToLine, CheckCheck,
+  Pencil, Maximize2, Crosshair, Map as MapIcon, ListTree, Image as ImageIcon, Minus,
+  ChevronUp, Replace, MousePointerClick, AlignLeft, AlignCenter, AlignRight,
+  Bold, Italic, Underline, Strikethrough, Palette, Tag,
 } from '@lucide/vue'
