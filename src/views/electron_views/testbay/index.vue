@@ -107,8 +107,9 @@ async function runEnvCheck() {
   error.value = '';
   result.value = null;
   try {
-    result.value = await api().call('cwz_env_check', {});
-    if (!result.value.ok) error.value = result.value.error?.message || '环境自检失败';
+    const reply: CallResult = await api().call('cwz_env_check', {});
+    result.value = reply;
+    if (!reply.ok) error.value = reply.error?.message || '环境自检失败';
   } catch (e: any) {
     error.value = `调用失败: ${e?.message || e}`;
   } finally {
