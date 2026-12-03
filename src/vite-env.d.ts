@@ -77,6 +77,11 @@ export interface IElectronAPI {
       stderrTail: string[];
     }>;
     stop: () => Promise<{ stopped: boolean }>;
+    screen: (args?: { serial?: string; compare?: string }) => Promise<{
+      ok: boolean;
+      data: any;
+      error: { code: string; message: string } | null;
+    }>;
   },
   mindClipboard?: {
     writeNodeClipboard: (payload: { text: string; payload: string }) => Promise<boolean>;

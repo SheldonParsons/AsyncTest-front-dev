@@ -212,6 +212,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         call: (name, args = {}) => ipcRenderer.invoke('testbay:call', { name, args }),
         status: () => ipcRenderer.invoke('testbay:status'),
         stop: () => ipcRenderer.invoke('testbay:stop'),
+        screen: (args = {}) => ipcRenderer.invoke('testbay:screen', args),
     },
 
     python: {
