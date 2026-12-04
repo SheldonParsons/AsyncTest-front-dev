@@ -22,6 +22,9 @@
     <div class="ep-sdk">
       <span class="ep-sdk-label">SDK 目录</span>
       <code>{{ data?.sdk_root || '未配置' }}</code>
+      <button class="ep-btn ep-btn-mini" type="button" :disabled="loading || settingSdk" @click="emit('changeSdk')">
+        <FolderOpen :size="13" /> {{ settingSdk ? '写入中…' : '更换' }}
+      </button>
     </div>
 
     <div v-if="error" class="ep-error" role="alert">{{ error }}</div>
@@ -47,7 +50,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Circle, CircleAlert, CircleCheck, LoaderCircle, RefreshCw, TriangleAlert } from '@/components/icons/lucide';
+import { Circle, CircleAlert, CircleCheck, FolderOpen, LoaderCircle, RefreshCw, TriangleAlert } from '@/components/icons/lucide';
 
 type EnvItem = { key: string; label: string; level: string; ok: boolean; detail: string; action?: string };
 type EnvData = {
@@ -58,8 +61,8 @@ type EnvData = {
   [key: string]: unknown;
 };
 
-const props = defineProps<{ data: EnvData | null; loading: boolean; error: string }>();
-const emit = defineEmits<{ refresh: [] }>();
+const props = defineProps<{ data: EnvData | null; loading: boolean; error: string; settingSdk?: boolean }>();
+const emit = defineEmits<{ refresh: []; changeSdk: [] }>();
 
 const checked = computed(() => !!props.data);
 const ready = computed(() => !!props.data?.ok);
@@ -103,7 +106,8 @@ const summarySub = computed(() => {
 .ep-btn:disabled { opacity: .55; cursor: not-allowed; }
 .ep-sdk { flex: none; display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 10px; }
 .ep-sdk-label { font-size: 10px; font-weight: 700; color: #6b7280; letter-spacing: .05em; }
-.ep-sdk code { font-family: Consolas, monospace; font-size: 11px; color: #374151; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-sdk code { flex: 1; min-width: 0; font-family: Consolas, monospace; font-size: 11px; color: #374151; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-btn-mini { margin-left: auto; height: 26px; padding: 0 9px; border-color: #d1d5db; background: #fff; color: #374151; }
 .ep-error { padding: 9px 12px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 12px; }
 .ep-groups { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
 .ep-group { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 12px; }

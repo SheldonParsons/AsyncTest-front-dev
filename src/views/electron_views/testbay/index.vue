@@ -36,13 +36,6 @@
       />
 
       <section class="tb-right">
-        <div class="tb-toolbar">
-          <button class="tb-btn tb-btn-primary" type="button" disabled title="批 3 启用">
-            <Plus :size="14" /> 装 APK
-          </button>
-          <span class="tb-toolbar-tip">环境检测 · 设备调试</span>
-        </div>
-
         <div class="tb-tabs" role="tablist" aria-label="工具区">
           <button
             v-for="tab in tabs"
@@ -59,16 +52,29 @@
         </div>
 
         <div class="tb-tab-panel" role="tabpanel">
-          <EnvPanel v-show="activeTab === 'env'" :data="envData" :loading="envLoading" :error="envError" @refresh="loadEnv" />
-          <ScreenPreview
-            v-show="activeTab === 'file'"
+          <EnvPanel
+            v-show="activeTab === 'env'"
+            :data="envData"
+            :loading="envLoading"
+            :error="envError"
+            :setting-sdk="sdkSaving"
+            @refresh="loadEnv"
+            @change-sdk="changeSdkDir"
+          />
+          <AppPanel v-if="activeTab === 'app'" :devices="onlineDevices" :call="call" />
+          <FilePanel
+            v-if="activeTab === 'file'"
             :devices="onlineDevices"
             :image="screenImage"
-            :result="screenResult"
-            :loading="screenLoading"
-            :error="screenError"
+            :screen-result="screenResult"
+            :screen-loading="screenLoading"
+            :screen-error="screenError"
+            :call="call"
             @capture="captureScreen"
           />
+          <ToolPanel v-if="activeTab === 'tool'" :devices="onlineDevices" :call="call" />
+          <McpPanel v-if="activeTab === 'mcp'" />
+          <LogPanel v-if="activeTab === 'log'" :logs="logs" @clear="logs = []" />
         </div>
       </section>
     </div>
@@ -76,7 +82,7 @@
     <footer class="tb-statusbar">
       <span class="tb-dot" :class="statusClass" />
       <span>{{ statusText }}</span>
-      <span class="tb-status-right">F5 刷新 · Ctrl+S 截图 · Ctrl+1 环境检测 · Ctrl+2 文件</span>
+      <span class="tb-status-right">F5 刷新 · Ctrl+S 截图 · Ctrl+1~6 切换 Tab</span>
     </footer>
 
     <div v-if="globalError" class="tb-toast" role="alert">{{ globalError }}</div>
@@ -86,11 +92,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { Plus } from '@/components/icons/lucide';
 import WinWindowControls from '@/components/layout/headers/WinWindowControls.vue';
 import DevicePanel from './components/DevicePanel.vue';
 import EnvPanel from './components/EnvPanel.vue';
-import ScreenPreview from './components/ScreenPreview.vue';
+import AppPanel from './components/AppPanel.vue';
+import FilePanel from './components/FilePanel.vue';
+import ToolPanel from './components/ToolPanel.vue';
+import McpPanel from './components/McpPanel.vue';
+import LogPanel from './components/LogPanel.vue';
 
 type Status = {
   running: boolean;
@@ -117,16 +126,18 @@ type TestbayApi = {
 
 type TabKey = 'env' | 'app' | 'file' | 'tool' | 'mcp' | 'log';
 type TabDef = { key: TabKey; label: string; disabled: boolean };
+type LogEntry = { id: number; at: string; name: string; ok: boolean; detail: string };
 
-// 顺序与设计文档一致；当前仅「环境检测」与「文件」可用，其余为占位
+// 顺序与设计文档一致；批 3 起全部 Tab 可用
 const tabs: TabDef[] = [
   { key: 'env', label: '环境检测', disabled: false },
-  { key: 'app', label: '应用', disabled: true },
+  { key: 'app', label: '应用', disabled: false },
   { key: 'file', label: '文件', disabled: false },
-  { key: 'tool', label: '工具', disabled: true },
-  { key: 'mcp', label: 'MCP', disabled: true },
-  { key: 'log', label: '日志', disabled: true },
+  { key: 'tool', label: '工具', disabled: false },
+  { key: 'mcp', label: 'MCP', disabled: false },
+  { key: 'log', label: '日志', disabled: false },
 ];
+const tabKeys: TabKey[] = tabs.map((tab) => tab.key);
 const activeTab = ref<TabKey>('env');
 const api = () => (window as any).electronAPI?.testbay as TestbayApi | undefined;
 
@@ -150,11 +161,14 @@ const envData = ref<CallResult['data'] | null>(null);
 const deviceData = ref<DeviceData | null>(null);
 const screenResult = ref<ScreenResult | null>(null);
 const envLoading = ref(false);
+const sdkSaving = ref(false);
 const deviceLoading = ref(false);
 const screenLoading = ref(false);
 const envError = ref('');
 const screenError = ref('');
 const globalError = ref('');
+const logs = ref<LogEntry[]>([]);
+let logSeq = 0;
 const busyAvd = ref<string | null>(null);
 const stage = ref('');
 const elapsed = ref(0);
@@ -183,6 +197,19 @@ const statusText = computed(() => {
   return runtime.value.initialized ? '就绪 · 等待操作' : '链路尚未握手';
 });
 
+/** 运行日志：只记录用户主动触发的调用，启动预热/静默刷新不刷屏 */
+function appendLog(name: string, reply: CallResult | null) {
+  if (!reply) return;
+  logs.value.unshift({
+    id: ++logSeq,
+    at: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+    name,
+    ok: reply.ok,
+    detail: reply.ok ? '成功' : (reply.error?.message || '失败'),
+  });
+  if (logs.value.length > 200) logs.value.length = 200;
+}
+
 async function call(name: string, args: Record<string, unknown> = {}): Promise<CallResult | null> {
   const client = api();
   if (!client) {
@@ -190,7 +217,9 @@ async function call(name: string, args: Record<string, unknown> = {}): Promise<C
     return null;
   }
   try {
-    return await client.call(name, args);
+    const reply = await client.call(name, args);
+    appendLog(name, reply);
+    return reply;
   } catch (e: any) {
     globalError.value = `调用 ${name} 失败：${e?.message || e}`;
     return null;
@@ -279,6 +308,26 @@ async function loadEnv() {
   await loadStatus();
 }
 
+/** 更换 Android SDK 目录：主进程选目录 → MCP 持久化 → 重跑环境体检 */
+async function changeSdkDir() {
+  const picker = (window as any).electronAPI?.testbay?.pickFile;
+  if (typeof picker !== 'function') {
+    envError.value = '当前不是 Electron 环境，无法选择目录';
+    return;
+  }
+  const picked = await picker({ mode: 'directory', title: '选择 Android SDK 目录' });
+  if (picked?.canceled || !picked?.filePath) return;
+  sdkSaving.value = true;
+  envError.value = '';
+  try {
+    const reply = await call('cwz_sdk_dir', { path: picked.filePath });
+    if (reply?.ok) await Promise.all([loadEnv(), loadDevices()]);
+    else if (reply) envError.value = reply.error?.message || '设置 SDK 目录失败';
+  } finally {
+    sdkSaving.value = false;
+  }
+}
+
 async function loadDevices() {
   deviceLoading.value = true;
   const reply = await callWithRetry('cwz_device_list');
@@ -315,6 +364,7 @@ async function captureScreen(args: { serial?: string; compare?: string }) {
   screenError.value = '';
   try {
     const reply = await client.screen(args);
+    appendLog('cwz_screen', reply);
     if (reply.ok) screenResult.value = reply.data as ScreenResult;
     else screenError.value = reply.error?.message || '截图失败';
   } catch (e: any) {
@@ -354,8 +404,10 @@ function onVisibilityChange() {
 
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'F5') { event.preventDefault(); void Promise.all([loadEnv(), loadDevices()]); }
-  if (event.ctrlKey && event.key === '1') { event.preventDefault(); activeTab.value = 'env'; }
-  if (event.ctrlKey && event.key === '2') { event.preventDefault(); activeTab.value = 'file'; }
+  if (event.ctrlKey && /^[1-6]$/.test(event.key)) {
+    event.preventDefault();
+    activeTab.value = tabKeys[Number(event.key) - 1];
+  }
   if (event.ctrlKey && event.key.toLowerCase() === 's') {
     event.preventDefault();
     activeTab.value = 'file';
@@ -396,11 +448,6 @@ onBeforeUnmount(() => {
 .tb-badge.bad { background: #fee2e2; color: #b91c1c; }
 .tb-main { flex: 1; display: flex; min-height: 0; }
 .tb-right { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #fff; }
-.tb-toolbar { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #e5e7eb; }
-.tb-toolbar-tip { font-size: 11px; color: #9ca3af; }
-.tb-btn { height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
-.tb-btn-primary { border: 1px solid #10b981; background: #10b981; color: #fff; }
-.tb-btn:disabled { opacity: .5; cursor: not-allowed; }
 .tb-tabs { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 16px; border-bottom: 1px solid #e5e7eb; background: #fff; overflow-x: auto; }
 .tb-tab { position: relative; border: 0; background: transparent; padding: 10px 12px; font-size: 12px; color: #6b7280; cursor: pointer; white-space: nowrap; font-family: inherit; }
 .tb-tab.is-active { color: #059669; font-weight: 700; }

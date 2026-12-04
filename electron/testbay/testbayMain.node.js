@@ -4,7 +4,7 @@
  * 注册 testbay:call / testbay:status / testbay:stop，统一返回 {ok,data,error}；
  * app 退出时 kill 子进程，避免残留 Python 进程。
  */
-import { ipcMain, app } from 'electron';
+import { ipcMain, app, dialog, BrowserWindow } from 'electron';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createTestbayBridge } from './testbayBridge.node.js';
@@ -49,6 +49,36 @@ export function initTestbayMain() {
         error: { code: 'E_SCREEN_READ', message: String(error?.message || error) },
       };
     }
+  });
+
+  // 批 3：APK / 文件读写都走系统对话框，路径交给 MCP 工具；主进程只返回绝对路径。
+  ipcMain.handle('testbay:pickFile', async (event, { mode = 'open', title, defaultPath } = {}) => {
+    const parent = BrowserWindow.fromWebContents(event.sender) || undefined;
+    if (mode === 'save') {
+      const result = await dialog.showSaveDialog(parent, {
+        title: title || '选择保存位置',
+        defaultPath,
+      });
+      return { canceled: result.canceled, filePath: result.filePath || '' };
+    }
+    if (mode === 'directory') {
+      const result = await dialog.showOpenDialog(parent, {
+        title: title || '选择目录',
+        defaultPath,
+        properties: ['openDirectory'],
+      });
+      return { canceled: result.canceled, filePath: result.filePaths?.[0] || '' };
+    }
+    const filters = mode === 'apk'
+      ? [{ name: 'APK 安装包', extensions: ['apk'] }, { name: '所有文件', extensions: ['*'] }]
+      : [{ name: '所有文件', extensions: ['*'] }];
+    const result = await dialog.showOpenDialog(parent, {
+      title: title || '选择文件',
+      defaultPath,
+      filters,
+      properties: ['openFile'],
+    });
+    return { canceled: result.canceled, filePath: result.filePaths?.[0] || '' };
   });
 
   return bridge;

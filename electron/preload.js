@@ -213,6 +213,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
         status: () => ipcRenderer.invoke('testbay:status'),
         stop: () => ipcRenderer.invoke('testbay:stop'),
         screen: (args = {}) => ipcRenderer.invoke('testbay:screen', args),
+        pickFile: (options = {}) => ipcRenderer.invoke('testbay:pickFile', options),
+        mcpConfig: () => ipcRenderer.invoke('testbay:mcpConfig'),
     },
 
     python: {
