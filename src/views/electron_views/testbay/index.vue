@@ -1,6 +1,6 @@
 <template>
   <div class="tb-shell">
-    <header class="tb-titlebar">
+    <header class="tb-titlebar" :class="{ 'is-mac': isMac }">
       <div class="tb-brand">
         <img class="tb-mark" src="/logo/testbay_full.png" alt="" aria-hidden="true" />
         <div class="tb-brand-text">
@@ -8,7 +8,16 @@
           <small>移动端模拟工具</small>
         </div>
       </div>
-      <span class="tb-badge" :class="statusClass">{{ badgeText }}</span>
+      <div class="tb-titlebar-right">
+        <span class="tb-badge" :class="statusClass">{{ badgeText }}</span>
+        <div v-if="showWindowControls" class="tb-wincontrols">
+          <WinWindowControls
+            @minimize="windowAction('minimize')"
+            @maximizeToggle="windowAction('maximizeToggle')"
+            @close="windowAction('close')"
+          />
+        </div>
+      </div>
     </header>
 
     <div class="tb-main">
@@ -76,7 +85,9 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { Plus } from '@/components/icons/lucide';
+import WinWindowControls from '@/components/layout/headers/WinWindowControls.vue';
 import DevicePanel from './components/DevicePanel.vue';
 import EnvPanel from './components/EnvPanel.vue';
 import ScreenPreview from './components/ScreenPreview.vue';
@@ -118,6 +129,21 @@ const tabs: TabDef[] = [
 ];
 const activeTab = ref<TabKey>('env');
 const api = () => (window as any).electronAPI?.testbay as TestbayApi | undefined;
+
+// ===== 窗口控制（独立窗口无系统边框，需自绘标题栏按钮）=====
+const route = useRoute();
+const isMac = (window as any).electronAPI?.platform === 'darwin';
+const showWindowControls = !isMac && !!(window as any).electronAPI?.wm;
+const windowKey = computed(() => {
+  const raw = route.query.windowKey;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : 'testbay-workbench';
+});
+
+function windowAction(action: 'minimize' | 'maximizeToggle' | 'close') {
+  const wm = (window as any).electronAPI?.wm;
+  if (!wm?.control) return;
+  void wm.control(windowKey.value, action);
+}
 
 const runtime = ref<Status | null>(null);
 const envData = ref<CallResult['data'] | null>(null);
@@ -171,6 +197,70 @@ async function call(name: string, args: Record<string, unknown> = {}): Promise<C
   }
 }
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** 静默调用：用于链路预热阶段，不写 globalError（避免冷启动瞬间闪红字） */
+async function quietCall(name: string, args: Record<string, unknown> = {}): Promise<CallResult | null> {
+  const client = api();
+  if (!client) return null;
+  try {
+    return await client.call(name, args);
+  } catch {
+    return null;
+  }
+}
+
+/** 带一次重试的调用：应对 MCP 子进程刚拉起时的瞬时失败 */
+async function callWithRetry(name: string, args: Record<string, unknown> = {}): Promise<CallResult | null> {
+  const first = await quietCall(name, args);
+  if (first?.ok) return first;
+  // 链路层失败（bridge 未就绪）才重试；业务错误直接返回
+  if (first?.error?.code !== 'E_BRIDGE') return first;
+  await sleep(600);
+  const second = await quietCall(name, args);
+  return second ?? first;
+}
+
+/**
+ * 首屏加载。
+ * 掌测舱 MCP 子进程是懒启动的：页面 onMounted 瞬间直接调工具，子进程还在 spawn/初始化，
+ * 首次调用必然打空，UI 会停在「未发现 AVD / 链路尚未握手」。这里先反复轻敲 device_list
+ * 把链路拉起来（成功即顺带拿到设备列表），再补状态与环境，避免用户以为设备没识别到。
+ */
+async function bootstrap() {
+  deviceLoading.value = true;
+  envLoading.value = true;
+
+  let bridgeReady = false;
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const reply = await quietCall('cwz_device_list');
+    if (reply?.ok) {
+      deviceData.value = reply.data as DeviceData;
+      bridgeReady = true;
+      break;
+    }
+    if (reply && reply.error?.code && reply.error.code !== 'E_BRIDGE') {
+      // 链路已通，只是业务报错（如 SDK 缺失），不必继续空转
+      globalError.value = reply.error.message || '读取设备列表失败';
+      bridgeReady = true;
+      break;
+    }
+    await sleep(600);
+  }
+
+  deviceLoading.value = false;
+  await loadStatus();
+
+  if (bridgeReady) {
+    await loadEnv();
+  } else {
+    envLoading.value = false;
+    envError.value = '掌测舱链路启动失败，点「刷新」重试';
+    globalError.value = globalError.value || '掌测舱链路启动失败，点「刷新」重试';
+  }
+}
+
 async function loadStatus() {
   try {
     runtime.value = (await api()?.status()) ?? null;
@@ -182,7 +272,7 @@ async function loadStatus() {
 async function loadEnv() {
   envLoading.value = true;
   envError.value = '';
-  const reply = await call('cwz_env_check');
+  const reply = await callWithRetry('cwz_env_check');
   if (reply?.ok) envData.value = reply.data;
   else if (reply) envError.value = reply.error?.message || '环境检查失败';
   envLoading.value = false;
@@ -191,7 +281,7 @@ async function loadEnv() {
 
 async function loadDevices() {
   deviceLoading.value = true;
-  const reply = await call('cwz_device_list');
+  const reply = await callWithRetry('cwz_device_list');
   if (reply?.ok) deviceData.value = reply.data as DeviceData;
   else if (reply) globalError.value = reply.error?.message || '读取设备列表失败';
   deviceLoading.value = false;
@@ -242,6 +332,26 @@ function selectTab(tab: TabDef) {
   if (!tab.disabled) activeTab.value = tab.key;
 }
 
+/**
+ * 窗口从隐藏/最小化恢复时补一次轻量刷新。
+ * 关闭按钮是「隐藏」语义（不销毁窗口），页面不会重新挂载，
+ * 不补刷会看到过期状态（例如模拟器已在外部关掉，UI 仍显示运行中）。
+ */
+async function refreshQuietly() {
+  try {
+    const status = await api()?.status();
+    if (status) runtime.value = status;
+  } catch {
+    /* 静默：切回窗口不该弹错误 */
+  }
+  const reply = await quietCall('cwz_device_list');
+  if (reply?.ok) deviceData.value = reply.data as DeviceData;
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible') void refreshQuietly();
+}
+
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'F5') { event.preventDefault(); void Promise.all([loadEnv(), loadDevices()]); }
   if (event.ctrlKey && event.key === '1') { event.preventDefault(); activeTab.value = 'env'; }
@@ -255,18 +365,27 @@ function onKeydown(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown);
-  void Promise.all([loadStatus(), loadEnv(), loadDevices()]);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  void bootstrap();
 });
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
   if (tickTimer) clearInterval(tickTimer);
 });
 </script>
 
 <style scoped>
 .tb-shell { height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif; color: #1f2937; }
-.tb-titlebar { height: 44px; flex: 0 0 44px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; background: #fff; border-bottom: 1px solid #e5e7eb; }
-.tb-brand { display: flex; align-items: center; gap: 10px; }
+.tb-titlebar { height: 44px; flex: 0 0 44px; display: flex; align-items: center; justify-content: space-between; padding: 0; background: #fff; border-bottom: 1px solid #e5e7eb; -webkit-app-region: drag; user-select: none; }
+.tb-titlebar.is-mac { padding-left: 92px; padding-right: 16px; }
+.tb-brand { display: flex; align-items: center; gap: 10px; padding-left: 16px; }
+.tb-titlebar-right { display: flex; align-items: center; gap: 12px; height: 100%; }
+.tb-wincontrols { display: flex; align-items: center; height: 100%; -webkit-app-region: no-drag; }
+/* 复用通用窗口控件，改成满高贴边的原生观感（原组件是 23px 绝对定位的小按钮） */
+.tb-wincontrols :deep(.win-controls) { position: static; height: 100%; padding-left: 0; }
+.tb-wincontrols :deep(.btn) { width: 46px; height: 100%; border-radius: 0; }
+.tb-wincontrols :deep(.btn.minimize .icon) { transform: none; }
 .tb-mark { display: block; width: 22px; height: 22px; object-fit: contain; }
 .tb-brand-text { display: flex; align-items: baseline; gap: 8px; }
 .tb-brand-text strong { font-size: 13px; font-weight: 600; }

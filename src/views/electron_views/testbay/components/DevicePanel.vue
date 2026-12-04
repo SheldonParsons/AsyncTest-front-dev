@@ -9,7 +9,12 @@
     </div>
 
     <div class="dp-list">
-      <div v-if="!avds.length && !devices.length" class="dp-empty">
+      <div v-if="loading && !avds.length && !devices.length" class="dp-empty">
+        <LoaderCircle :size="26" class="is-spinning" />
+        <span>正在读取设备…</span>
+      </div>
+
+      <div v-else-if="!avds.length && !devices.length" class="dp-empty">
         <Circle :size="26" />
         <span>未发现 AVD</span>
         <button class="dp-btn dp-btn-primary" type="button" @click="emit('create')">

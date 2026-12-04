@@ -304,6 +304,8 @@ async function requestAppQuit() {
   pendingAppQuitPromise = (async () => {
     try {
       for (const key of getManagedChildWindowKeys()) {
+        // 掌测舱是「隐藏式关闭」窗口，退出时不需要向它确认，交给 app.quit 统一收尾
+        if (key === 'testbay-workbench') continue;
         const childWin = windowManager?.get(key);
         if (!childWin) continue;
 
@@ -381,12 +383,53 @@ ipcMain.handle('wm:open', async (event, options) => {
   };
 
   const win = await windowManager.createOrFocus(key, config);
+  if (!existedBefore) {
+    // 掌测舱：关闭按钮只隐藏窗口，不销毁。
+    //
+    // Windows 上销毁这个 frameless 窗口时，Chromium 的窗口回调会抛未处理异常
+    // （事件日志：electron.exe 0xc000041d STATUS_FATAL_USER_CALLBACK_EXCEPTION），
+    // 把整个主进程打崩 —— 用户看到的就是「点 X 后整个 AsyncTest 都退出了」。
+    // 改成隐藏既绕开该崩溃路径，又能保留页面与设备/链路状态，重新进入即秒开。
+    if (key === 'testbay-workbench') {
+      win.on('close', (event) => {
+        if (isQuitting || isQuitApproved || isQuittingForUpdate()) return;
+        event.preventDefault();
+        win.hide();
+      });
+    }
+    win.once('closed', () => {
+      // 兜底：关掉子窗口后，若主窗口不可见，立即恢复，避免「像整个 app 都退了」
+      if (key !== 'main' && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
+  }
   const shouldKeepMainVisible = key === 'admin-debug-console' || opts.hideMainOnOpen === false;
   if (!existedBefore && !shouldKeepMainVisible) {
     windowManager.hide('main');
   }
   return { key, id: win.id };
 });
+
+/**
+ * 关闭子窗口（Windows 安全版）。
+ *
+ * 直接在当前 IPC 回调栈里同步 win.close()，会同步销毁 webContents/窗口，
+ * Windows 上偶发 0xc000041d（STATUS_FATAL_USER_CALLBACK_EXCEPTION）把主进程打崩
+ * —— 事件日志已抓到 3 次（掌测舱点 X 关闭时）。
+ * 推迟到下一轮事件循环，让当前消息回调先返回，规避销毁期竞态。
+ */
+function closeChildWindowSafely(key) {
+  setTimeout(() => {
+    try {
+      const win = windowManager?.get(key);
+      if (win && !win.isDestroyed()) win.close();
+    } catch (error) {
+      console.warn('[wm] deferred close failed', key, error?.message || error);
+    }
+  }, 0);
+}
 
 ipcMain.handle('wm:control', async (event, { key, action }) => {
   if (!key || !action) return false;
@@ -410,7 +453,11 @@ ipcMain.handle('wm:control', async (event, { key, action }) => {
       if (key === 'main' && senderKey === 'main') {
         mainCloseRequestedFromRenderer = true;
       }
-      windowManager.close(key);
+      if (key === 'main') {
+        windowManager.close(key);
+      } else {
+        closeChildWindowSafely(key);
+      }
       return true;
     case 'hide':
       windowManager.hide(key);
@@ -530,7 +577,11 @@ ipcMain.handle('wm:close', async (event, key) => {
   if (key === 'main' && senderKey === 'main') {
     mainCloseRequestedFromRenderer = true;
   }
-  windowManager.close(key);
+  if (key === 'main') {
+    windowManager.close(key);
+  } else {
+    closeChildWindowSafely(key);
+  }
   return true;
 });
 
