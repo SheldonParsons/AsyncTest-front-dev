@@ -1,0 +1,137 @@
+/**
+ * 掌测舱 IPC 注册（主进程侧）。
+ *
+ * 与旧的 `testbayMain.node.js` 相比：不再有 Python 子进程，`call` 直接落到
+ * `registry.callTool()`；`status` 语义从「子进程是否存活」改成「能力是否就绪」，
+ * 但字段名保持兼容，UI 组件不用改。
+ */
+
+import fs from 'node:fs';
+
+import { BrowserWindow, app, dialog, ipcMain } from 'electron';
+
+import { loadConfig } from './core/config.js';
+import { toErrorPayload } from './core/errors.js';
+import { buildMcpLaunchConfig } from './mcp-config.js';
+import { callTool } from './registry.js';
+
+let registered = false;
+
+/** 能力快照：字段名与旧 bridge 的 status 保持兼容 */
+export function statusSnapshot() {
+  /** @type {any} */
+  let config = null;
+  /** @type {string | null} */
+  let configError = null;
+  try {
+    config = loadConfig();
+  } catch (error) {
+    configError = error instanceof Error ? error.message : String(error);
+  }
+  let adbReady = false;
+  if (config) {
+    try {
+      adbReady = fs.statSync(config.adb).isFile();
+    } catch {
+      adbReady = false;
+    }
+  }
+  return {
+    running: true,
+    pid: null,
+    initialized: true,
+    mode: 'in-process',
+    command: 'in-process',
+    args: [],
+    cwd: process.cwd(),
+    targetExists: adbReady,
+    pending: 0,
+    lastError: configError,
+    stderrTail: configError ? [configError] : [],
+    sdkRoot: config?.sdkRoot ?? null,
+    adbPath: config?.adb ?? null,
+  };
+}
+
+/** 注册全部 IPC handler（幂等，重复调用不重复注册） */
+export function registerTestbayIpc() {
+  if (registered) return;
+  registered = true;
+
+  ipcMain.handle('testbay:call', async (_event, payload = {}) => {
+    const { name, args } = payload || {};
+    return callTool(name, args || {});
+  });
+
+  ipcMain.handle('testbay:status', async () => statusSnapshot());
+
+  // 没有子进程可停；保留接口让 UI 的「停止」按钮不报错
+  ipcMain.handle('testbay:stop', async () => ({ stopped: false, mode: 'in-process' }));
+
+  // 截图能力在批 D 接入（PNG 编解码 + adb exec-out screencap）
+  ipcMain.handle('testbay:screen', async () => ({
+    ok: false,
+    data: null,
+    error: {
+      code: 'E_TOOL_PENDING',
+      message: '截图尚未接入（计划批 D）',
+      hint: '当前批次只开放环境检测与设备列表',
+    },
+  }));
+
+  // APK / 文件读写都走系统对话框，主进程只返回绝对路径
+  ipcMain.handle('testbay:pickFile', async (event, options = {}) => {
+    const { mode = 'open', title, defaultPath } = options || {};
+    const parent = BrowserWindow.fromWebContents(event.sender) || undefined;
+    if (mode === 'save') {
+      const result = await dialog.showSaveDialog(parent, { title: title || '选择保存位置', defaultPath });
+      return { canceled: result.canceled, filePath: result.filePath || '' };
+    }
+    if (mode === 'directory') {
+      const result = await dialog.showOpenDialog(parent, {
+        title: title || '选择目录',
+        defaultPath,
+        properties: ['openDirectory'],
+      });
+      return { canceled: result.canceled, filePath: result.filePaths?.[0] || '' };
+    }
+    const filters = mode === 'apk'
+      ? [{ name: 'APK 安装包', extensions: ['apk'] }, { name: '所有文件', extensions: ['*'] }]
+      : [{ name: '所有文件', extensions: ['*'] }];
+    const result = await dialog.showOpenDialog(parent, {
+      title: title || '选择文件',
+      defaultPath,
+      filters,
+      properties: ['openFile'],
+    });
+    return { canceled: result.canceled, filePath: result.filePaths?.[0] || '' };
+  });
+
+  ipcMain.handle('testbay:mcpConfig', async () => buildMcpLaunchConfig({
+    execPath: process.execPath,
+    appPath: app.getAppPath(),
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+  }));
+}
+
+/** 注销（测试或热重载用） */
+export function unregisterTestbayIpc() {
+  if (!registered) return;
+  for (const channel of [
+    'testbay:call',
+    'testbay:status',
+    'testbay:stop',
+    'testbay:screen',
+    'testbay:pickFile',
+    'testbay:mcpConfig',
+  ]) {
+    ipcMain.removeHandler(channel);
+  }
+  registered = false;
+}
+
+/** 给外部调用方统一包装（保留旧命名，减少主工程改动） */
+export function wrapToolError(error) {
+  return { ok: false, data: null, error: toErrorPayload(error) };
+}

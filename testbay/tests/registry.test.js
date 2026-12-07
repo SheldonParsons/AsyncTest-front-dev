@@ -1,0 +1,54 @@
+/**
+ * 工具注册表测试：已接入工具、未接入工具的错误码、返回结构契约。
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { PENDING_TOOLS, callTool, hasTool, listToolNames, listTools } from '../main/registry.js';
+
+test('批 A 已接入 3 个工具', () => {
+  const names = listToolNames();
+  assert.deepEqual(names.sort(), ['cwz_device_list', 'cwz_env_check', 'cwz_sdk_dir']);
+});
+
+test('tools/list 元数据含 name/description/inputSchema', () => {
+  for (const tool of listTools()) {
+    assert.equal(typeof tool.name, 'string');
+    assert.equal(typeof tool.description, 'string');
+    assert.equal(tool.inputSchema.type, 'object');
+  }
+});
+
+test('未接入工具返回 E_TOOL_PENDING 并标注批次', async () => {
+  assert.equal(PENDING_TOOLS.cwz_screen, 'D');
+  assert.equal(hasTool('cwz_screen'), false);
+  const reply = await callTool('cwz_screen', { out: 'x.png' });
+  assert.equal(reply.ok, false);
+  assert.equal(reply.error.code, 'E_TOOL_PENDING');
+  assert.match(reply.error.message, /批 D/);
+});
+
+test('未知工具返回 E_TOOL_UNKNOWN', async () => {
+  const reply = await callTool('cwz_not_exists');
+  assert.equal(reply.ok, false);
+  assert.equal(reply.error.code, 'E_TOOL_UNKNOWN');
+});
+
+test('缺工具名返回 E_UNKNOWN', async () => {
+  const reply = await callTool('');
+  assert.equal(reply.ok, false);
+  assert.equal(reply.error.code, 'E_UNKNOWN');
+});
+
+test('sdk_dir 缺参数返回 E_SDK_DIR_INVALID', async () => {
+  const reply = await callTool('cwz_sdk_dir', {});
+  assert.equal(reply.ok, false);
+  assert.equal(reply.error.code, 'E_SDK_DIR_INVALID');
+});
+
+test('返回结构统一为 {ok,data,error}', async () => {
+  const reply = await callTool('cwz_sdk_dir', { path: '' });
+  assert.deepEqual(Object.keys(reply).sort(), ['data', 'error', 'ok']);
+  assert.equal(reply.data, null);
+});

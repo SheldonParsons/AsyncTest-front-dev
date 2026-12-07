@@ -15,11 +15,13 @@
 	  "baseUrl": "./",
 	  "paths": {
 		"@": ["src"],
-		"@/*": ["src/*"]
+		"@/*": ["src/*"],
+		"@testbay": ["testbay"],
+		"@testbay/*": ["testbay/*"]
 	  },
 	  "typeRoots": ["./node_modules/@types", "./src/types"],
 	  "types": ["node", "deep-diff"]
 	},
-	"include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue", "utils/http.js"],
+	"include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue", "testbay/ui/**/*.ts", "testbay/ui/**/*.d.ts", "testbay/ui/**/*.vue", "utils/http.js"],
 	"references": [{ "path": "./tsconfig.node.json" }]
   }

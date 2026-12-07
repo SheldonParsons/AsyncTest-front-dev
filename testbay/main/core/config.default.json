@@ -1,0 +1,6 @@
+{
+  "default_avd": "mvp_test",
+  "default_serial": "emulator-5554",
+  "adb_keyboard_package": "com.android.adbkeyboard",
+  "adb_keyboard_ime": "com.android.adbkeyboard/.AdbIME"
+}

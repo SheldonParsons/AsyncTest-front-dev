@@ -71,7 +71,7 @@ const routes = [
   {
     path: '/testbay',
     name: 'testbay',
-    component: () => import('@/views/electron_views/testbay/index.vue')
+    component: () => import('@testbay/ui/index.vue')
   },
   ...vibeRoutes] : []),
   {

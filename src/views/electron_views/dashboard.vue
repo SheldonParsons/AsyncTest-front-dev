@@ -58,8 +58,8 @@
         <!-- 进入掌测舱（Windows 显示，Mac 隐藏入口） -->
         <div v-if="electronAPI?.platform !== 'darwin'" class="dashboard-card testbay-card" @click="handleEnterTestBay">
           <div class="card-logo">
-            <img class="logo-default" src="/logo/testbay_full.png" alt="掌测舱" />
-            <img class="logo-hover" src="/logo/testbay_full_light.png" alt="掌测舱" />
+            <img class="logo-default" :src="testbayLogo" alt="掌测舱" />
+            <img class="logo-hover" :src="testbayLogoLight" alt="掌测舱" />
           </div>
           <h3 class="card-title">Control Watch Zone</h3>
           <p class="card-description">移动端模拟工具</p>
@@ -96,6 +96,9 @@ import GlobalStatus from '@/global'
 import DialogAnimation from '@/components/common/general/dialog.vue'
 import LoginComponent from './login.vue'
 import { ApiCheckPermission } from '@/api/layout/cookies'
+// 掌测舱入口图标随模块一起放进 testbay/ui/assets（不再占用 public/logo）
+import testbayLogo from '@testbay/ui/assets/testbay_full.png'
+import testbayLogoLight from '@testbay/ui/assets/testbay_full_light.png'
 
 const router = useRouter()
 const loginDialogRef = ref<any>(null)

@@ -48,7 +48,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Camera, ImageOff, LoaderCircle } from '@/components/icons/lucide';
+import { Camera, ImageOff, LoaderCircle } from '../icons';
 
 type DeviceItem = { serial: string; state: string; [key: string]: unknown };
 type ScreenResult = {

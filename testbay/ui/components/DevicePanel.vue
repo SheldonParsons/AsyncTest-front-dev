@@ -87,7 +87,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Circle, CircleAlert, CirclePlay, CircleStop, LoaderCircle, Play, Plus, RefreshCw } from '@/components/icons/lucide';
+import { Circle, CircleAlert, CirclePlay, CircleStop, LoaderCircle, Play, Plus, RefreshCw } from '../icons';
 
 type DeviceItem = { serial: string; state: string; avd?: string | null; [key: string]: unknown };
 

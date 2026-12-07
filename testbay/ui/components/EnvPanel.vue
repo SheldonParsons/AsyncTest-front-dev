@@ -50,7 +50,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Circle, CircleAlert, CircleCheck, FolderOpen, LoaderCircle, RefreshCw, TriangleAlert } from '@/components/icons/lucide';
+import { Circle, CircleAlert, CircleCheck, FolderOpen, LoaderCircle, RefreshCw, TriangleAlert } from '../icons';
 
 type EnvItem = { key: string; label: string; level: string; ok: boolean; detail: string; action?: string };
 type EnvData = {

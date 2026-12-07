@@ -1,0 +1,396 @@
+# 掌测舱 JS 化迁移 · 实施计划
+
+> 状态：**批 A 已实施（2026-12-07）**，D1~D4 按建议拍板；批 B~E 待做
+> 基线：Gitee 暂存仓 `main` @ `6e61190`（批 3 已提交）
+> 目标：把掌测舱从「独立 Python 子进程服务」改造为「AsyncTest Electron 主进程内的 JS 模块」
+> 本文只管工程批次、迁移映射、文件改动与交付清单。UI 视觉以《掌测舱接入AsyncTest-界面设计方案》+ 视觉稿 v2 为准。
+
+---
+
+## 一、背景与三条铁律
+
+现有实现是 `Electron Main → spawn(py -3.11 -m cwz_testbay mcp) → stdio JSON-RPC → Python core`。用户机器必须装 Python 3.11 才能用掌测舱，这跟「掌测舱是 AsyncTest 的一个模块」这个定位冲突。
+
+本次架构变更立三条铁律，贯穿全部批次：
+
+| # | 铁律 | 含义 |
+|---|---|---|
+| 1 | **零 Python 运行时** | 不再 spawn 任何 Python 进程；所有能力用 JS 在主进程内实现。用户不需要安装 Python、不需要 pip、不需要虚拟环境 |
+| 2 | **唯一仓库** | 只在 Gitee 暂存仓 `AsyncTest-front-dev-temp` 开发。GitHub 原库与掌测舱原仓只读，仅作迁移素材 |
+| 3 | **单目录自包含** | 掌测舱全部实现代码集中在一个顶层目录 `testbay/`。对 AsyncTest 主工程的改动**只允许 dashboard 的入口卡片一处**，其余接线点全部登记在交付清单里，合并时照单施工 |
+
+### 明确不做的四件事
+
+- 不保留 Python 子进程、不保留 `py -3.11` 启动链路
+- 不改 GitHub 原库（`AsyncTest-front-dev`，停 `0e672df`）、不新建任何仓库
+- 不在 dashboard 之外给主工程新增掌测舱入口
+- 不要求用户安装 Python / Java / Node（详见第六节：Java 与 Node 均为可选或内置）
+
+---
+
+## 二、现状盘点（实测）
+
+### 2.1 Python 侧要迁移的能力
+
+| 模块 | 行数 | 函数数 | 说明 |
+|---|---:|---:|---|
+| `core/ops.py` | 1039 | 45 | 17 个对外工具的实现主体 + 内部辅助 |
+| `core/sdk_install.py` | 697 | 32 | SDK 包下载/解压/校验/进度/取消，最复杂的一块 |
+| `core/adb.py` | 278 | 16 | `runTool` 进程执行器 + adb 封装，含 Windows `.bat`/超时/编码处理 |
+| `core/config.py` | 247 | 16 | 多层配置、SDK/Java 自动探测、状态目录、SDK 根目录持久化 |
+| `core/png.py` | 185 | 7 | 手写 PNG 编解码与像素比较（标准库 `zlib/struct/binascii`） |
+| `core/onboarding.py` | 140 | 7 | 六步引导状态 |
+| `core/errors.py` | 18 | — | `TestBayError` + 错误码 |
+| `mcp_server.py` | 388 | — | 17 个工具注册 + JSON-RPC 主循环 |
+| **合计（不含 GUI/CLI）** | **约 2992** | **123** | — |
+
+**关键有利因素：Python core 零第三方依赖。** import 清单全是标准库（subprocess、urllib、zipfile、zlib、xml.etree、threading、pathlib、hashlib…）。迁移是「同逻辑换语言」，不涉及替代第三方库的选型风险。
+
+**关键不利因素：边角处理密集。** `ops.py` 54 处、`sdk_install.py` 30 处、`adb.py` 19 处防御性代码（编码、超时、重试、Windows `CREATE_NO_WINDOW`、`cmd /c` 转发 `.bat`、路径转义）。这些是踩坑换来的，JS 实现必须逐条对齐，不能重写「干净版」。
+
+### 2.2 AsyncTest 侧现状（暂存仓 `6e61190`）
+
+| 位置 | 内容 | 迁移后处理 |
+|---|---|---|
+| `electron/testbay/testbayBridge.node.js` (209) | spawn Python + stdio JSON-RPC + id→Promise | **删除**，能力被 JS 注册表替代 |
+| `electron/testbay/testbayRuntime.node.js` (51) | dev/packaged 运行时路径解析 | **删除**，不再有外部运行时 |
+| `electron/testbay/testbayMain.node.js` (90) | IPC 注册 + 截图读回 + 文件对话框 | 迁入 `testbay/main/`，去掉 bridge 依赖 |
+| `src/views/electron_views/testbay/` (9 组件) | 六个 Tab 的完整 UI | 迁入 `testbay/ui/`，组件代码基本不动 |
+| `electron/main.js` | 2 处 import + init/cleanup + MCP 配置生成 + 窗口隐藏拦截 | 收敛为 2 行 import/init；窗口隐藏拦截保留；MCP 配置生成迁出 |
+| `electron/preload.js` | `electronAPI.testbay` 6 个方法 | 收敛为 1 个通用 `call`（其余保留或迁出） |
+| `src/router/index.ts` | `/testbay` 路由 | 路径改指 `testbay/ui/index.vue` |
+| `src/views/electron_views/dashboard.vue` | 入口卡片 + `handleEnterTestBay` | **保留**，这是唯一允许的主工程 UI 改动 |
+| `public/logo/testbay_*.png` | 两张图标 | 迁入 `testbay/ui/assets/` |
+
+**注意**：`electron/pythonRunner.js` 是 AsyncTest 原有的「用户跑 Python 脚本」功能，**不属于掌测舱**，本次不动、不删。
+
+### 2.2b 历史已提交代码搬迁清单（逐文件）
+
+上面 2.2 只列了「掌测舱目录」和几个明显接线点。为落实铁律 3，**把批 0~批 3 六次提交碰过的全部文件逐一盘清**，避免合并时遗漏散落在主工程里的掌测舱代码：
+
+| 提交 | 文件 | 本次处理 |
+|---|---|---|
+| `a0ee15e` 批 0 | `electron/testbay/testbayBridge.node.js` | **删除**（JS 注册表替代） |
+| `a0ee15e` 批 0 | `electron/testbay/testbayRuntime.node.js` | **删除**（无外部运行时） |
+| `a0ee15e` 批 0 | `electron/testbay/testbayMain.node.js` | 迁入 `testbay/main/`，去 bridge 依赖 |
+| `114559b` | `testbay/index.vue` | 迁入 `testbay/ui/` |
+| `8f79296` 批 1 | `public/logo/testbay_full*.png` | 迁入 `testbay/ui/assets/` |
+| `8f79296` 批 1 | `dashboard.vue` | **保留**（唯一入口改动） |
+| `626ca7b` 批 2 | `src/views/electron_views/testbay/components/*.vue` | 迁入 `testbay/ui/components/` |
+| `626ca7b` 批 2 | `src/components/icons/lucide.ts` | **注意**：批 2 加了 `Camera/Circle/CirclePlay/CircleStop/ImageOff` 5 个导出，但 Mind 模块也在用同名图标 → **保留导出不删**，掌测舱组件改为从 `testbay/ui/icons.js` 自行 re-export，两边解耦 |
+| `626ca7b` 批 2 + `a0ee15e` 批 0 | `src/vite-env.d.ts` | **注意**：全局声明里有 `testbay?: {call/status/stop/screen}` 类型块（批 0 加 21 行、批 2 加 5 行），且**漏声明了批 3 的 `pickFile`/`mcpConfig`** → 迁入 `testbay/ui/types.d.ts` 自行声明，主工程全局声明里的 `testbay` 块**删除** |
+| `8a3e31d` 批 2 收尾 | `electron/main.js` | 收敛为 2 行 import/init；**窗口 close→hide 拦截保留**（防崩溃） |
+| `8a3e31d` 批 2 收尾 | `DevicePanel.vue` / `index.vue` | 迁入 `testbay/ui/` |
+| `6e61190` 批 3 | `electron/main.js`（MCP 配置生成 46 行） | 迁出到 `testbay/main/mcp-config.js`（D1 定案后决定保留或删） |
+| `6e61190` 批 3 | `electron/preload.js` | 收敛为通用 `call` + 保留 `pickFile`/`screen`；`mcpConfig` 随 D1 |
+| `6e61190` 批 3 | `src/views/electron_views/testbay/components/*.vue`（5 个新组件） | 迁入 `testbay/ui/components/` |
+| 全部批次 | `src/router/index.ts` | 路径改指 `testbay/ui/index.vue` |
+| 批 0/1/2 | `src/views/electron_views/testbay/index.vue` | 迁入 `testbay/ui/index.vue` |
+
+**两个易漏点小结**：
+1. `src/vite-env.d.ts` 的 `testbay` 类型块 —— 散在主工程全局声明，且历史上有字段遗漏，本次一并修正
+2. `lucide.ts` 的 5 个图标导出 —— 因为 Mind 也用，不能直接删，改为掌测舱自带 re-export 解耦
+
+**保留在主工程的掌测舱痕迹（仅 4 处，均为接线）**：`dashboard.vue` 入口卡片、`router` 一行、`main.js` 两行 import/init、`preload.js` API 暴露。其余全部归 `testbay/`。
+
+### 2.3 可复用的现有依赖
+
+暂存仓 `package.json` 已有：
+
+| 依赖 | 用途 | 迁移中用处 |
+|---|---|---|
+| `jszip` 3.10.1 | ZIP 解压 | SDK cmdline-tools 包解压 |
+| `iconv-lite` 0.4.24 | 编码转换 | adb / `.bat` 输出的 GBK→UTF-8 |
+| `undici` 8.9.0 | HTTP 客户端 | 下载 SDK 仓库 XML 与安装包 |
+
+需新增的依赖（详见 6.2）：`pngjs`（PNG 像素比较）、XML 解析（建议 `fast-xml-parser`）。测试用 Node 22 内置 `node:test` + `node:assert`，**不引入测试框架**。
+
+---
+
+## 三、目标架构
+
+### 3.1 调用链
+
+```
+dashboard 卡片（唯一主工程 UI 改动）
+      │  wm:open
+      ▼
+testbay/ui/index.vue  ──electronAPI.testbay.call(name, args)──▶  IPC
+                                                                  │
+                                                                  ▼
+                                              testbay/main/ipc.js  →  registry.js
+                                                                  │
+                                                                  ▼
+                                              testbay/main/tools/*  →  core/*
+                                                                  │
+                                                                  ▼
+                                              spawn(adb/aapt/emulator/sdkmanager)  ← 外部 Android 工具链
+```
+
+变化点：**砍掉 Python 子进程与 stdio JSON-RPC 两层**，UI 调用经 IPC 直接落到主进程内的 JS 工具函数。返回结构 `{ok, data, error}` 保持不变，Vue 组件零改动。
+
+### 3.2 目录结构（唯一自包含目录）
+
+```
+testbay/
+├── README.md                    模块说明与快速接入
+├── DEPENDENCIES.md              ★ 外部环境依赖清单（合并交付核心）
+├── main/                        Electron 主进程侧
+│   ├── index.js                 模块入口：initTestbay() / cleanupTestbay()
+│   ├── registry.js              17+8 个工具注册表（name/schema/handler）
+│   ├── ipc.js                   IPC handler 注册（call/status/file/dialog/screen）
+│   ├── mcp-server.js            Node MCP stdio 服务（可选，见决策点 D1）
+│   ├── tools/
+│   │   ├── env.js               cwz_env_check + 环境项汇总
+│   │   ├── device.js            device_list/start/stop + wait_ready
+│   │   ├── apk.js               apk_inspect / apk_install
+│   │   ├── app.js               app_launch
+│   │   ├── ui.js                ui_dump / tap / swipe / input_text / keyevent
+│   │   ├── screen.js            screen（含 PNG 比较）
+│   │   ├── logcat.js            logcat
+│   │   ├── file.js              file_push / file_pull
+│   │   ├── sdk.js               sdk_dir / sdk_plan / sdk_install / ime_install
+│   │   └── onboarding.js        onboarding_state / mark / reset
+│   └── core/
+│       ├── adb.js               runTool + adbRead/Write/Bytes + Windows 进程细节
+│       ├── config.js            多层配置 + SDK/Java 探测 + 状态目录
+│       ├── png.js               PNG 编解码与像素比较
+│       ├── errors.js            TestBayError + 统一错误码
+│       └── state.js             状态文件（owned devices / onboarding）读写
+├── ui/                          渲染进程侧（Vue 组件，从现有目录迁入）
+│   ├── index.vue
+│   ├── components/              AppPanel / DevicePanel / EnvPanel / FilePanel /
+│   │                            LogPanel / McpPanel / ScreenPreview / ToolPanel
+│   ├── assets/                  testbay_full.png / testbay_full_light.png
+│   ├── icons.ts                 掌测舱自用图标 re-export（与主工程 lucide.ts 解耦）
+│   └── types.d.ts               electronAPI.testbay 类型声明（从 vite-env.d.ts 迁出，补齐 pickFile/mcpConfig）
+└── tests/                       node:test 单元测试
+    ├── config.test.js
+    ├── adb.test.js
+    ├── registry.test.js
+    ├── png.test.js
+    └── ui-ops.test.js
+```
+
+**为什么主进程与 UI 物理分开**：Electron 架构约束——主进程代码必须被 Node/Electron 直接 import（不能走 Vite 编译），UI 代码必须被 Vite 打包。技术上无法塞进同一个物理目录。方案是把两者都收进顶层 `testbay/`，从「掌测舱模块」视角仍是一个独立文件夹，合并时整个目录搬迁即可。
+
+---
+
+## 四、视角一：Python 代码迁移
+
+### 4.1 17 个现有工具 → JS 实现映射
+
+| # | MCP 工具 | JS 实现 | 依赖的外部工具 |
+|---:|---|---|---|
+| 1 | `cwz_env_check` | `tools/env.js` | adb/aapt/emulator/avdmanager/sdkmanager/java |
+| 2 | `cwz_device_list` | `tools/device.js` | adb、AVD 目录 |
+| 3 | `cwz_device_start` | `tools/device.js` | emulator、adb |
+| 4 | `cwz_device_stop` | `tools/device.js` | adb |
+| 5 | `cwz_apk_inspect` | `tools/apk.js` | aapt / aapt2 |
+| 6 | `cwz_apk_install` | `tools/apk.js` | adb |
+| 7 | `cwz_app_launch` | `tools/app.js` | adb |
+| 8 | `cwz_ui_dump` | `tools/ui.js` | adb（uiautomator dump + exec-out cat） |
+| 9 | `cwz_tap` | `tools/ui.js` | adb |
+| 10 | `cwz_swipe` | `tools/ui.js` | adb |
+| 11 | `cwz_input_text` | `tools/ui.js` | adb / ADBKeyboard |
+| 12 | `cwz_keyevent` | `tools/ui.js` | adb |
+| 13 | `cwz_screen` | `tools/screen.js` | adb + PNG 编解码 |
+| 14 | `cwz_logcat` | `tools/logcat.js` | adb |
+| 15 | `cwz_file_push` | `tools/file.js` | adb |
+| 16 | `cwz_file_pull` | `tools/file.js` | adb |
+| 17 | `cwz_sdk_dir` | `tools/sdk.js` | 状态目录写权限 |
+
+### 4.2 批 4 待补的 8 个工具（本次一并迁移到位）
+
+`onboarding_state` / `onboarding_mark` / `onboarding_reset` → `tools/onboarding.js`；`sdk_plan` / `sdk_install` / `ime_install` → `tools/sdk.js`；`show_emulator` → `tools/device.js`；`cwz_sdk_dir` 已在上表。这些在 Python 侧只有 `onboarding.py` 和 `sdk_install.py` 的底层函数，**没有 MCP 工具层**——JS 化时直接在 registry 注册，省掉一次「先在 Python 加工具、再迁移」的往返。
+
+### 4.3 底层能力映射
+
+| Python | JS | 迁移要点 |
+|---|---|---|
+| `core/adb.py` | `core/adb.js` | `spawn` 替代 `subprocess.run`；保留超时后 kill 进程组、Windows `CREATE_NO_WINDOW`（`windowsHide: true`）、`.bat` 经 `cmd /d /c` 转发、`LOCALAPPDATA` 编码处理 |
+| `core/config.py` | `core/config.js` | 保留三层配置优先级（内置 → 用户状态 → EXE 旁）、SDK 自动探测顺序、Java 探测；`state_dir()` 用 `app.getPath('userData')` 或 `LOCALAPPDATA` |
+| `core/sdk_install.py` | `tools/sdk.js` | 官方仓库 XML 解析、`cmdline-tools` 引导安装、SHA256 校验、`sdkmanager` 进度事件、取消令牌；原有 30 处防御逻辑逐条对齐 |
+| `core/png.py` | `core/png.js` | 建议改用 `pngjs` 做编解码，只保留像素比较逻辑（原 Python 手写 185 行可缩到约 50 行） |
+| `core/onboarding.py` | `core/state.js` + `tools/onboarding.js` | 状态文件 JSON 读写，六步文案照搬 |
+| `core/errors.py` | `core/errors.js` | 错误码字符串不变，前端 `{ok,data,error}` 契约不变 |
+
+### 4.4 测试策略
+
+- 用 Node 22 内置 `node:test`，测试文件放 `testbay/tests/`，脚本 `test:testbay`
+- Python 的 232 项测试**不能自动迁移**，按行为重写。优先级：
+  1. `config`（SDK/Java 探测优先级、状态目录）
+  2. `adb`（runTool 超时、`.bat` 转发、编码）
+  3. `registry`（17+8 工具的输入校验与返回结构）
+  4. `png`（像素比较百分比）
+  5. `sdk`（下载/校验/进度，用本地 fixture，不真打网络）
+- 不追求 232 项逐一对应；追求**核心行为覆盖 + 端到端自测清单**（见第七节）
+
+---
+
+## 五、视角二：唯一仓库
+
+### 5.1 仓库纪律
+
+| 角色 | 路径 | remote | 纪律 |
+|---|---|---|---|
+| **唯一工作仓** | `D:/PycharmWorkspace/AsyncTest-testbay-dev` | `https://gitee.com/c-coffee/async-test-front-dev-temp.git` | 所有改动、提交、推送都在这里 |
+| 只读参考 | `D:/PycharmWorkspace/AsyncTest-front-dev` | GitHub 原库 | 停 `0e672df`，不 commit/push/rebase |
+| 只读参考 | `D:/PycharmWorkspace/cwz TestBay V1.0` | — | Python 源码迁移素材；不 commit/push |
+
+### 5.2 现有未提交改动的处理
+
+掌测舱原仓当前有 2 个未提交文件：`cwz_testbay/mcp_server.py`、`tests/test_mcp.py`（新增 `cwz_sdk_dir` 工具）。**新方向下 Python 代码全部废弃，这两个改动不提交、不合入**，保留在工作区即可，不主动回退（避免破坏性操作）。其能力由 `tools/sdk.js` 承接。
+
+### 5.3 提交节奏
+
+- 每批做完报「改动 + 自测结果 + 是否需手工验证 + 验证步骤」
+- 需手工验证的先不提交，等智爷点头后一次性**中文 message** 提交推送
+- commit 前缀建议：`feat(testbay-js):` / `refactor(testbay-js):` / `test(testbay-js):`
+
+---
+
+## 六、视角三：合并交付清单
+
+### 6.1 ★ 外部环境依赖清单（`testbay/DEPENDENCIES.md`）
+
+这是合并交付的核心内容。掌测舱不依赖 Python，但**依赖 Android 工具链**。合并到任何 Electron 工程前，必须按此清单准备环境。
+
+#### 必需（缺少则对应功能不可用）
+
+| 依赖 | 典型路径 / 来源 | 支撑功能 | 缺失表现 |
+|---|---|---|---|
+| Android SDK 根目录 | `%LOCALAPPDATA%\Android\Sdk` 或用户配置 | 全局 | 环境检测报「SDK 未配置」 |
+| `platform-tools/adb.exe` | SDK 内 | 几乎所有工具 | 设备列表为空、工具调用失败 |
+| `build-tools/<ver>/aapt.exe` | SDK 内 | `apk_inspect` | APK 解析失败 |
+| `build-tools/<ver>/aapt2.exe` | SDK 内（可选回退） | APK 解析兜底 | 新打包 APK 可能读不到 manifest |
+| `emulator/emulator.exe` | SDK 内 | `device_start` | 无法启动模拟器 |
+| `cmdline-tools/<ver>/bin/sdkmanager.bat` | SDK 内 | `sdk_plan` / `sdk_install` | 无法自动安装 SDK 组件 |
+| `cmdline-tools/<ver>/bin/avdmanager.bat` | SDK 内 | 创建 AVD | 无法自动建 AVD |
+| `system-images/…` | SDK 内 | 创建 AVD | 无可用系统镜像 |
+| AVD 目录 | `~/.android/avd` | 设备列表 / 启动 | 列不到 AVD |
+
+#### 推荐（影响体验）
+
+| 依赖 | 来源 | 支撑功能 | 缺失表现 |
+|---|---|---|---|
+| `ADBKeyboard.apk` | `https://gitee.com/Dillon82/ADBKeyBoard/raw/master/ADBKeyboard.apk`（备源 GitHub） | 中文/特殊字符输入 | 中文输入不可用 |
+| AEHD 加速器 | Windows 驱动 | 模拟器硬件加速 | 模拟器启动慢或失败 |
+| Java / JRE | `JAVA_HOME` 或 SDK 内置 | `sdkmanager` 运行 | 无法自动装 SDK 组件 |
+
+#### 网络依赖
+
+| URL | 用途 |
+|---|---|
+| `https://dl.google.com/android/repository/repository2-3.xml` | 解析官方仓库、定位 cmdline-tools 版本 |
+| `dl.google.com` | 下载 SDK 包 |
+| `gitee.com` / `github.com` | 下载 ADBKeyboard.apk（双源回退） |
+
+#### 文件系统与环境变量
+
+| 项 | 用途 |
+|---|---|
+| `%LOCALAPPDATA%` | 状态目录（config.json、owned devices、onboarding.json） |
+| `LOCALAPPDATA` / `JAVA_HOME` / `ANDROID_HOME` / `ANDROID_SDK_ROOT` | SDK 与 Java 自动探测 |
+| `app.getPath('userData')` | 用户配置持久化（替代 Python 的 state_dir） |
+
+#### Windows 特有处理（迁移时必须保留）
+
+- `.bat`（sdkmanager/avdmanager）必须经 `cmd /d /c` 启动，直接 spawn 会失败
+- `windowsHide: true` 替代 `CREATE_NO_WINDOW`，避免弹黑框
+- 子进程输出可能 GBK 编码，需 `iconv-lite` 转码后再解析
+- 超时后必须 kill 整个进程树，否则孙进程不退出（原 `emulator -accel-check` 踩过坑）
+
+#### Node 侧新增依赖（合并时一并安装）
+
+| 依赖 | 用途 | 体积量级 |
+|---|---|---|
+| `pngjs` | PNG 编解码 / 像素比较 | 小 |
+| `fast-xml-parser` | uiautomator XML / 仓库 XML 解析 | 小 |
+| `node:test` + `node:assert` | 测试（内置，无需安装） | 0 |
+
+### 6.2 主工程接线点清单（合并时照单施工）
+
+| # | 文件 | 改动 | 级别 |
+|---:|---|---|---|
+| 1 | `src/views/electron_views/dashboard.vue` | 加第 6 张卡片 + `handleEnterTestBay()` | **唯一允许的 UI 改动** |
+| 2 | `src/router/index.ts` | 加 `/testbay` 路由，component 指向 `testbay/ui/index.vue` | 声明式接线 |
+| 3 | `vite.config.*` | 加 alias `@testbay` → `<root>/testbay`（可选，也可用相对路径） | 构建接线 |
+| 4 | `electron/main.js` | `import { initTestbay, cleanupTestbay } from '../testbay/main/index.js'` + 在 app ready / quit 时调用 | 生命周期接线 |
+| 5 | `electron/preload.js` | 暴露 `electronAPI.testbay.call/status/stop/pickFile/screen` | API 接线 |
+| 6 | `package.json` | `build.files` 加 `testbay/**/*`（白名单不含则打包丢失） | 打包接线 |
+| 7 | `package.json` | dependencies 加 `pngjs`、`fast-xml-parser`；scripts 加 `test:testbay` | 依赖接线 |
+
+**合并步骤**：① 复制整个 `testbay/` 目录 → ② 按上表改 7 个接线点 → ③ `yarn install` → ④ 按第七节验收。
+
+**注意**：`electron/main.js` 里现有的「`testbay-workbench` 窗口 close 拦截 → hide」逻辑**必须保留**（点 X 不退出 app，曾修过 `0xc000041d` 崩溃），合并时不能丢。
+
+---
+
+## 七、批次划分与验收
+
+### 批 A · 地基与接线（最小闭环）· ✅ 已实施
+
+- 建 `testbay/` 目录骨架、`core/{errors,config,adb,state}.js`、`registry.js`、`ipc.js`、`main/index.js`
+- 改 7 个接线点；删除旧的 `testbayBridge.node.js` / `testbayRuntime.node.js`
+- 实现 `cwz_env_check` + `cwz_device_list`，UI 迁入 `testbay/ui/`
+- **验收**：dashboard 点卡片进掌测舱，环境检测和设备列表显示真实数据；主进程无 Python 进程（`tasklist` 查不到 `python.exe`）；`node --check` 全过；`vue-tsc` testbay 相关 0 报错
+
+**实施记录（2026-12-07）**，与上面计划有 5 处差异：
+
+1. `ui/icons.js` → **`icons.ts`**：项目是 TS 工程，`.js` 模块在 strict 下报 TS7016，改 TS 后零声明成本
+2. 配置层级砍掉 Python 的「EXE 旁 config.json」覆盖（Electron 无此惯例），改为 **包内默认 + 用户状态目录**两层
+3. 顺带落地 `mcp-config.js` + `mcp-server.js`（D1 已定）：MCP 服务端先暴露已接入的 3 个工具，批 E 只做打包验证与补齐
+4. `cwz_sdk_dir` 一并实现（原本算批 C）：`EnvPanel` 的「更换」按钮在批 A 就可用，不留残功能
+5. 未接入的 21 个工具统一返回 `E_TOOL_PENDING` 并标注所属批次，不返回含糊的「未知工具」
+
+自测：`node --test` 22 项全绿；`vue-tsc` 213 条历史报错持平、testbay 相关 0；`vite build` 通过；`main.js`/`preload.js`/全部新文件 `node --check` 通过。**Electron 实机点按需智爷手验**（当前环境起不了 GUI）。
+
+### 批 B · 设备与模拟器
+
+- `device_start` / `device_stop` / `wait_ready` / `show_emulator`
+- 对齐超时、进度、owned devices 状态文件
+- **验收**：能幂等启停模拟器；长任务期间 UI 按钮禁用且有加载态；关窗后无残留 adb/emulator 进程
+
+### 批 C · 应用与文件
+
+- `apk_inspect` / `apk_install` / `app_launch` / `file_push` / `file_pull` / `sdk_dir`
+- SDK 安装能力 `sdk_plan` / `sdk_install` / `ime_install`（含下载/校验/进度/取消）
+- **验收**：选 APK 能解析并安装；push/pull 走系统对话框；设置 SDK 目录后环境项刷新；装组件时进度实时可见且可取消
+
+### 批 D · 工具区
+
+- `ui_dump` / `tap` / `swipe` / `input_text` / `keyevent` / `screen` / `logcat`
+- PNG 比较用 `pngjs`；XML 解析用 `fast-xml-parser`
+- **验收**：控件树刷新与筛选、点节点自动填参、坐标点击/滑动/中文输入/back、截图预览与像素比较、logcat 尾部日志
+
+### 批 E · MCP、引导与交付
+
+- Node MCP stdio 服务（决策点 D1 定案后实施）
+- 六步引导 `onboarding_*` + `SettingsPanel`
+- `DEPENDENCIES.md` / `README.md` 定稿；合并交付清单演练
+- **验收**：`yarn build:win:prod` 成功；安装包不含任何 Python 文件；全新机器（无 Python）启动掌测舱功能完整；合并交付清单照单可在另一个仓复现
+
+---
+
+## 八、待智爷拍板的决策点
+
+| # | 决策点 | 选项 | 建议 | 定案 |
+|---|---|---|---|---|
+| D1 | 外部 Agent 的 MCP 配置复制还要不要？ | A. 保留，用 Node 写 MCP stdio server（Electron 自带 Node，不依赖用户装 Node）<br>B. 去掉 MCP tab，掌测舱只服务 UI | **A** | ✅ **A**（已实现） |
+| D2 | `emulator_host.py`（745 行，唤出模拟器独立窗口）是否迁移？ | A. 迁移为 JS<br>B. 不做，仅用 adb 启停 | **B** | ✅ **B** |
+| D3 | `DEPENDENCIES.md` 里的 Java 依赖怎么处理？ | A. 要求用户装 Java<br>B. 打包内置 JRE<br>C. 只做提示，不强制 | **C** | ✅ **C** |
+| D4 | Python 原仓那 2 个未提交改动 | A. 保留不动<br>B. 回退 | **A** | ✅ **A**（Python 代码整体废弃） |
+
+---
+
+## 附：验收总清单
+
+- [ ] `tasklist` 中无 `python.exe` 由掌测舱拉起
+- [ ] 用户机器未装 Python，掌测舱全部功能可用
+- [ ] 所有掌测舱实现代码在 `testbay/` 一个目录内
+- [ ] 主工程改动仅限 dashboard 入口卡片 + 6 处声明式接线
+- [ ] `DEPENDENCIES.md` 完整列出外部工具、URL、环境变量、Windows 特有问题
+- [ ] `yarn build:win:prod` 成功，安装包不含 Python
+- [ ] `node --test testbay/tests/` 全绿
+- [ ] `vue-tsc --noEmit` 的 testbay 相关报错为 0

@@ -14,8 +14,7 @@ import { initReportMain } from './generator/reportMain.node.js';
 import { initProjectFilesMain } from './projectFiles.node.js';
 import { initLspMain, cleanupLsp } from './lsp/pyrightServer.js';
 import { initPythonRunnerMain, cleanupPythonRunner } from './pythonRunner.js';
-import { initTestbayMain, cleanupTestbay } from './testbay/testbayMain.node.js';
-import { resolveTestbayRuntime } from './testbay/testbayRuntime.node.js';
+import { initTestbayMain, cleanupTestbay } from '../testbay/main/index.js';
 import { initVibeAgentMain } from './vibeAgent/ipcMain.node.js';
 import {
   handleMindMcpRendererProgress,
@@ -666,50 +665,7 @@ ipcMain.handle('mcp:mindConfig', async () => {
   return getMindMcpLaunchConfig();
 });
 
-/** 掌测舱 MCP 配置：与 mind 同款 stdio JSON / Codex TOML，路径与实际运行时一致 */
-function getTestbayMcpLaunchConfig() {
-  const runtime = resolveTestbayRuntime({
-    appPath: app.getAppPath(),
-    isPackaged: app.isPackaged,
-    resourcesPath: process.resourcesPath,
-  });
-  const serverName = 'cwz-testbay';
-  const command = runtime.command;
-  const args = runtime.args;
-  // dev 下进程 cwd 不固定，用 PYTHONPATH 保证 cwz_testbay 包可被导入
-  const env = runtime.mode === 'dev' && runtime.root ? { PYTHONPATH: runtime.root } : {};
-  const stdioJson = {
-    [serverName]: {
-      type: 'stdio',
-      command,
-      args,
-      ...(Object.keys(env).length ? { env } : {}),
-    },
-  };
-  const toml = [
-    `[mcp_servers.${serverName}]`,
-    `command = ${quoteTomlString(command)}`,
-    `args = [${args.map(quoteTomlString).join(', ')}]`,
-    ...(Object.keys(env).length ? [`env = { ${Object.entries(env).map(([key, value]) => `${key} = ${quoteTomlString(value)}`).join(', ')} }`] : []),
-  ].join('\n');
-  return {
-    serverName,
-    transport: 'stdio',
-    mode: runtime.mode,
-    command,
-    args,
-    env,
-    stdioJson,
-    stdioJsonText: JSON.stringify(stdioJson, null, 2),
-    codexToml: toml,
-    targetExists: runtime.targetExists,
-    note: runtime.mode === 'dev'
-      ? '开发模式：配置指向本机掌测舱源码目录，需先启动 AsyncTest。'
-      : '安装版：配置指向随包自带的掌测舱运行时。',
-  };
-}
-
-ipcMain.handle('testbay:mcpConfig', async () => getTestbayMcpLaunchConfig());
+// 掌测舱的 IPC 与 MCP 配置全部由 testbay/main/ipc.js 注册（JS 化后无 Python 子进程）。
 
 ipcMain.handle('wm:popupMenu', async (event, options = {}) => {
   const browserWindow = BrowserWindow.fromWebContents(event.sender);

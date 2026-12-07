@@ -2,7 +2,7 @@
   <div class="tb-shell">
     <header class="tb-titlebar" :class="{ 'is-mac': isMac }">
       <div class="tb-brand">
-        <img class="tb-mark" src="/logo/testbay_full.png" alt="" aria-hidden="true" />
+        <img class="tb-mark" :src="testbayMark" alt="" aria-hidden="true" />
         <div class="tb-brand-text">
           <strong>掌测舱</strong>
           <small>移动端模拟工具</small>
@@ -93,6 +93,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import WinWindowControls from '@/components/layout/headers/WinWindowControls.vue';
+import type { CallResult, ScreenResult, TestbayApi, TestbayStatus } from './types';
+import testbayMark from './assets/testbay_full.png';
 import DevicePanel from './components/DevicePanel.vue';
 import EnvPanel from './components/EnvPanel.vue';
 import AppPanel from './components/AppPanel.vue';
@@ -101,28 +103,9 @@ import ToolPanel from './components/ToolPanel.vue';
 import McpPanel from './components/McpPanel.vue';
 import LogPanel from './components/LogPanel.vue';
 
-type Status = {
-  running: boolean;
-  pid: number | null;
-  initialized: boolean;
-  mode: string;
-  targetExists: boolean;
-  lastError: string | null;
-  [key: string]: unknown;
-};
-type CallResult = { ok: boolean; data: any; error: { code: string; message: string } | null };
+// 类型统一在 ../types.d.ts 声明（JS 化时从主工程 vite-env.d.ts 迁出，补齐 pickFile/mcpConfig）
 type DeviceItem = { serial: string; state: string; avd?: string | null; [key: string]: unknown };
 type DeviceData = { avds: string[]; devices: DeviceItem[]; locks: Record<string, unknown>[] };
-type ScreenResult = {
-  serial: string; path: string; width: number; height: number; bytes: number; dataUrl?: string;
-  compare?: { changed_pixels: number; total_pixels: number; changed_ratio: number; diff_path: string };
-};
-type TestbayApi = {
-  call: (name: string, args?: Record<string, unknown>) => Promise<CallResult>;
-  status: () => Promise<Status>;
-  stop: () => Promise<{ stopped: boolean }>;
-  screen: (args?: { serial?: string; compare?: string }) => Promise<CallResult>;
-};
 
 type TabKey = 'env' | 'app' | 'file' | 'tool' | 'mcp' | 'log';
 type TabDef = { key: TabKey; label: string; disabled: boolean };
@@ -156,7 +139,7 @@ function windowAction(action: 'minimize' | 'maximizeToggle' | 'close') {
   void wm.control(windowKey.value, action);
 }
 
-const runtime = ref<Status | null>(null);
+const runtime = ref<TestbayStatus | null>(null);
 const envData = ref<CallResult['data'] | null>(null);
 const deviceData = ref<DeviceData | null>(null);
 const screenResult = ref<ScreenResult | null>(null);
