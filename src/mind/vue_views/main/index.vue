@@ -6324,7 +6324,8 @@ const editingCanvasTopLeadingPx = computed(() => {
   if (!session || !node || !canvas) return 0;
   const ctx = canvas.getContext('2d');
   if (!ctx) return 0;
-  const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId: session.nodeId });
+  const liveStyleNode = { ...node, richText: editingDraftRichText.value };
+  const textStyle = getNodeTextStyle(liveStyleNode, { doc: props.doc, nodeId: session.nodeId });
   return measureTextVerticalMetrics(ctx, {
     font: textStyle.canvasFontString,
     fontSizePx: textStyle.fontSizePx,
@@ -6339,7 +6340,8 @@ const editingCanvasBaselineOffsetPx = computed(() => {
   if (!session || !node || !canvas) return 0;
   const ctx = canvas.getContext('2d');
   if (!ctx) return 0;
-  const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId: session.nodeId });
+  const liveStyleNode = { ...node, richText: editingDraftRichText.value };
+  const textStyle = getNodeTextStyle(liveStyleNode, { doc: props.doc, nodeId: session.nodeId });
   return measureTextVerticalMetrics(ctx, {
     font: textStyle.canvasFontString,
     fontSizePx: textStyle.fontSizePx,
@@ -6403,17 +6405,23 @@ function getEditingTextBoxRectForNode(
   if (!ctx) return null;
   const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId });
   const richText = getNodeRichText(node);
-  const widthConstraint = resolveNodeContentWidthConstraint(node, richText);
+  const styleContext = { doc: props.doc, nodeId, markerInlineWidth: markerIW };
+  const widthConstraint = resolveNodeContentWidthConstraint(node, richText, image, styleContext);
   const textLayout = measureNodeTextLayout(ctx, richText, editingTextLayoutCache, {
     maxWidth: widthConstraint.maxWidth,
     baseStyle: textStyle,
     minContentWidth: widthConstraint.minContentWidth,
   });
   const textGeometry = computeNodeTextGeometry(ctx, textLayout, textStyle, image);
+  const bodyTextWidth = Math.max(1, rect.x2 - rect.x1 - NODE_TEXT_INSET_X * 2 - markerIW);
+  const resolvedEditorWidth =
+    image && bodyTextWidth > widthConstraint.maxWidth
+      ? widthConstraint.maxWidth
+      : bodyTextWidth;
   return {
     x: rect.x1 + NODE_TEXT_INSET_X + markerIW,
     y: rect.y1 + textGeometry.textLineBoxTop,
-    width: Math.max(1, rect.x2 - rect.x1 - NODE_TEXT_INSET_X * 2 - markerIW),
+    width: Math.max(1, resolvedEditorWidth),
     height: textGeometry.textLineBoxHeight,
   };
 }

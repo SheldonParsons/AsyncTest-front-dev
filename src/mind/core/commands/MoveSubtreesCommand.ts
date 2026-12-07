@@ -11,6 +11,7 @@ export type MoveSubtreesCommandContext = {
       ensureVisibleNodeIds?: string[];
       invalidateSubtreeHeightNodeIds?: string[];
       touchedParentIds?: string[];
+      forceFullEdgeRebuild?: boolean;
       reuseDescendantCounts?: boolean;
       trustExistingNodeMeasureCache?: boolean;
       useLayoutChangedNodeIds?: boolean;

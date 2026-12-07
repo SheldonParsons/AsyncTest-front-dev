@@ -724,7 +724,7 @@ export function useEdges() {
     const nodes = activeMind?.nodes || {};
     const roots = Array.isArray(activeMind?.roots) ? activeMind.roots : [];
     const hGapByRootId = new Map<string, number>();
-    roots.forEach((root) => {
+    roots.forEach((root: any) => {
       if (root?.rootId) {
         hGapByRootId.set(root.rootId, resolveRootHorizontalGap(root.layout?.hGap ?? DEFAULT_ROOT_H_GAP));
       }
