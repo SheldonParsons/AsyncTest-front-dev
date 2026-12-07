@@ -15,12 +15,13 @@ export type ResolvedMindBoundary = {
   titlePillRect: WorldRect | null;
 };
 
-const BOUNDARY_PAD_X = 16;
-const BOUNDARY_PAD_Y = 14;
-const BOUNDARY_TITLE_EXTRA_TOP = 10;
-const BOUNDARY_CORNER_RADIUS = 14;
-const BOUNDARY_TITLE_HEIGHT = 20;
-const BOUNDARY_TITLE_FONT = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
+const BOUNDARY_PAD_X = 12;
+const BOUNDARY_PAD_Y = 10;
+const BOUNDARY_TITLE_EXTRA_TOP = 8;
+const BOUNDARY_CORNER_RADIUS = 12;
+const BOUNDARY_TITLE_HEIGHT = 19;
+const BOUNDARY_TITLE_RADIUS = 5;
+const BOUNDARY_TITLE_FONT = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
 
 function collectVisibleSubtreeBounds(
   nodes: Record<string, any>,
@@ -225,24 +226,24 @@ export function drawMindBoundaries(
     ctx.fill();
 
     ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = (isSelected ? 2.4 : isHover ? 2 : 1.5) * Math.min(1.4, Math.max(0.85, invScale));
+    ctx.lineWidth = (isSelected ? 2.2 : isHover ? 1.8 : 1.4) * Math.min(1.35, Math.max(0.85, invScale));
     if (boundary.borderStyle !== 'solid') {
-      ctx.setLineDash([7, 5]);
+      ctx.setLineDash([6, 4]);
     } else {
       ctx.setLineDash([]);
     }
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const titleText = boundary.title?.trim() || (isSelected || isHover ? '外框分组' : '');
+    const titleText = boundary.title?.trim() || '';
     if (titleText) {
       ctx.font = BOUNDARY_TITLE_FONT;
       const measuredW = Math.ceil(ctx.measureText(titleText).width);
-      const pillW = Math.max(36, measuredW + 16);
+      const pillW = Math.max(32, measuredW + 14);
       const pillH = BOUNDARY_TITLE_HEIGHT;
       const px = rect.x1 + 12;
       const py = rect.y1 - pillH / 2;
-      traceRoundedRect(ctx, px, py, pillW, pillH, pillH / 2);
+      traceRoundedRect(ctx, px, py, pillW, pillH, BOUNDARY_TITLE_RADIUS);
       ctx.fillStyle = strokeColor;
       ctx.fill();
       ctx.fillStyle = '#ffffff';

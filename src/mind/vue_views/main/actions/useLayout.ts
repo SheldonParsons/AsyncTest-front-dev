@@ -10,6 +10,7 @@ import {
 import { collectSubtreeNodeIds } from '@/mind/core/commands/subtreeSnapshot';
 import { getNodeHref, getNodeLabels, getNodeNote } from '@/mind/core/nodeContent';
 import { doSummaryRangesOverlap, getNodeSummaries, getRegularChildIds, getNodeSummaryLaneMap } from '@/mind/core/summaryMeta';
+import { getNodeBoundaries } from '@/mind/core/boundaryMeta';
 import { getMindFontLayoutEpoch, measureNodeVisualLayout, type NodeTextLayout } from '../textLayout';
 import { getMindNodeRole } from '../nodeStyles';
 import { resolveMindDocumentColorSchemeKey } from '../colorSchemes';
@@ -377,6 +378,24 @@ export function useLayout(
             const bottomPadding = overflowHeight - topPadding;
             before[startIndex] += topPadding;
             after[endIndex] += bottomPadding;
+        });
+        // 为子节点自身外框（self）与连续同级外框（range）预留上下呼吸空间，彻底避免外框边框或标题遮挡相邻兄弟节点
+        childIds.forEach((cid, index) => {
+            const childNode = nodes?.[cid];
+            if (!childNode) return;
+            const selfBoundaries = getNodeBoundaries(childNode).filter((b) => b.scope === 'self');
+            if (!selfBoundaries.length) return;
+            const hasTitle = selfBoundaries.some((b) => Boolean(b.title?.trim()));
+            before[index] += hasTitle ? 26 : 14;
+            after[index] += 14;
+        });
+        getNodeBoundaries(parentNode).forEach((boundary) => {
+            if (boundary.scope !== 'range') return;
+            const startIndex = Math.max(0, Math.min(boundary.startIndex, childIds.length - 1));
+            const endIndex = Math.max(startIndex, Math.min(boundary.endIndex, childIds.length - 1));
+            const hasTitle = Boolean(boundary.title?.trim());
+            before[startIndex] += hasTitle ? 26 : 14;
+            after[endIndex] += 14;
         });
         const result = { before, after };
         summaryBoundaryPaddingCache.set(parentNodeId, result);

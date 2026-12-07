@@ -195,15 +195,15 @@ export async function exportMindSvg(
       );
       if (boundary.title?.trim()) {
         const t = boundary.title.trim();
-        measureCtx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
-        const pillW = Math.max(36, Math.ceil(measureCtx.measureText(t).width) + 16);
+        measureCtx.font = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
+        const pillW = Math.max(32, Math.ceil(measureCtx.measureText(t).width) + 14);
         const px = rect.x1 + 12;
-        const py = rect.y1 - 10;
+        const py = rect.y1 - 9.5;
         parts.push(
-          `<rect x="${fmt(px)}" y="${fmt(py)}" width="${fmt(pillW)}" height="20" rx="10" fill="${escapeXml(strokeColor)}" />`
+          `<rect x="${fmt(px)}" y="${fmt(py)}" width="${fmt(pillW)}" height="19" rx="5" fill="${escapeXml(strokeColor)}" />`
         );
         parts.push(
-          `<text x="${fmt(px + pillW / 2)}" y="${fmt(py + 13.5)}" text-anchor="middle" font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif' font-size="11" font-weight="600" fill="#ffffff">${escapeXml(t)}</text>`
+          `<text x="${fmt(px + pillW / 2)}" y="${fmt(py + 13)}" text-anchor="middle" font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif' font-size="11" font-weight="500" fill="#ffffff">${escapeXml(t)}</text>`
         );
       }
     }
@@ -424,14 +424,14 @@ export async function exportMindSvg(
       }
     }
 
-    // Free-text Label capsules below bodyRect
+    // Free-text Label tags below bodyRect
     const labelPills = layoutNodeLabelPills(measureCtx, node, bodyRect, theme.isDark);
     for (const pill of labelPills) {
       parts.push(
-        `<rect x="${fmt(pill.x)}" y="${fmt(pill.y)}" width="${fmt(pill.w)}" height="${fmt(pill.h)}" rx="${fmt(pill.h / 2)}" fill="${escapeXml(pill.colors.bg)}" stroke="${escapeXml(pill.colors.border)}" stroke-width="1" />`
+        `<rect x="${fmt(pill.x)}" y="${fmt(pill.y)}" width="${fmt(pill.w)}" height="${fmt(pill.h)}" rx="4" fill="${escapeXml(pill.colors.bg)}" />`
       );
       parts.push(
-        `<text x="${fmt(pill.x + pill.w / 2)}" y="${fmt(pill.y + pill.h / 2 + 3.8)}" text-anchor="middle" font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif' font-size="11" font-weight="500" fill="${escapeXml(pill.colors.text)}">${escapeXml(pill.label)}</text>`
+        `<text x="${fmt(pill.x + pill.w / 2)}" y="${fmt(pill.y + pill.h / 2 + 3.5)}" text-anchor="middle" font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif' font-size="10.5" font-weight="500" fill="${escapeXml(pill.colors.text)}">${escapeXml(pill.label)}</text>`
       );
     }
 

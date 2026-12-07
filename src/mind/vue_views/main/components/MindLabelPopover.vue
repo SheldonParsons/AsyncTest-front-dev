@@ -16,17 +16,17 @@
     >
       <div class="mind-label-popover__header">
         <div class="mind-label-popover__title-wrap">
-          <Tag :size="14" :stroke-width="2" class="mind-label-popover__icon" />
-          <span class="mind-label-popover__title">自由标签</span>
+          <Tag :size="13" :stroke-width="2" class="mind-label-popover__icon" />
+          <span class="mind-label-popover__title">标签</span>
           <span v-if="nodeTitle" class="mind-label-popover__node-name" :title="nodeTitle">{{ nodeTitle }}</span>
         </div>
         <button
           type="button"
           class="mind-label-popover__close"
-          aria-label="关闭自由标签弹窗"
+          aria-label="关闭标签弹窗"
           @click="emit('close')"
         >
-          <X :size="14" :stroke-width="2" />
+          <X :size="13" :stroke-width="2" />
         </button>
       </div>
 
@@ -42,49 +42,50 @@
             type="button"
             class="mind-label-popover__chip-remove"
             :aria-label="`移除标签 ${label}`"
+            title="移除此标签"
             @click="handleRemove(label)"
           >
-            <X :size="11" :stroke-width="2.2" />
+            <X :size="10" :stroke-width="2.3" />
           </button>
         </span>
       </div>
-      <div v-else class="mind-label-popover__empty">
-        暂无自由标签，输入文本后回车添加（例如：仅 iOS、需联调、回归）
-      </div>
 
-      <div class="mind-label-popover__input-row">
+      <div class="mind-label-popover__input-box">
         <input
           ref="inputRef"
           v-model="draftText"
           type="text"
           class="mind-label-popover__input"
-          placeholder="输入标签名称后按回车…"
+          placeholder="输入标签，按 Enter 添加…"
           :maxlength="maxLength"
           @keydown.enter.prevent="handleAddDraft"
         />
         <button
+          v-if="canAddDraft"
           type="button"
-          class="mind-label-popover__add-btn"
-          :disabled="!canAddDraft"
+          class="mind-label-popover__inline-add"
+          aria-label="添加输入标签"
+          title="回车添加"
           @click="handleAddDraft"
         >
-          <Plus :size="13" :stroke-width="2.2" />
-          <span>添加</span>
+          <Plus :size="12" :stroke-width="2.4" />
         </button>
+        <kbd v-else class="mind-label-popover__kbd">↵</kbd>
       </div>
 
-      <div v-if="filteredSuggestions.length" class="mind-label-popover__suggestions">
-        <div class="mind-label-popover__section-label">画板已有标签（点击快速切换）</div>
+      <div v-if="availableSuggestions.length" class="mind-label-popover__suggestions">
+        <div class="mind-label-popover__section-label">快速添加画板已有标签</div>
         <div class="mind-label-popover__suggestion-list">
           <button
-            v-for="item in filteredSuggestions"
+            v-for="item in availableSuggestions"
             :key="item.label"
             type="button"
             class="mind-label-popover__suggestion"
-            :class="{ 'is-selected': labels.includes(item.label) }"
             :style="getChipStyle(item.label)"
-            @click="handleToggle(item.label)"
+            :title="`点击为当前节点添加「${item.label}」`"
+            @click="handleAddExisting(item.label)"
           >
+            <Plus :size="10" :stroke-width="2.4" class="mind-label-popover__suggestion-plus" />
             <span>{{ item.label }}</span>
             <span class="mind-label-popover__suggestion-count">{{ item.count }}</span>
           </button>
@@ -92,17 +93,15 @@
       </div>
 
       <div class="mind-label-popover__footer">
+        <span class="mind-label-popover__hint">Enter 添加 · Esc 关闭</span>
         <button
           v-if="labels.length"
           type="button"
           class="mind-label-popover__clear-btn"
           @click="emit('update', [])"
         >
-          <Trash2 :size="12" :stroke-width="2" />
-          <span>清空标签</span>
+          清空全部
         </button>
-        <span v-else class="mind-label-popover__hint">支持最多 {{ maxLabels }} 个标签 · 与图标标记独立</span>
-        <button type="button" class="mind-label-popover__done-btn" @click="emit('close')">完成</button>
       </div>
     </div>
   </Teleport>
@@ -110,7 +109,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue';
-import { Plus, Tag, Trash2, X } from '@/components/icons/lucide';
+import { Plus, Tag, X } from '@/components/icons/lucide';
 import { MAX_NODE_LABEL_LENGTH, MAX_NODE_LABELS, normalizeNodeLabels } from '@/mind/core/nodeContent';
 import { resolveNodeLabelColor } from '../nodeLabels';
 
@@ -141,8 +140,8 @@ const maxLabels = MAX_NODE_LABELS;
 const maxLength = MAX_NODE_LABEL_LENGTH;
 
 const popoverStyle = computed<CSSProperties>(() => {
-  const width = 340;
-  const estHeight = 250;
+  const width = 304;
+  const estHeight = 200;
   const margin = 12;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -158,14 +157,18 @@ const popoverStyle = computed<CSSProperties>(() => {
 const canAddDraft = computed(() => {
   const cleaned = draftText.value.replace(/\s+/g, ' ').trim();
   if (!cleaned) return false;
-  if (props.labels.length >= maxLabels && !props.labels.includes(cleaned)) return false;
+  if (props.labels.includes(cleaned)) return false;
+  if (props.labels.length >= maxLabels) return false;
   return true;
 });
 
-const filteredSuggestions = computed(() => {
+// Strictly show board labels NOT yet attached to this node so clicking always adds (never deletes unexpectedly).
+const availableSuggestions = computed(() => {
   const q = draftText.value.trim().toLowerCase();
-  const list = props.suggestions.filter((item) => !q || item.label.toLowerCase().includes(q));
-  return list.slice(0, 18);
+  const currentSet = new Set(props.labels);
+  return props.suggestions
+    .filter((item) => !currentSet.has(item.label) && (!q || item.label.toLowerCase().includes(q)))
+    .slice(0, 14);
 });
 
 watch(
@@ -183,7 +186,6 @@ function getChipStyle(label: string): CSSProperties {
   const palette = resolveNodeLabelColor(label, false);
   return {
     backgroundColor: palette.bg,
-    borderColor: palette.border,
     color: palette.text,
   };
 }
@@ -199,16 +201,12 @@ function handleAddDraft() {
 }
 
 function handleRemove(label: string) {
-  const next = props.labels.filter((item) => item !== label);
-  emit('update', next);
+  emit('update', props.labels.filter((item) => item !== label));
 }
 
-function handleToggle(label: string) {
-  if (props.labels.includes(label)) {
-    emit('update', props.labels.filter((item) => item !== label));
-  } else {
-    emit('update', normalizeNodeLabels([...props.labels, label]));
-  }
+function handleAddExisting(label: string) {
+  if (props.labels.includes(label)) return;
+  emit('update', normalizeNodeLabels([...props.labels, label]));
 }
 
 function onKeyDown(event: KeyboardEvent) {
@@ -238,18 +236,18 @@ onBeforeUnmount(() => {
 .mind-label-popover {
   position: fixed;
   z-index: 2400;
-  border-radius: 13px;
-  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 12px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
   background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
   box-shadow:
-    0 18px 44px rgba(15, 23, 42, 0.16),
-    0 4px 12px rgba(15, 23, 42, 0.08);
-  padding: 12px;
+    0 16px 38px rgba(15, 23, 42, 0.14),
+    0 2px 8px rgba(15, 23, 42, 0.06);
+  padding: 11px 12px 10px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   color: #0f172a;
 }
 
@@ -263,17 +261,17 @@ onBeforeUnmount(() => {
 .mind-label-popover__title-wrap {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
 }
 
 .mind-label-popover__icon {
-  color: #2563eb;
+  color: #64748b;
   flex-shrink: 0;
 }
 
 .mind-label-popover__title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #0f172a;
   flex-shrink: 0;
@@ -281,26 +279,26 @@ onBeforeUnmount(() => {
 
 .mind-label-popover__node-name {
   font-size: 11px;
-  color: #64748b;
+  color: #94a3b8;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .mind-label-popover__close {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
   border: 0;
   background: transparent;
-  color: #64748b;
+  color: #94a3b8;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
   &:hover {
-    background: rgba(15, 23, 42, 0.07);
+    background: rgba(15, 23, 42, 0.06);
     color: #0f172a;
   }
 }
@@ -308,104 +306,108 @@ onBeforeUnmount(() => {
 .mind-label-popover__chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .mind-label-popover__chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px 2px 8px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  font-size: 11px;
+  padding: 2px 5px 2px 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .mind-label-popover__chip-remove {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 4px;
   padding: 0;
   background: transparent;
   color: inherit;
-  opacity: 0.72;
+  opacity: 0.6;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: opacity 0.12s ease, background-color 0.12s ease;
   &:hover {
     opacity: 1;
-    background: rgba(15, 23, 42, 0.08);
+    background: rgba(15, 23, 42, 0.1);
   }
 }
 
-.mind-label-popover__empty {
-  font-size: 11px;
-  color: #64748b;
-  background: #f8fafc;
-  border: 1px dashed rgba(15, 23, 42, 0.14);
-  border-radius: 8px;
-  padding: 8px 10px;
-  line-height: 1.45;
-}
-
-.mind-label-popover__input-row {
+.mind-label-popover__input-box {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 0 7px 0 9px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #f8fafc;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+  &:focus-within {
+    border-color: #3b82f6;
+    background: #ffffff;
+    box-shadow: 0 0 0 2.5px rgba(59, 130, 246, 0.12);
+  }
 }
 
 .mind-label-popover__input {
   flex: 1;
   min-width: 0;
-  padding: 6px 9px;
-  border-radius: 8px;
-  border: 1px solid rgba(15, 23, 42, 0.14);
-  background: #f8fafc;
+  border: 0;
+  background: transparent;
   color: #0f172a;
   font-size: 12px;
   outline: none;
-  &:focus {
-    border-color: #2563eb;
-    background: #ffffff;
+  &::placeholder {
+    color: #94a3b8;
   }
 }
 
-.mind-label-popover__add-btn {
+.mind-label-popover__inline-add {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 0;
+  background: #2563eb;
+  color: #ffffff;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 0;
-  background: #0f172a;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 500;
+  justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  &:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
+  &:hover {
+    background: #1d4ed8;
   }
-  &:hover:not(:disabled) {
-    background: #1e293b;
-  }
+}
+
+.mind-label-popover__kbd {
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #ffffff;
+  color: #94a3b8;
+  flex-shrink: 0;
 }
 
 .mind-label-popover__suggestions {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-top: 2px;
+  gap: 5px;
 }
 
 .mind-label-popover__section-label {
-  font-size: 11px;
-  color: #64748b;
+  font-size: 10.5px;
+  color: #94a3b8;
   font-weight: 500;
 }
 
@@ -413,34 +415,36 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  max-height: 92px;
+  max-height: 86px;
   overflow-y: auto;
 }
 
 .mind-label-popover__suggestion {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid transparent;
+  gap: 3px;
+  padding: 2px 7px 2px 5px;
+  border-radius: 5px;
+  border: 0;
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  opacity: 0.85;
-  transition: opacity 0.12s ease, box-shadow 0.12s ease;
+  opacity: 0.88;
+  transition: opacity 0.12s ease, transform 0.1s ease;
   &:hover {
     opacity: 1;
+    transform: translateY(-0.5px);
   }
-  &.is-selected {
-    opacity: 1;
-    box-shadow: 0 0 0 1.5px #2563eb;
-  }
+}
+
+.mind-label-popover__suggestion-plus {
+  opacity: 0.72;
 }
 
 .mind-label-popover__suggestion-count {
   font-size: 10px;
-  opacity: 0.72;
+  opacity: 0.6;
+  margin-left: 1px;
 }
 
 .mind-label-popover__footer {
@@ -449,42 +453,24 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   padding-top: 2px;
-  border-top: 1px solid rgba(15, 23, 42, 0.08);
 }
 
 .mind-label-popover__hint {
-  font-size: 11px;
+  font-size: 10.5px;
   color: #94a3b8;
 }
 
 .mind-label-popover__clear-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   border: 0;
   background: transparent;
-  color: #dc2626;
+  color: #94a3b8;
   font-size: 11px;
-  font-weight: 500;
-  padding: 4px 6px;
-  border-radius: 6px;
+  padding: 2px 5px;
+  border-radius: 5px;
   cursor: pointer;
   &:hover {
-    background: rgba(239, 68, 68, 0.1);
-  }
-}
-
-.mind-label-popover__done-btn {
-  border: 0;
-  background: #f1f5f9;
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 500;
-  padding: 4px 12px;
-  border-radius: 7px;
-  cursor: pointer;
-  &:hover {
-    background: #e2e8f0;
+    color: #dc2626;
+    background: rgba(239, 68, 68, 0.08);
   }
 }
 </style>

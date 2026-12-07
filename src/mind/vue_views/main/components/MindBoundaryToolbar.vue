@@ -15,7 +15,7 @@
         v-model="draftTitle"
         type="text"
         class="mind-boundary-toolbar__input"
-        placeholder="输入外框分组标题…"
+        placeholder="添加外框标题（可选）…"
         maxlength="40"
         @keydown.enter.prevent="commitTitle"
         @keydown.esc.prevent="emit('close')"

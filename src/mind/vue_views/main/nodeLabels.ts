@@ -1,12 +1,14 @@
 import { getNodeLabels, hasNodeLabels, type MindNodeLike } from '@/mind/core/nodeContent';
 import type { WorldRect } from './geom/rect';
 
-export const NODE_LABEL_TOP_GAP_PX = 4;
-export const NODE_LABEL_PILL_HEIGHT_PX = 19;
+export const NODE_LABEL_TOP_GAP_PX = 3;
+export const NODE_LABEL_PILL_HEIGHT_PX = 17;
 export const NODE_LABEL_BAND_HEIGHT_PX = NODE_LABEL_TOP_GAP_PX + NODE_LABEL_PILL_HEIGHT_PX;
-const NODE_LABEL_PILL_GAP_PX = 5;
-const NODE_LABEL_PILL_PAD_X = 7;
-const NODE_LABEL_FONT = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
+export const NODE_LABEL_RADIUS_PX = 4;
+const NODE_LABEL_PILL_GAP_PX = 4;
+const NODE_LABEL_PILL_PAD_X = 6;
+const NODE_LABEL_INSET_X = 4;
+const NODE_LABEL_FONT = '500 10.5px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
 
 export type NodeLabelColorStyle = {
   bg: string;
@@ -14,26 +16,27 @@ export type NodeLabelColorStyle = {
   text: string;
 };
 
+// Refined XMind-inspired flat low-saturation tag palette (borderless / whisper tint)
 const LIGHT_LABEL_PALETTE: ReadonlyArray<NodeLabelColorStyle> = [
-  { bg: '#eff6ff', border: '#bfdbfe', text: '#1d4ed8' },
-  { bg: '#ecfdf5', border: '#a7f3d0', text: '#047857' },
-  { bg: '#fffbeb', border: '#fde68a', text: '#b45309' },
-  { bg: '#fdf2f8', border: '#fbcfe8', text: '#be185d' },
-  { bg: '#f5f3ff', border: '#ddd6fe', text: '#6d28d9' },
-  { bg: '#ecfeff', border: '#a5f3fc', text: '#0e7490' },
-  { bg: '#fff7ed', border: '#fed7aa', text: '#c2410c' },
-  { bg: '#f1f5f9', border: '#cbd5e1', text: '#334155' },
+  { bg: '#eef2ff', border: 'transparent', text: '#3730a3' },
+  { bg: '#ecfdf5', border: 'transparent', text: '#065f46' },
+  { bg: '#fef3c7', border: 'transparent', text: '#92400e' },
+  { bg: '#ffe4e6', border: 'transparent', text: '#9f1239' },
+  { bg: '#f3e8ff', border: 'transparent', text: '#6b21a8' },
+  { bg: '#e0f2fe', border: 'transparent', text: '#075985' },
+  { bg: '#f1f5f9', border: 'transparent', text: '#334155' },
+  { bg: '#e0e7ff', border: 'transparent', text: '#312e81' },
 ];
 
 const DARK_LABEL_PALETTE: ReadonlyArray<NodeLabelColorStyle> = [
-  { bg: 'rgba(59, 130, 246, 0.22)', border: 'rgba(96, 165, 250, 0.45)', text: '#93c5fd' },
-  { bg: 'rgba(16, 185, 129, 0.22)', border: 'rgba(52, 211, 153, 0.45)', text: '#6ee7b7' },
-  { bg: 'rgba(245, 158, 11, 0.22)', border: 'rgba(251, 191, 36, 0.45)', text: '#fcd34d' },
-  { bg: 'rgba(244, 63, 94, 0.22)', border: 'rgba(251, 113, 133, 0.45)', text: '#fda4af' },
-  { bg: 'rgba(139, 92, 246, 0.22)', border: 'rgba(167, 139, 250, 0.45)', text: '#c4b5fd' },
-  { bg: 'rgba(6, 182, 212, 0.22)', border: 'rgba(34, 211, 238, 0.45)', text: '#67e8f9' },
-  { bg: 'rgba(249, 115, 22, 0.22)', border: 'rgba(251, 146, 60, 0.45)', text: '#fdba74' },
-  { bg: 'rgba(148, 163, 184, 0.22)', border: 'rgba(148, 163, 184, 0.45)', text: '#cbd5e1' },
+  { bg: 'rgba(99, 102, 241, 0.24)', border: 'transparent', text: '#c7d2fe' },
+  { bg: 'rgba(16, 185, 129, 0.22)', border: 'transparent', text: '#a7f3d0' },
+  { bg: 'rgba(245, 158, 11, 0.22)', border: 'transparent', text: '#fde68a' },
+  { bg: 'rgba(244, 63, 94, 0.24)', border: 'transparent', text: '#fecdd3' },
+  { bg: 'rgba(168, 85, 247, 0.24)', border: 'transparent', text: '#e9d5ff' },
+  { bg: 'rgba(14, 165, 233, 0.24)', border: 'transparent', text: '#bae6fd' },
+  { bg: 'rgba(148, 163, 184, 0.22)', border: 'transparent', text: '#e2e8f0' },
+  { bg: 'rgba(79, 70, 229, 0.24)', border: 'transparent', text: '#c7d2fe' },
 ];
 
 export function resolveNodeLabelColor(label: string, isDark = false): NodeLabelColorStyle {
@@ -65,7 +68,7 @@ export function measureNodeLabelRowWidth(
 ): number {
   const labels = getNodeLabels(node);
   if (!labels.length) return 0;
-  let total = 0;
+  let total = NODE_LABEL_INSET_X * 2;
   if (ctx) {
     ctx.save();
     ctx.font = NODE_LABEL_FONT;
@@ -74,12 +77,12 @@ export function measureNodeLabelRowWidth(
       total += tw + NODE_LABEL_PILL_PAD_X * 2 + (idx > 0 ? NODE_LABEL_PILL_GAP_PX : 0);
     });
     ctx.restore();
-    return total + 4;
+    return total;
   }
   labels.forEach((label, idx) => {
     total += label.length * 10 + NODE_LABEL_PILL_PAD_X * 2 + (idx > 0 ? NODE_LABEL_PILL_GAP_PX : 0);
   });
-  return total + 4;
+  return total;
 }
 
 export function layoutNodeLabelPills(
@@ -93,18 +96,18 @@ export function layoutNodeLabelPills(
   const pills: LaidOutNodeLabelPill[] = [];
   const y = bodyRect.y2 + NODE_LABEL_TOP_GAP_PX;
   const maxRight = bodyRect.x2 + 24;
-  let cursorX = bodyRect.x1 + 2;
+  let cursorX = bodyRect.x1 + NODE_LABEL_INSET_X;
 
   ctx.save();
   ctx.font = NODE_LABEL_FONT;
   for (let i = 0; i < labels.length; i += 1) {
     const label = labels[i];
     const tw = Math.ceil(ctx.measureText(label).width);
-    const pillW = Math.max(24, tw + NODE_LABEL_PILL_PAD_X * 2);
+    const pillW = Math.max(22, tw + NODE_LABEL_PILL_PAD_X * 2);
     const remaining = labels.length - i;
     if (i > 0 && cursorX + pillW > maxRight && remaining >= 1) {
       const moreText = `+${remaining}`;
-      const moreW = Math.max(24, Math.ceil(ctx.measureText(moreText).width) + NODE_LABEL_PILL_PAD_X * 2);
+      const moreW = Math.max(22, Math.ceil(ctx.measureText(moreText).width) + NODE_LABEL_PILL_PAD_X * 2);
       pills.push({
         label: moreText,
         x: cursorX,
@@ -112,8 +115,8 @@ export function layoutNodeLabelPills(
         w: moreW,
         h: NODE_LABEL_PILL_HEIGHT_PX,
         colors: isDark
-          ? { bg: 'rgba(148, 163, 184, 0.25)', border: 'rgba(148, 163, 184, 0.45)', text: '#e2e8f0' }
-          : { bg: '#f1f5f9', border: '#cbd5e1', text: '#475569' },
+          ? { bg: 'rgba(148, 163, 184, 0.24)', border: 'transparent', text: '#cbd5e1' }
+          : { bg: '#f1f5f9', border: 'transparent', text: '#475569' },
       });
       break;
     }
@@ -131,8 +134,8 @@ export function layoutNodeLabelPills(
   return pills;
 }
 
-function tracePill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
-  const r = h / 2;
+function traceTagRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  const r = Math.min(NODE_LABEL_RADIUS_PX, w / 2, h / 2);
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -156,14 +159,16 @@ export function drawNodeLabels(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const pill of pills) {
-    tracePill(ctx, pill.x, pill.y, pill.w, pill.h);
+    traceTagRect(ctx, pill.x, pill.y, pill.w, pill.h);
     ctx.fillStyle = pill.colors.bg;
     ctx.fill();
-    ctx.strokeStyle = pill.colors.border;
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    if (pill.colors.border && pill.colors.border !== 'transparent') {
+      ctx.strokeStyle = pill.colors.border;
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+    }
     ctx.fillStyle = pill.colors.text;
-    ctx.fillText(pill.label, pill.x + pill.w / 2, pill.y + pill.h / 2 + 0.5);
+    ctx.fillText(pill.label, pill.x + pill.w / 2, pill.y + pill.h / 2 + 0.4);
   }
   ctx.restore();
 }

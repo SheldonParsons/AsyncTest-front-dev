@@ -733,31 +733,24 @@
                     v-model="formatPanelLabelDraft"
                     type="text"
                     class="format-free-labels-input"
-                    placeholder="输入自由标签后回车…"
+                    placeholder="输入自由标签，按 Enter 添加…"
                     :maxlength="MAX_NODE_LABEL_LENGTH"
                     @keydown.stop
                     @keydown.enter.prevent="addDraftLabelToSelectedNodes"
                   />
-                  <button
-                    type="button"
-                    class="format-free-labels-add"
-                    :disabled="!formatPanelLabelDraft.trim()"
-                    @click="addDraftLabelToSelectedNodes"
-                  >
-                    添加
-                  </button>
+                  <kbd class="format-free-labels-kbd">↵</kbd>
                 </div>
-                <div v-if="boardLabelSuggestions.length" class="format-free-labels-suggestions">
+                <div v-if="availableFormatPanelLabelSuggestions.length" class="format-free-labels-suggestions">
                   <button
-                    v-for="item in boardLabelSuggestions.slice(0, 12)"
+                    v-for="item in availableFormatPanelLabelSuggestions"
                     :key="item.label"
                     type="button"
                     class="format-free-label-suggestion"
-                    :class="{ 'is-selected': selectedNodesUnionLabels.includes(item.label) }"
                     :style="getFreeLabelChipStyle(item.label)"
-                    @click="toggleLabelOnSelectedNodes(item.label)"
+                    :title="`点击为选中节点添加「${item.label}」`"
+                    @click="addLabelToSelectedNodes(item.label)"
                   >
-                    {{ item.label }}
+                    + {{ item.label }}
                   </button>
                 </div>
               </section>
@@ -1197,7 +1190,11 @@ import {
   collectMindBoundaryRects,
   hitTestMindBoundary,
 } from './nodeBoundaries';
-import { resolveNodeLabelColor } from './nodeLabels';
+import {
+  getNodeLabelBandHeight,
+  measureNodeLabelRowWidth,
+  resolveNodeLabelColor,
+} from './nodeLabels';
 import { assertValidMindMarkerKey, getMindMarkerMeta } from '@/mind/markerRegistry.js';
 import type { DragDropState, DragDropTarget } from '@/mind/core/drag/types';
 import { createHistory, type Command, type HistorySnapshot } from '@/mind/core/history';
@@ -1560,6 +1557,10 @@ const selectedNodesUnionLabels = computed<string[]>(() => {
     }
   }
   return ordered;
+});
+const availableFormatPanelLabelSuggestions = computed(() => {
+  const currentSet = new Set(selectedNodesUnionLabels.value);
+  return boardLabelSuggestions.value.filter((item) => !currentSet.has(item.label)).slice(0, 12);
 });
 const labelPopoverNodeTitle = computed(() => {
   contentRevision.value;
@@ -2773,7 +2774,8 @@ const {
   (nodeId) => {
     const preview = editingPreview.value;
     if (!preview || preview.nodeId !== nodeId) return null;
-    return { w: preview.computedNodeW, h: preview.computedNodeH };
+    const labelBandH = getNodeLabelBandHeight(getNodeById(nodeId));
+    return { w: preview.computedNodeW, h: preview.computedNodeH + labelBandH };
   },
   drillDownRootId
 );
@@ -2890,11 +2892,12 @@ const { draw } = useDraw(
   (nodeId, rect) => {
     const preview = editingPreview.value;
     if (preview?.nodeId === nodeId) {
+      const labelBandH = getNodeLabelBandHeight(getNodeById(nodeId));
       return {
         x1: rect.x1,
         y1: rect.y1,
         x2: rect.x1 + preview.computedNodeW,
-        y2: rect.y1 + preview.computedNodeH,
+        y2: rect.y1 + preview.computedNodeH + labelBandH,
       };
     }
     const widthPreview = editingWidthPreview.value;
@@ -7580,13 +7583,14 @@ function createAddBoundaryCommand(candidate: BoundaryCreationCandidate): Command
     scope: candidate.scope,
     startIndex: candidate.scope === 'range' ? candidate.startIndex : 0,
     endIndex: candidate.scope === 'range' ? candidate.endIndex : 0,
-    title: '分组外框',
+    title: '',
     strokeColor: preset.strokeColor,
     fillColor: preset.fillColor,
     borderStyle: 'dashed',
   };
   const afterBoundaries = [...beforeBoundaries, newBoundary];
   const prevSelection = snapshotSelection();
+  const invalidateIds = [candidate.hostNodeId, ...collectAncestorNodeIds(candidate.hostNodeId)];
 
   return {
     name: 'AddBoundaryCommand',
@@ -7595,8 +7599,9 @@ function createAddBoundaryCommand(candidate: BoundaryCreationCandidate): Command
       if (!currentHost) return;
       setNodeBoundaries(currentHost, afterBoundaries);
       setSelectedBoundary(newBoundary.id, { suppressRender: true });
-      boundaryFocusTitleToken.value += 1;
-      void applyDocumentMutation('history:add-boundary');
+      void applyDocumentMutation('history:add-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
     },
     undo: () => {
       const currentHost = getMindNodes()?.[candidate.hostNodeId];
@@ -7606,7 +7611,9 @@ function createAddBoundaryCommand(candidate: BoundaryCreationCandidate): Command
         selectedBoundaryId.value = null;
       }
       setSelection(prevSelection.ids, prevSelection.primaryId, { suppressRender: true });
-      void applyDocumentMutation('history:undo-add-boundary');
+      void applyDocumentMutation('history:undo-add-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
     },
   };
 }
@@ -7635,6 +7642,7 @@ function createUpdateBoundaryCommand(
     nextBoundary.borderStyle === boundary.borderStyle;
   if (unchanged) return null;
   const afterBoundaries = beforeBoundaries.map((item) => (item.id === boundaryId ? nextBoundary : item));
+  const invalidateIds = [hostNodeId, ...collectAncestorNodeIds(hostNodeId)];
 
   return {
     name: 'UpdateBoundaryCommand',
@@ -7642,13 +7650,17 @@ function createUpdateBoundaryCommand(
       const currentHost = getMindNodes()?.[hostNodeId];
       if (!currentHost) return;
       setNodeBoundaries(currentHost, afterBoundaries);
-      void applyDocumentMutation('history:update-boundary');
+      void applyDocumentMutation('history:update-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
     },
     undo: () => {
       const currentHost = getMindNodes()?.[hostNodeId];
       if (!currentHost) return;
       setNodeBoundaries(currentHost, beforeBoundaries);
-      void applyDocumentMutation('history:undo-update-boundary');
+      void applyDocumentMutation('history:undo-update-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
     },
   };
 }
@@ -7661,6 +7673,7 @@ function createDeleteBoundaryCommand(boundaryId: string): Command | null {
   if (!hostNode) return null;
   const beforeBoundaries = getNodeBoundaries(hostNode);
   const afterBoundaries = beforeBoundaries.filter((item) => item.id !== boundaryId);
+  const invalidateIds = [hostNodeId, ...collectAncestorNodeIds(hostNodeId)];
 
   return {
     name: 'DeleteBoundaryCommand',
@@ -7671,14 +7684,18 @@ function createDeleteBoundaryCommand(boundaryId: string): Command | null {
       if (selectedBoundaryId.value === boundaryId) {
         selectedBoundaryId.value = null;
       }
-      void applyDocumentMutation('history:delete-boundary');
+      void applyDocumentMutation('history:delete-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
     },
     undo: () => {
       const currentHost = getMindNodes()?.[hostNodeId];
       if (!currentHost) return;
       setNodeBoundaries(currentHost, beforeBoundaries);
       setSelectedBoundary(boundaryId, { suppressRender: true });
-      void applyDocumentMutation('history:undo-delete-boundary');
+      void applyDocumentMutation('history:undo-delete-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
     },
   };
 }
@@ -7822,16 +7839,10 @@ function removeLabelFromSelectedNodes(label: string) {
   if (cmd) executeCommand(cmd);
 }
 
-function toggleLabelOnSelectedNodes(label: string) {
+function addLabelToSelectedNodes(label: string) {
   const ids = getSelectedNodeIds();
   if (!ids.length) return;
-  const nodes = getMindNodes() ?? {};
-  const allHave = ids.every((id) => getNodeLabels(nodes[id]).includes(label));
-  const cmd = createUpdateNodeLabelsCommand(
-    ids,
-    (cur) => (allHave ? cur.filter((item) => item !== label) : [...cur, label]),
-    allHave ? 'RemoveNodeLabelCommand' : 'AddNodeLabelCommand'
-  );
+  const cmd = createUpdateNodeLabelsCommand(ids, (cur) => [...cur, label], 'AddNodeLabelCommand');
   if (cmd) executeCommand(cmd);
 }
 
@@ -9037,8 +9048,12 @@ function relayoutEditingPreviewNow() {
   const textGeometry = computeNodeTextGeometry(ctx, effectiveTextLayout, textStyle, image);
   const minNodeWidth = getNodeMinimumWidth(liveStyleNode, liveRichText, image, styleContext);
   const previousPreview = editingPreview.value?.nodeId === session.nodeId ? editingPreview.value : null;
+  const labelRowMinW = measureNodeLabelRowWidth(ctx, node);
   let computedNodeW = clampNodeDimension(
-    Math.max(effectiveTextLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + relayoutMarkerIW + relayoutAccessoryIW,
+    Math.max(
+      Math.max(effectiveTextLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + relayoutMarkerIW + relayoutAccessoryIW,
+      labelRowMinW
+    ),
     minNodeWidth,
     NODE_W_HARD_MAX
   );
@@ -21908,9 +21923,9 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid transparent;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 0;
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
@@ -21927,7 +21942,7 @@ onBeforeUnmount(() => {
 
 .search-label-pill-count {
   font-size: 10px;
-  opacity: 0.72;
+  opacity: 0.65;
 }
 
 .search-result-labels {
@@ -21939,9 +21954,9 @@ onBeforeUnmount(() => {
 }
 
 .search-result-label-chip {
-  padding: 0 6px;
-  border-radius: 999px;
-  border: 1px solid transparent;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 0;
   font-size: 10px;
   line-height: 16px;
   font-weight: 500;
@@ -21981,9 +21996,9 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 6px 2px 8px;
-  border-radius: 999px;
-  border: 1px solid transparent;
+  padding: 2px 5px 2px 7px;
+  border-radius: 5px;
+  border: 0;
   font-size: 11px;
   font-weight: 500;
 }
@@ -21993,17 +22008,17 @@ onBeforeUnmount(() => {
   height: 14px;
   border: 0;
   padding: 0;
-  border-radius: 999px;
+  border-radius: 4px;
   background: transparent;
   color: inherit;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  opacity: 0.72;
+  opacity: 0.65;
   &:hover {
     opacity: 1;
-    background: rgba(15, 23, 42, 0.08);
+    background: rgba(15, 23, 42, 0.1);
   }
 }
 
@@ -22011,60 +22026,59 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 0 7px 0 8px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #f8fafc;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+  &:focus-within {
+    border-color: #3b82f6;
+    background: #ffffff;
+  }
 }
 
 .format-free-labels-input {
   flex: 1;
   min-width: 0;
-  padding: 5px 8px;
-  border-radius: 7px;
-  border: 1px solid rgba(15, 23, 42, 0.14);
-  background: #f8fafc;
+  border: 0;
+  background: transparent;
   color: #0f172a;
-  font-size: 12px;
+  font-size: 11.5px;
   outline: none;
-  &:focus {
-    border-color: #2563eb;
-    background: #ffffff;
+  &::placeholder {
+    color: #94a3b8;
   }
 }
 
-.format-free-labels-add {
-  border: 0;
-  border-radius: 7px;
-  padding: 5px 10px;
-  background: #0f172a;
-  color: #ffffff;
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
+.format-free-labels-kbd {
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #ffffff;
+  color: #94a3b8;
   flex-shrink: 0;
-  &:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
 }
 
 .format-free-labels-suggestions {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
 }
 
 .format-free-label-suggestion {
   padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid transparent;
+  border-radius: 5px;
+  border: 0;
   font-size: 10.5px;
   font-weight: 500;
   cursor: pointer;
   opacity: 0.85;
   &:hover {
     opacity: 1;
-  }
-  &.is-selected {
-    opacity: 1;
-    box-shadow: 0 0 0 1.5px #2563eb;
   }
 }
 </style>
