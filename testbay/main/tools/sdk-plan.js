@@ -1,0 +1,152 @@
+/**
+ * SDK 安装计划（`cwz_sdk_plan`）：只算「缺哪些包」，不下载、不安装。
+ *
+ * 对齐 Python `core/sdk_install.py::resolve_install_plan`：输入是 `cwz_env_check`
+ * 的体检报告，输出是固定顺序的包列表，UI 拿来渲染「一键补齐」清单。
+ *
+ * 两个版本探测的区别（别混）：
+ *   - `localBuildToolsVersion`：纯本地扫目录，安装计划用它（不联网、秒回）
+ *   - `listedBuildToolsVersion`：跑 `sdkmanager --list` 问仓库，真正安装时用它
+ *     （只有它能拿到比本机更新的版本，但慢且依赖 sdkmanager 可用）
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { loadConfig } from '../core/config.js';
+import { runTool } from '../core/adb.js';
+import { ADBKEYBOARD_PACKAGE, DEFAULT_SYSTEM_IMAGE, packageRank } from '../core/sdk-queue.js';
+import { envCheck } from './env.js';
+
+const VERSION_RE = /^\d+(?:\.\d+){0,3}$/;
+const BUILD_TOOLS_RE = /\bbuild-tools[;/](\d+(?:\.\d+){1,3})(?![\d.\-])/;
+
+/**
+ * 体检报告里某项是否通过；报告缺这一项时按「通过」处理
+ * （对齐 Python `_ok`，避免报告裁剪后把不存在的项当缺失反复提示）。
+ * @param {any} report
+ * @param {string} key
+ */
+export function reportOk(report, key) {
+  for (const item of report?.items || []) {
+    if (item?.key === key) return Boolean(item.ok);
+  }
+  return true;
+}
+
+/** 纯数字点分版本取最大；非版本名一律跳过 */
+export function maxVersion(versions) {
+  const valid = (versions || []).filter((name) => VERSION_RE.test(String(name)));
+  if (!valid.length) return null;
+  valid.sort((left, right) => String(left).localeCompare(String(right), undefined, { numeric: true }));
+  return String(valid[valid.length - 1]);
+}
+
+/** 本地已装 build-tools 的最高版本（只看目录名，不跑命令） */
+export function localBuildToolsVersion(sdkRoot) {
+  const folder = path.join(String(sdkRoot ?? ''), 'build-tools');
+  let entries = [];
+  try {
+    entries = fs.readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  } catch {
+    return null;
+  }
+  return maxVersion(entries.map((entry) => entry.name));
+}
+
+/**
+ * `sdkmanager --list` 里的最高 build-tools 版本。
+ * sdkmanager 不可用/超时/输出没匹配上时一律返回 null，由调用方回退本地版本。
+ */
+export async function listedBuildToolsVersion(config) {
+  const sdkmanager = config?.sdkmanager;
+  if (!sdkmanager) return null;
+  let exists = false;
+  try {
+    exists = fs.statSync(sdkmanager).isFile();
+  } catch {
+    exists = false;
+  }
+  if (!exists) return null;
+  try {
+    const result = await runTool(sdkmanager, ['--list'], { env: config.sdkmanagerEnv(), timeout: 90 });
+    const text = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+    const matches = [];
+    for (const match of text.matchAll(new RegExp(BUILD_TOOLS_RE.source, 'g'))) matches.push(match[1]);
+    return maxVersion(matches);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 把体检报告映射成固定顺序的安装包列表。
+ *
+ * @param {any} report `cwz_env_check` 的 data
+ * @param {import('../core/config.js').Config} [config]
+ */
+export function resolveInstallPlan(report, config) {
+  const cfg = config ?? loadConfig();
+  if (!reportOk(report, 'java')) {
+    return {
+      ok: false,
+      blocked: {
+        code: 'E_SDK_JAVA_MISSING',
+        message: '没有可用的 Java，无法运行 sdkmanager',
+        hint: '先恢复安装包内的内置 JRE，或配置 java / JAVA_HOME 路径',
+      },
+      default_system_image: DEFAULT_SYSTEM_IMAGE,
+      packages: [],
+    };
+  }
+
+  /** @type {Array<{package: string, env_key: string, label: string, reason: string}>} */
+  const packages = [];
+  const push = (pkg, envKey, label, reason) => packages.push({ package: pkg, env_key: envKey, label, reason });
+
+  if (!reportOk(report, 'sdkmanager')) push('cmdline-tools', 'sdkmanager', 'SDK 命令行工具', '未找到可用的 sdkmanager');
+  if (!reportOk(report, 'adb')) push('platform-tools', 'adb', 'ADB 平台工具', '未找到 adb');
+  if (!reportOk(report, 'emulator')) push('emulator', 'emulator', '模拟器引擎', '未找到 emulator');
+  if (!reportOk(report, 'aapt')) {
+    // 本地已有 build-tools 就锁到那个版本；否则先留裸名，安装时再问仓库要最高版
+    const version = localBuildToolsVersion(cfg.sdkRoot);
+    push(version ? `build-tools;${version}` : 'build-tools', 'aapt', 'APK 解析工具', '未找到 aapt');
+  }
+  if (!(report?.system_images?.length)) {
+    push(DEFAULT_SYSTEM_IMAGE, 'system_image', 'Android 系统镜像', '未找到已安装系统镜像');
+  }
+  if (!reportOk(report, 'adb_keyboard')) {
+    push(ADBKEYBOARD_PACKAGE, 'adb_keyboard', 'ADBKeyboard 中文输入', '未安装或 IME 未注册');
+  }
+
+  // build-tools 在同一计划里可能既有目录版本又有裸名，按包名去重（保留先出现的）
+  const unique = new Map();
+  for (const item of packages) if (!unique.has(item.package)) unique.set(item.package, item);
+  const ordered = [...unique.values()].sort((left, right) => {
+    const [ri, li] = packageRank(left.package);
+    const [rj, lj] = packageRank(right.package);
+    if (ri !== rj) return ri - rj;
+    return li < lj ? -1 : li > lj ? 1 : 0;
+  });
+
+  return { ok: true, blocked: null, default_system_image: DEFAULT_SYSTEM_IMAGE, packages: ordered };
+}
+
+/**
+ * `cwz_sdk_plan` 入口。
+ *
+ * 默认自己跑一次体检；也接受外部传入 `report`（UI 刚刷新过体检结果时直接复用，
+ * 省掉一次 10 秒级的探测）。
+ *
+ * @param {import('../core/config.js').Config} config
+ * @param {{report?: any}} [args]
+ */
+export async function sdkPlan(config, args = {}) {
+  const report = args?.report && typeof args.report === 'object' ? args.report : await envCheck(config);
+  const plan = resolveInstallPlan(report, config);
+  return {
+    ...plan,
+    sdk_root: String(config.sdkRoot),
+    report_ok: Boolean(report?.ok),
+  };
+}
