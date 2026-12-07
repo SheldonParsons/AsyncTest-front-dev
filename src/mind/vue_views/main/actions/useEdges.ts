@@ -400,7 +400,8 @@ export function buildParentGeom(
   nodes: Record<string, any>,
   worldBoxes: WorldBoxes,
   hGap: number,
-  edgeStyle: MindBranchEdgeStyle = 'polyline'
+  edgeStyle: MindBranchEdgeStyle = 'polyline',
+  parentDepth = 0
 ): ParentEdgeGeom | null {
   const parentWorldRect = worldBoxes.get(parentId);
   const parentRect = parentWorldRect ? getNodeBodyWorldRect(nodes[parentId], parentWorldRect) : null;
@@ -438,9 +439,11 @@ export function buildParentGeom(
   if (edgeStyle === 'bezier' || edgeStyle === 'tapered') {
     const trunkStub = getTrunkStub(hGap);
     const radius = getRoundRadius(trunkStub);
-    const isRootParent = parentId === rootId;
-    const taperedBranchPaths = edgeStyle === 'tapered' && isRootParent ? new Map<string, Path2D>() : undefined;
-    const taperedBranchPathData = edgeStyle === 'tapered' && isRootParent ? new Map<string, string>() : undefined;
+    const isTapered = edgeStyle === 'tapered';
+    const taperedBranchPaths = isTapered ? new Map<string, Path2D>() : undefined;
+    const taperedBranchPathData = isTapered ? new Map<string, string>() : undefined;
+    const taperStartHalfW = parentDepth <= 0 ? 3.8 : parentDepth === 1 ? 2.5 : 1.7;
+    const taperEndHalfW = parentDepth <= 0 ? 1.2 : parentDepth === 1 ? 0.85 : 0.55;
     const allPoints: EdgePoint[] = [parentAnchor];
     let yMin = Number.POSITIVE_INFINITY;
     let yMax = Number.NEGATIVE_INFINITY;
@@ -451,7 +454,7 @@ export function buildParentGeom(
       childBranchPaths.set(entry.childId, bez.path);
       childBranchPathData.set(entry.childId, bez.pathData);
       if (taperedBranchPaths && taperedBranchPathData) {
-        const tapered = createTaperedBranchPath(parentAnchor, endPoint, 3.2, 0.95);
+        const tapered = createTaperedBranchPath(parentAnchor, endPoint, taperStartHalfW, taperEndHalfW);
         taperedBranchPaths.set(entry.childId, tapered.path);
         taperedBranchPathData.set(entry.childId, tapered.pathData);
       }
@@ -875,23 +878,23 @@ export function useEdges() {
         const rootId = root?.rootId;
         if (!rootId) continue;
         const hGap = hGapByRootId.get(rootId) ?? DEFAULT_ROOT_H_GAP;
-        const queue: string[] = [rootId];
+        const queue: Array<{ id: string; depth: number }> = [{ id: rootId, depth: 0 }];
         let cursor = 0;
 
         while (cursor < queue.length) {
-          const parentId = queue[cursor];
+          const { id: parentId, depth } = queue[cursor];
           cursor += 1;
           const parentNode = nodes[parentId];
           if (!parentNode) continue;
 
           const childIds: string[] = Array.isArray(parentNode.children) ? parentNode.children : [];
-          for (const childId of childIds) queue.push(childId);
+          for (const childId of childIds) queue.push({ id: childId, depth: depth + 1 });
           for (const structuralChildId of getStructuralChildIds(parentNode)) {
-            if (!childIds.includes(structuralChildId)) queue.push(structuralChildId);
+            if (!childIds.includes(structuralChildId)) queue.push({ id: structuralChildId, depth: depth + 1 });
           }
           if (!childIds.length) continue;
 
-          const geom = buildParentGeom(rootId, parentId, childIds, nodes, worldBoxes, hGap, edgeStyle);
+          const geom = buildParentGeom(rootId, parentId, childIds, nodes, worldBoxes, hGap, edgeStyle, depth);
           if (geom) parentEdgeGeomByKey.set(geom.key, geom);
         }
       }
@@ -942,6 +945,22 @@ export function useEdges() {
           return;
         }
       }
+      const resolveDepthFromRoot = (targetId: string, rootIdForTarget: string) => {
+        if (targetId === rootIdForTarget) return 0;
+        let d = 0;
+        const seen = new Set<string>();
+        const stack: Array<{ id: string; depth: number }> = [{ id: rootIdForTarget, depth: 0 }];
+        while (stack.length) {
+          const cur = stack.pop()!;
+          if (cur.id === targetId) return cur.depth;
+          if (seen.has(cur.id)) continue;
+          seen.add(cur.id);
+          const ch: string[] = Array.isArray(nodes[cur.id]?.children) ? nodes[cur.id].children : [];
+          for (const cid of ch) stack.push({ id: cid, depth: cur.depth + 1 });
+          d = cur.depth;
+        }
+        return d;
+      };
       const geom = buildParentGeom(
         rootId,
         parentId,
@@ -949,7 +968,8 @@ export function useEdges() {
         nodes,
         worldBoxes,
         hGapByRootId.get(rootId) ?? DEFAULT_ROOT_H_GAP,
-        edgeStyle
+        edgeStyle,
+        resolveDepthFromRoot(parentId, rootId)
       );
       if (geom) parentEdgeGeomByKey.set(geom.key, geom);
     });

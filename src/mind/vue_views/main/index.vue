@@ -5596,6 +5596,7 @@ function createColorSchemeCommand(key: MindColorSchemeKey): Command | null {
   if (!props.doc || !nodeIds.length) return null;
 
   const scheme = getMindColorScheme(key);
+  const previousSchemeKey = resolveMindDocumentColorSchemeKey(props.doc);
   const branchIndexByNodeId = buildColorSchemeBranchIndexMap();
   const selection = snapshotSelection();
   const nodeCommand = createBatchNodePresentationCommand(nodeIds, {
@@ -5616,19 +5617,31 @@ function createColorSchemeCommand(key: MindColorSchemeKey): Command | null {
 
   if (!nodeCommand) return null;
 
+  const setDocSchemeKey = (nextKey: MindColorSchemeKey) => {
+    if (!props.doc) return;
+    if (!props.doc.manifest || typeof props.doc.manifest !== 'object') {
+      props.doc.manifest = {};
+    }
+    props.doc.manifest.colorSchemeKey = nextKey;
+    clearMindNodeStyleCache();
+  };
+
   return {
     name: 'ApplyMindColorSchemeCommand',
     do: () => {
+      setDocSchemeKey(scheme.key);
       nodeCommand.do();
       setSelection(selection.ids, selection.primaryId);
       scheduleStylePanelSync();
     },
     undo: () => {
+      setDocSchemeKey(previousSchemeKey);
       nodeCommand.undo();
       setSelection(selection.ids, selection.primaryId);
       scheduleStylePanelSync();
     },
     redo: () => {
+      setDocSchemeKey(scheme.key);
       nodeCommand.redo();
       setSelection(selection.ids, selection.primaryId);
       scheduleStylePanelSync();
@@ -10133,15 +10146,20 @@ async function exportSvg(rootNodeId?: string | null) {
     const branchTitle = rootNodeId ? (getNodePlainText(getNodeById(rootNodeId)) || '分支').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) : null;
     const defaultPath = `${branchTitle || getExportXmindBaseName(props.doc, props.filePath)}.svg`;
     if (typeof window.electronAPI?.amind?.exportSvgDialog === 'function') {
-      const result = await window.electronAPI.amind.exportSvgDialog({
-        defaultPath,
-        svg: rendered.svg,
-      });
-      if (result?.filePath) {
-        window.$toast?.({ title: '已导出 SVG 矢量图', type: 'success' });
-        return true;
+      try {
+        const result = await window.electronAPI.amind.exportSvgDialog({
+          defaultPath,
+          svg: rendered.svg,
+        });
+        if (result?.filePath) {
+          window.$toast?.({ title: '已导出 SVG 矢量图', type: 'success' });
+          return true;
+        }
+        return false;
+      } catch (ipcErr) {
+        const msg = ipcErr instanceof Error ? ipcErr.message : String(ipcErr);
+        if (!msg.includes('No handler registered')) throw ipcErr;
       }
-      return false;
     }
     const blob = new Blob([rendered.svg], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -10150,6 +10168,7 @@ async function exportSvg(rootNodeId?: string | null) {
     a.download = defaultPath;
     a.click();
     URL.revokeObjectURL(url);
+    window.$toast?.({ title: '已导出 SVG 矢量图', type: 'success' });
     return true;
   } catch (error) {
     console.error('[mind-export-svg]', error);
@@ -10173,17 +10192,26 @@ async function exportPdf(rootNodeId?: string | null) {
     const branchTitle = rootNodeId ? (getNodePlainText(getNodeById(rootNodeId)) || '分支').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) : null;
     const defaultPath = `${branchTitle || getExportXmindBaseName(props.doc, props.filePath)}.pdf`;
     if (typeof window.electronAPI?.amind?.exportPdfDialog === 'function') {
-      const result = await window.electronAPI.amind.exportPdfDialog({
-        defaultPath,
-        svg: rendered.svg,
-        width: rendered.width,
-        height: rendered.height,
-      });
-      if (result?.filePath) {
-        window.$toast?.({ title: '已导出 PDF 文档', type: 'success' });
-        return true;
+      try {
+        const result = await window.electronAPI.amind.exportPdfDialog({
+          defaultPath,
+          svg: rendered.svg,
+          width: rendered.width,
+          height: rendered.height,
+        });
+        if (result?.filePath) {
+          window.$toast?.({ title: '已导出 PDF 文档', type: 'success' });
+          return true;
+        }
+        return false;
+      } catch (ipcErr) {
+        const msg = ipcErr instanceof Error ? ipcErr.message : String(ipcErr);
+        if (msg.includes('No handler registered')) {
+          window.$toast?.({ title: '请先重启桌面端应用以启用 PDF 矢量打印能力', type: 'error' });
+          return false;
+        }
+        throw ipcErr;
       }
-      return false;
     }
     window.$toast?.({ title: '当前环境不支持直接导出 PDF', type: 'error' });
     return false;

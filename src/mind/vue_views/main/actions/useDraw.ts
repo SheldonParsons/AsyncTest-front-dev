@@ -16,7 +16,7 @@ import type { BranchMeta, ParentEdgeCacheStats, ParentEdgeGeom } from './useEdge
 import { DEBUG_CANVAS_OVERLAY, DEBUG_SPATIAL, DEBUG_SPATIAL_LOG, DEBUG_SPATIAL_SHOW_CELL_COUNTS, ROUGH_STYLE } from '../constants';
 import { formatCamera, formatWorldRect } from '../diagnostics';
 import { getMindNodeDefaultVisualStyle } from '../nodeStyles';
-import { getMindCanvasTheme } from '../colorSchemes';
+import { getMindCanvasTheme, resolveMindEdgeStyle } from '../colorSchemes';
 import { drawRootSecrecyBadge } from '../rootSecrecyBadge';
 import { drawNodeAccessories, type NodeAccessoryKind } from '../nodeAccessories';
 import { getCollapsedNodeRightExtensionPx, type CollapseTagInfo } from '../collapseTags';
@@ -296,13 +296,49 @@ function isTransparentCanvasColor(color: string | null | undefined) {
   return normalized === 'transparent' || normalized === 'rgba(0,0,0,0)' || normalized === 'rgba(255,255,255,0)';
 }
 
+function parseRgbLuminance(color: string | null | undefined): number | null {
+  if (!color || typeof color !== 'string') return null;
+  const trimmed = color.trim();
+  const hexMatch = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(trimmed);
+  let r: number;
+  let g: number;
+  let b: number;
+  if (hexMatch) {
+    const hex = hexMatch[1];
+    if (hex.length === 3) {
+      r = parseInt(hex[0] + hex[0], 16);
+      g = parseInt(hex[1] + hex[1], 16);
+      b = parseInt(hex[2] + hex[2], 16);
+    } else {
+      r = parseInt(hex.slice(0, 2), 16);
+      g = parseInt(hex.slice(2, 4), 16);
+      b = parseInt(hex.slice(4, 6), 16);
+    }
+  } else {
+    const rgbMatch = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(trimmed);
+    if (!rgbMatch) return null;
+    r = Number(rgbMatch[1]);
+    g = Number(rgbMatch[2]);
+    b = Number(rgbMatch[3]);
+  }
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return null;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+
 function resolveCollapseTagColors(doc: any, nodeId: string, hovered: boolean) {
   const visual = getMindNodeDefaultVisualStyle(doc, nodeId);
   const stroke = isTransparentCanvasColor(visual.stroke) ? visual.fill : visual.stroke;
   const fill = isTransparentCanvasColor(visual.fill) ? stroke : visual.fill;
-  const text = visual.textColor || DEFAULT_TEXT;
+  const resolvedFill = hovered ? stroke : fill;
+  const lum = parseRgbLuminance(resolvedFill);
+  const text =
+    lum != null
+      ? lum < 0.52
+        ? '#f8fafc'
+        : '#1e293b'
+      : visual.textColor || DEFAULT_TEXT;
   return {
-    fill: hovered ? stroke : fill,
+    fill: resolvedFill,
     stroke,
     text,
   };
@@ -2345,6 +2381,9 @@ export function useDraw(
         cam.ty.toFixed(2),
         editingNodeId?.value ?? '',
         String(relationCacheVersion?.value ?? 0),
+        canvasTheme.canvasBg,
+        resolveMindEdgeStyle(props.doc),
+        drillRootId?.value ?? '',
         roughStyle.themeSignature,
         dragBaseSignature,
       ].join('|');
