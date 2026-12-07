@@ -10,6 +10,8 @@ import {
 import { collectSubtreeNodeIds } from '@/mind/core/commands/subtreeSnapshot';
 import { doSummaryRangesOverlap, getNodeSummaries, getRegularChildIds, getNodeSummaryLaneMap } from '@/mind/core/summaryMeta';
 import { measureNodeVisualLayout, type NodeTextLayout } from '../textLayout';
+import { getMindNodeRole } from '../nodeStyles';
+import { resolveMindDocumentColorSchemeKey } from '../colorSchemes';
 import { getCollapsedNodeRightExtensionPx } from '../collapseTags';
 import { DEBUG_MIND_PERF_PROBE } from '../constants';
 
@@ -79,6 +81,8 @@ export function useLayout(
     const nodeGapById = new Map<string, { hGap: number; vGap: number }>();
     type CachedNodeMeasure = {
         nodeId: string | null;
+        role: string;
+        colorSchemeKey: string;
         richTextRef: unknown;
         textLexicalRef: unknown;
         textValue: string;
@@ -139,8 +143,16 @@ export function useLayout(
                                 : '';
             const shapeStyleRef = node.style?.shape ?? null;
             const textStyleRef = node.style?.text ?? null;
+            const role = getMindNodeRole(props.doc, nodeId);
+            const colorSchemeKey = resolveMindDocumentColorSchemeKey(props.doc);
             const cached = nodeMeasureCache.get(node);
-            if (trustExistingNodeMeasureCache && cached && cached.nodeId === (nodeId ?? null)) {
+            if (
+                trustExistingNodeMeasureCache &&
+                cached &&
+                cached.nodeId === (nodeId ?? null) &&
+                cached.role === role &&
+                cached.colorSchemeKey === colorSchemeKey
+            ) {
                 if (perfMetrics) {
                     perfMetrics.measureNodeCacheHits += 1;
                     perfMetrics.measureNodeMs += performance.now() - startedAt;
@@ -150,6 +162,8 @@ export function useLayout(
             if (
                 cached &&
                 cached.nodeId === (nodeId ?? null) &&
+                cached.role === role &&
+                cached.colorSchemeKey === colorSchemeKey &&
                 cached.richTextRef === node.richText &&
                 cached.textLexicalRef === node.textLexical &&
                 cached.textValue === rawText &&
@@ -175,6 +189,8 @@ export function useLayout(
             };
             nodeMeasureCache.set(node, {
                 nodeId: nodeId ?? null,
+                role,
+                colorSchemeKey,
                 richTextRef: node.richText,
                 textLexicalRef: node.textLexical,
                 textValue: rawText,
@@ -355,10 +371,14 @@ export function useLayout(
         nodes: Record<string, any> | null | undefined,
         nodeId: string,
         dx: number,
-        dy: number
+        dy: number,
+        hGap: number,
+        vGap: number
     ) {
         const previousLayout = previousLayoutSnapshot;
         if (!previousLayout) return false;
+        const previousGap = nodeGapById.get(nodeId);
+        if (!previousGap || previousGap.hGap !== hGap || previousGap.vGap !== vGap) return false;
         const queue = [nodeId];
         const translatedBoxes: Array<{ nodeId: string; box: Box }> = [];
         const translatedParentIds: string[] = [];
@@ -382,6 +402,7 @@ export function useLayout(
         }
         translatedBoxes.forEach(({ nodeId: currentId, box }) => {
             layoutLocal.set(currentId, box);
+            nodeGapById.set(currentId, { hGap, vGap });
             if (dx !== 0 || dy !== 0) currentLayoutChangedNodeIds.add(currentId);
         });
         if ((dx !== 0 || dy !== 0) && translatedParentIds.length) {
@@ -478,7 +499,9 @@ export function useLayout(
                     nodes,
                     child.nodeId,
                     childX - previousChildBox.x,
-                    childY - previousChildBox.y
+                    childY - previousChildBox.y,
+                    hGap,
+                    vGap
                 );
                 if (!translated) {
                     place(nodes, child.nodeId, ctx, childX, cursorY, hGap, vGap);

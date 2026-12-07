@@ -165,7 +165,8 @@ function createBranchPath(
   endPoint: EdgePoint,
   radiusBase: number,
   roundedRequested: boolean,
-  direction: -1 | 0 | 1
+  direction: -1 | 0 | 1,
+  maxVerticalRadius = Number.POSITIVE_INFINITY
 ): {
   path: Path2D;
   rounded: boolean;
@@ -193,7 +194,7 @@ function createBranchPath(
   }
 
   const radiusLimit = (branchLen - MIN_BRANCH_STRAIGHT) / 2;
-  const effectiveRadius = Math.min(radiusBase, radiusLimit);
+  const effectiveRadius = Math.min(radiusBase, radiusLimit, maxVerticalRadius);
   if (!Number.isFinite(effectiveRadius) || effectiveRadius < MIN_EFFECTIVE_RADIUS) {
     path.moveTo(startPoint.x, startPoint.y);
     path.lineTo(endPoint.x, endPoint.y);
@@ -378,7 +379,10 @@ export function buildParentGeom(
   const branchMeta = new Map<string, BranchMeta>();
   const parentY = parentAnchor.y;
 
-  if (childAnchors.length === 1) {
+  if (
+    childAnchors.length === 1 &&
+    Math.abs(childAnchors[0].point.y - parentAnchor.y) <= STRAIGHT_ALIGNMENT_EPSILON
+  ) {
     const trunkStub = getTrunkStub(hGap);
     const radius = getRoundRadius(trunkStub);
     const childId = childAnchors[0].childId;
@@ -468,7 +472,14 @@ export function buildParentGeom(
       direction = -1;
     }
 
-    const branchResult = createBranchPath(startPoint, endPoint, radiusBase, roundedRequested, direction);
+    const branchResult = createBranchPath(
+      startPoint,
+      endPoint,
+      radiusBase,
+      roundedRequested,
+      direction,
+      Math.abs(yDiff)
+    );
 
     childBranchPaths.set(childId, branchResult.path);
     childBranchPathData.set(childId, branchResult.pathData);
@@ -562,6 +573,7 @@ export function useEdges() {
         if (geom) updatedBoxes.set(key, geom.bbox);
       });
       edgeSpatialIndex.updateMany(updatedBoxes, options.updatedKeys);
+      parentEdgeGeoms.value = Array.from(parentEdgeGeomByKey.values());
       edgeStats.value = {
         ...edgeStats.value,
         parentsWithEdges: parentEdgeGeomByKey.size,
@@ -767,13 +779,28 @@ export function useEdges() {
       if (!childIds.length) return;
       const translatedOffset = options.translatedParentOffsets?.get(parentId);
       const previousGeom = previousAffectedGeoms.get(`parent:${parentId}`);
-      if (previousGeom && translatedOffset) {
-        parentEdgeGeomByKey.set(
-          previousGeom.key,
-          translateParentGeom(previousGeom, translatedOffset.dx, translatedOffset.dy)
+      if (previousGeom && translatedOffset && options.previousWorldBoxes) {
+        const verifiedTranslation = resolveParentGeomTranslation(
+          parentId,
+          childIds,
+          nodes,
+          options.previousWorldBoxes,
+          worldBoxes
         );
-        translatedParentCount += 1;
-        return;
+        if (
+          verifiedTranslation &&
+          verifiedTranslation.dx === translatedOffset.dx &&
+          verifiedTranslation.dy === translatedOffset.dy &&
+          previousGeom.totalChildren === childIds.length &&
+          childIds.every((childId) => previousGeom.childBranchPaths.has(childId))
+        ) {
+          parentEdgeGeomByKey.set(
+            previousGeom.key,
+            translateParentGeom(previousGeom, verifiedTranslation.dx, verifiedTranslation.dy)
+          );
+          translatedParentCount += 1;
+          return;
+        }
       }
       const geom = buildParentGeom(
         rootId,

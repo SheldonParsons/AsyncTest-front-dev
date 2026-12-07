@@ -78,8 +78,9 @@ export function remapSubtreeSnapshot(
     cloned.id = newNodeId;
     const children = Array.isArray(cloned.children) ? cloned.children : [];
     cloned.children = children.map((childId: string) => idRemap[childId] ?? childId);
-    const summaries = getNodeSummaries(cloned).map((summary) => ({
+    const summaries = getNodeSummaries(cloned).map((summary, summaryIndex) => ({
       ...summary,
+      id: `sum_${createNodeId()}_${summaryIndex}`,
       summaryNodeId: idRemap[summary.summaryNodeId] ?? summary.summaryNodeId,
     }));
     setNodeSummaries(cloned, summaries);

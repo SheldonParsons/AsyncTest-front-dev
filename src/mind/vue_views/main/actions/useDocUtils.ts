@@ -9,14 +9,16 @@ type MindRootKind = 'main' | 'free';
 
 export function resolveRootHorizontalGap(hGap: unknown) {
     if (typeof hGap === 'number' && Number.isFinite(hGap)) {
-        return LEGACY_DEFAULT_ROOT_H_GAPS.has(hGap) ? DEFAULT_ROOT_H_GAP : hGap;
+        const normalized = LEGACY_DEFAULT_ROOT_H_GAPS.has(hGap) ? DEFAULT_ROOT_H_GAP : hGap;
+        return Math.max(8, normalized);
     }
     return DEFAULT_ROOT_H_GAP;
 }
 
 export function resolveRootVerticalGap(vGap: unknown) {
     if (typeof vGap === 'number' && Number.isFinite(vGap)) {
-        return (vGap === LEGACY_DEFAULT_ROOT_V_GAP || vGap === 16) ? DEFAULT_ROOT_V_GAP : vGap;
+        const normalized = (vGap === LEGACY_DEFAULT_ROOT_V_GAP || vGap === 16) ? DEFAULT_ROOT_V_GAP : vGap;
+        return Math.max(0, normalized);
     }
     return DEFAULT_ROOT_V_GAP;
 }

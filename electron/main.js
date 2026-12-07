@@ -343,25 +343,31 @@ ipcMain.on('open-url', (event, url) => {
 });
 ipcMain.handle('ping', async () => 'pong');
 
+function normalizeClipboardPlainText(value) {
+  return typeof value === 'string' ? value.replace(/\r\n/g, '\n').replace(/\r/g, '\n') : '';
+}
+
 ipcMain.handle('clipboard:writeMindNodes', async (event, { text, payload } = {}) => {
   if (typeof payload !== 'string' || !payload) return false;
   const plainText = typeof text === 'string' ? text : '';
   clipboard.writeText(plainText);
-  mindNodesClipboardText = plainText;
+  mindNodesClipboardText = normalizeClipboardPlainText(plainText);
   mindNodesClipboardPayload = payload;
   return true;
 });
 
 ipcMain.handle('clipboard:readMindNodes', async () => {
   if (!mindNodesClipboardPayload) return null;
-  if (clipboard.readText() !== mindNodesClipboardText) return null;
+  if (normalizeClipboardPlainText(clipboard.readText()) !== mindNodesClipboardText) return null;
   return mindNodesClipboardPayload;
 });
 
 ipcMain.handle('clipboard:readMindPastePayload', async (event, options = {}) => {
   const probeOnly = Boolean(options?.probeOnly);
   const text = clipboard.readText() || '';
-  const hasNodePayload = Boolean(mindNodesClipboardPayload && text === mindNodesClipboardText);
+  const hasNodePayload = Boolean(
+    mindNodesClipboardPayload && normalizeClipboardPlainText(text) === mindNodesClipboardText
+  );
   const image = clipboard.readImage();
   const hasImage = !image.isEmpty();
   if (probeOnly) {

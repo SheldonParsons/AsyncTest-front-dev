@@ -3573,6 +3573,10 @@ let pendingReuseParentIndex = false;
 let pendingForceFullEdgeRebuild = false;
 let pendingTrustExistingNodeMeasureCache = false;
 let pendingUseLayoutChangedNodeIds = false;
+let pendingForceFullSubtreeHeight = false;
+let pendingForceFullParentIndex = false;
+let pendingForceFullDescendantCounts = false;
+let pendingHasQueuedMutation = false;
 let deferredSelectionUiSyncAfterDrag = false;
 
 function markContentDirty() {
@@ -3764,16 +3768,31 @@ function updateParentIndexForTouchedParents(
   touchedParentIds: Iterable<string>
 ) {
   const nextIndex = new Map(previousIndex);
-  const uniqueParentIds = new Set<string>();
+  const visited = new Set<string>();
+  const queue: string[] = [];
   for (const parentId of touchedParentIds) {
-    if (parentId) uniqueParentIds.add(parentId);
+    if (parentId && !visited.has(parentId)) {
+      visited.add(parentId);
+      queue.push(parentId);
+    }
   }
-  uniqueParentIds.forEach((parentId) => {
+  while (queue.length) {
+    const parentId = queue.pop()!;
     const children = getStructuralChildIds(nodes?.[parentId]);
     children.forEach((childId: string, index: number) => {
-      if (typeof childId === 'string' && childId) nextIndex.set(childId, { parentId, index });
+      if (typeof childId !== 'string' || !childId) return;
+      const wasIndexed = nextIndex.has(childId);
+      nextIndex.set(childId, { parentId, index });
+      // Recursively index restored subtrees (e.g. Undo of Delete/Cut) whose grandchildren were removed from parentIndex.
+      if (!wasIndexed && !visited.has(childId)) {
+        const grandChildren = getStructuralChildIds(nodes?.[childId]);
+        if (grandChildren.length) {
+          visited.add(childId);
+          queue.push(childId);
+        }
+      }
     });
-  });
+  }
   return nextIndex;
 }
 
@@ -6980,6 +6999,7 @@ function dumpEditorTextDiagnostics(nodeId: string, reason: string) {
 let editingRelayoutRafId: number | null = null;
 let editingCaretFollowRafId: number | null = null;
 let editingLayoutSyncRafId: number | null = null;
+let editingLayoutMutatedSinceStart = false;
 let editingRelayoutCount = 0;
 let editingTextLayoutCache = new Map<string, ReturnType<typeof measureNodeTextLayout>>();
 
@@ -7021,6 +7041,7 @@ function scheduleEditingLayoutSync() {
       if (!isSameWorldRect(previousWorldBoxes.get(changedNodeId), nextRect)) changedNodeIds.push(changedNodeId);
     }
     if (changedNodeIds.length) {
+      editingLayoutMutatedSinceStart = true;
       spatialIndex.updateMany(nextWorldBoxes, changedNodeIds);
       const nodes = getMindNodes();
       const affectedParents = new Map<string, string>();
@@ -7038,6 +7059,7 @@ function scheduleEditingLayoutSync() {
         previousWorldBoxes,
         affectedParents: Array.from(affectedParents.entries()).map(([parentId, rootId]) => ({ parentId, rootId })),
       });
+      rebuildRelationCache(props.doc, nextWorldBoxes);
     }
     const nextNodeRect = nextWorldBoxes.get(nodeId);
     if (editingWidthPreview.value?.nodeId === nodeId && nextNodeRect) {
@@ -7356,9 +7378,15 @@ function commitEditingSession() {
     afterRichText,
   });
   if (isRichTextEqual(afterRichText, session.initialRichText)) {
+    const needsLayoutRevert = editingLayoutMutatedSinceStart;
+    editingLayoutMutatedSinceStart = false;
     stopEditingSession();
     setSingleSelected(session.nodeId);
-    requestRender();
+    if (needsLayoutRevert) {
+      void redrawAllInternal('editing-revert-nochange', { restoreViewport: false, forceFullEdgeRebuild: true });
+    } else {
+      requestRender();
+    }
     requestAnimationFrame(() => dumpCanvasTextDiagnostics(session.nodeId, 'commit-nochange-after-render'));
     return;
   }
@@ -7380,6 +7408,7 @@ function commitEditingSession() {
       }
     )
   );
+  editingLayoutMutatedSinceStart = false;
   stopEditingSession();
   requestAnimationFrame(() => dumpCanvasTextDiagnostics(session.nodeId, 'commit-after-render'));
 }
@@ -7387,9 +7416,15 @@ function commitEditingSession() {
 function cancelEditingSession() {
   const session = editingSession.value;
   if (!session) return;
+  const needsLayoutRevert = editingLayoutMutatedSinceStart;
+  editingLayoutMutatedSinceStart = false;
   stopEditingSession();
   setSingleSelected(session.nodeId);
-  requestRender();
+  if (needsLayoutRevert) {
+    void redrawAllInternal('editing-cancel-revert', { restoreViewport: false, forceFullEdgeRebuild: true });
+  } else {
+    requestRender();
+  }
 }
 
 function onLexicalEditorChange(state: SerializedLexicalEditorState) {
@@ -7467,11 +7502,15 @@ async function flushScheduledDocumentMutation() {
   const hiddenNodeIds = [...pendingHiddenNodeIds];
   const touchedParentIds = [...pendingTouchedParentIds];
   const rootAnchorSnapshots = [...pendingRootAnchorSnapshots];
-  const reuseDescendantCounts = pendingReuseDescendantCounts;
-  const reuseParentIndex = pendingReuseParentIndex;
+  const reuseDescendantCounts = !pendingForceFullDescendantCounts && pendingReuseDescendantCounts;
+  const reuseParentIndex = !pendingForceFullParentIndex && pendingReuseParentIndex;
   const forceFullEdgeRebuild = pendingForceFullEdgeRebuild;
   const trustExistingNodeMeasureCache = pendingTrustExistingNodeMeasureCache;
-  const useLayoutChangedNodeIds = pendingUseLayoutChangedNodeIds;
+  const useLayoutChangedNodeIds = !pendingForceFullEdgeRebuild && pendingUseLayoutChangedNodeIds;
+  const preserveSubtreeHeightCache = !pendingForceFullSubtreeHeight && layoutInvalidationNodeIds.length > 0;
+  const effectiveAddedNodeInfos = pendingForceFullParentIndex ? [] : addedNodeInfos;
+  const effectiveRemovedNodeIds = pendingForceFullParentIndex ? [] : removedNodeIds;
+  const effectiveTouchedParentIds = pendingForceFullParentIndex ? [] : touchedParentIds;
   pendingMutationEnsureVisibleNodeIds = new Set();
   pendingMutationResolvers = [];
   pendingMutationReason = 'mutation';
@@ -7488,6 +7527,10 @@ async function flushScheduledDocumentMutation() {
   pendingForceFullEdgeRebuild = false;
   pendingTrustExistingNodeMeasureCache = false;
   pendingUseLayoutChangedNodeIds = false;
+  pendingForceFullSubtreeHeight = false;
+  pendingForceFullParentIndex = false;
+  pendingForceFullDescendantCounts = false;
+  pendingHasQueuedMutation = false;
 
   try {
   const perfProbe = getActiveMindPerfProbe();
@@ -7508,12 +7551,12 @@ async function flushScheduledDocumentMutation() {
   editorDebugState.value.rebuildCountInLastCommand += 1;
   const metrics = await redrawAllInternal(reason, {
     restoreViewport: false,
-    preserveSubtreeHeightCache: layoutInvalidationNodeIds.length > 0,
-    invalidateSubtreeHeightNodeIds: layoutInvalidationNodeIds,
-    addedNodeInfos,
-    removedNodeIds,
+    preserveSubtreeHeightCache,
+    invalidateSubtreeHeightNodeIds: preserveSubtreeHeightCache ? layoutInvalidationNodeIds : [],
+    addedNodeInfos: effectiveAddedNodeInfos,
+    removedNodeIds: effectiveRemovedNodeIds,
     hiddenNodeIds,
-    touchedParentIds,
+    touchedParentIds: effectiveTouchedParentIds,
     rootAnchorSnapshots,
     reuseDescendantCounts,
     reuseParentIndex,
@@ -7661,11 +7704,46 @@ async function applyDocumentMutation(
     });
     pendingRootAnchorSnapshots = [...mergedByRootId.values()];
   }
-  pendingReuseDescendantCounts = pendingReuseDescendantCounts || !!options?.reuseDescendantCounts;
-  pendingReuseParentIndex = pendingReuseParentIndex || !!options?.reuseParentIndex;
+  // Conservative coalescing: if ANY queued mutation requires a full rebuild of a derived cache,
+  // disable incremental/reuse fast paths for the entire coalesced frame so full-rebuild commands
+  // (like Paste / Undo / BatchDeleteMixed) are never poisoned by another mutation's opt-in flags.
+  const hasScopedSubtreeInvalidation = Boolean(options?.invalidateSubtreeHeightNodeIds?.length);
+  const hasScopedParentIndex = Boolean(
+    options?.reuseParentIndex ||
+      options?.removedNodeIds?.length ||
+      options?.touchedParentIds?.length ||
+      options?.addedNodeInfo?.nodeId ||
+      options?.addedNodeInfos?.length
+  );
+  const hasScopedDescendantCounts = Boolean(
+    options?.reuseDescendantCounts || options?.addedNodeInfo?.nodeId || options?.addedNodeInfos?.length
+  );
+  const hasScopedEdgeRebuild = Boolean(
+    !options?.forceFullEdgeRebuild &&
+      (options?.useLayoutChangedNodeIds ||
+        options?.touchedParentIds?.length ||
+        options?.addedNodeInfo?.nodeId ||
+        options?.addedNodeInfos?.length)
+  );
+  if (!hasScopedSubtreeInvalidation) pendingForceFullSubtreeHeight = true;
+  if (!hasScopedParentIndex) pendingForceFullParentIndex = true;
+  if (!hasScopedDescendantCounts) pendingForceFullDescendantCounts = true;
+  if (!hasScopedEdgeRebuild) pendingForceFullEdgeRebuild = true;
+
+  if (!pendingHasQueuedMutation) {
+    pendingHasQueuedMutation = true;
+    pendingReuseDescendantCounts = !!options?.reuseDescendantCounts;
+    pendingReuseParentIndex = !!options?.reuseParentIndex;
+    pendingTrustExistingNodeMeasureCache = !!options?.trustExistingNodeMeasureCache;
+    pendingUseLayoutChangedNodeIds = !!options?.useLayoutChangedNodeIds;
+  } else {
+    pendingReuseDescendantCounts = pendingReuseDescendantCounts && !!options?.reuseDescendantCounts;
+    pendingReuseParentIndex = pendingReuseParentIndex && !!options?.reuseParentIndex;
+    pendingTrustExistingNodeMeasureCache =
+      pendingTrustExistingNodeMeasureCache && !!options?.trustExistingNodeMeasureCache;
+    pendingUseLayoutChangedNodeIds = pendingUseLayoutChangedNodeIds && !!options?.useLayoutChangedNodeIds;
+  }
   pendingForceFullEdgeRebuild = pendingForceFullEdgeRebuild || !!options?.forceFullEdgeRebuild;
-  pendingTrustExistingNodeMeasureCache = pendingTrustExistingNodeMeasureCache || !!options?.trustExistingNodeMeasureCache;
-  pendingUseLayoutChangedNodeIds = pendingUseLayoutChangedNodeIds || !!options?.useLayoutChangedNodeIds;
   noteMindPerfMutationQueued(reason, {
     ensureVisibleCount: options?.ensureVisibleNodeId ? 1 : options?.ensureVisibleNodeIds?.length ?? 0,
     invalidateCount: options?.invalidateSubtreeHeightNodeIds?.length ?? 0,
@@ -7897,10 +7975,7 @@ function createDeleteFreeRootCommand(targetNodeId: string): Command | null {
       restorePreviousSelection();
       void applyDocumentMutation('history:undo-delete-free-root', {
         ensureVisibleNodeId: targetNodeId,
-        reuseDescendantCounts: true,
-        reuseParentIndex: true,
-        trustExistingNodeMeasureCache: true,
-        useLayoutChangedNodeIds: true,
+        forceFullEdgeRebuild: true,
       });
     },
     redo: () => {
@@ -8194,10 +8269,7 @@ function createBatchDeleteFreeRootSelectionCommand(targetNodeIds: string[]): Com
     restorePreviousSelection();
     void applyDocumentMutation(reason, {
       ensureVisibleNodeIds: uniqueRootIds,
-      reuseDescendantCounts: true,
-      reuseParentIndex: true,
-      trustExistingNodeMeasureCache: true,
-      useLayoutChangedNodeIds: true,
+      forceFullEdgeRebuild: true,
     });
   };
 
@@ -9977,7 +10049,7 @@ function buildMoveCommand(dropTarget: DragDropTarget): {
         beforeChildrenByParent,
         afterChildrenByParent,
         touchedParentIds: [dropTarget.toParentId],
-        invalidateSubtreeHeightNodeIds: Array.from(new Set(collectAncestorNodeIds(dropTarget.toParentId))),
+        invalidateSubtreeHeightNodeIds: Array.from(new Set([freeRootId, ...collectAncestorNodeIds(dropTarget.toParentId)])),
         forceFullEdgeRebuild: true,
         previousSelection: snapshotSelection(),
         nextSelection: {
@@ -10160,8 +10232,12 @@ function buildMoveCommand(dropTarget: DragDropTarget): {
       beforeChildrenByParent,
       afterChildrenByParent,
       touchedParentIds: affectedParentIds,
-      invalidateSubtreeHeightNodeIds,
-      forceFullEdgeRebuild: previousMovingRootEntries.length > 0,
+      invalidateSubtreeHeightNodeIds: Array.from(new Set([...invalidateSubtreeHeightNodeIds, ...movingRootIds])),
+      forceFullEdgeRebuild:
+        previousMovingRootEntries.length > 0 ||
+        sourceInfos.some(
+          (info) => resolveRootNodeId(info.fromParentId) !== resolveRootNodeId(dropTarget.toParentId)
+        ),
       previousSelection: snapshotSelection(),
       nextSelection: {
         ids: movingRootIds,
@@ -11099,9 +11175,11 @@ function createAddSummariesCommand(candidates: SummaryCreationCandidate[]): Comm
       setSelection(createdSummaryNodeIds, createdSummaryNodeIds[0] ?? null, { suppressFocus: true });
     }
     void applyDocumentMutation(reason, {
-      ensureVisibleNodeIds: createdSummaryNodeIds,
+      ensureVisibleNodeIds: options.restoreSelection ? previousSelection.ids : createdSummaryNodeIds,
       touchedParentIds: parentIds,
+      removedNodeIds: options.restoreSelection ? createdSummaryNodeIds : undefined,
       invalidateSubtreeHeightNodeIds: invalidateNodeIds,
+      forceFullEdgeRebuild: true,
     });
   };
 
@@ -11474,10 +11552,17 @@ function onWindowCopy(event: ClipboardEvent) {
   if (clipboardState.type === 'empty') return;
   const systemClipboardText = getNodeClipboardSystemText(clipboardState);
   lastCopiedNodeClipboardPlainText = systemClipboardText || null;
+  const serializedPayload = serializeNodeClipboardPayload(clipboardState);
   event.preventDefault();
   event.stopPropagation();
-  event.clipboardData?.setData(NODE_CLIPBOARD_MIME, serializeNodeClipboardPayload(clipboardState));
+  event.clipboardData?.setData(NODE_CLIPBOARD_MIME, serializedPayload);
   event.clipboardData?.setData('text/plain', systemClipboardText);
+  if (window.electronAPI?.mindClipboard?.writeNodeClipboard) {
+    void window.electronAPI.mindClipboard.writeNodeClipboard({
+      text: systemClipboardText,
+      payload: serializedPayload,
+    });
+  }
 }
 
 function createDeleteCommand(targetNodeId: string): Command | null {
@@ -11835,7 +11920,9 @@ function createBatchAddParentSelectionCommand(targetInfosInput: SelectionTargetI
   const newParentIds = groups.map((group) => group.newParentId);
   const touchedParentIds = Array.from(new Set(groups.flatMap((group) => [group.parentId, group.newParentId]).filter(Boolean)));
   const invalidateSubtreeHeightNodeIds = Array.from(
-    new Set(groups.flatMap((group) => [group.newParentId, ...collectAncestorNodeIds(group.parentId)]).filter(Boolean))
+    new Set(
+      groups.flatMap((group) => [group.newParentId, ...group.childIds, ...collectAncestorNodeIds(group.parentId)]).filter(Boolean)
+    )
   );
   if (shouldProfileAddParent) {
     noteMindPerfStep('prepare-incremental-mutation-options', {
@@ -12203,6 +12290,9 @@ function createCutCommand(targetNodeId: string): Command | null {
   const deleteCommand = createDeleteCommand(targetNodeId);
   if (!deleteCommand) return null;
 
+  const clipboardPayload = createClipboardStateFromSnapshots([snapshot], [targetNodeId]);
+  if (clipboardPayload.type === 'empty') return null;
+
   return createCutSubtreeCommand(
     {
       setClipboard: setInternalClipboard,
@@ -12211,14 +12301,7 @@ function createCutCommand(targetNodeId: string): Command | null {
     {
       targetNodeId,
       subtreeSize: snapshot.nodeCount,
-      clipboardPayload: {
-        type: 'single-subtree',
-        itemCount: 1,
-        totalNodeCount: snapshot.nodeCount,
-        items: [snapshot],
-        sourceNodeIds: [targetNodeId],
-        createdAt: Date.now(),
-      },
+      clipboardPayload,
       deleteCommand,
     }
   );
@@ -12791,7 +12874,9 @@ async function redrawAllInternal(
   let nextWorldBoxes = buildWorldBoxes(props.doc, layoutLocal);
   worldBoxes.value = nextWorldBoxes;
   let worldBoxesBuildMs = performance.now() - worldBoxesStartedAt;
+  let didRunAnchorPass = false;
   if (options.rootAnchorSnapshots?.length && restoreRootBodyAnchors(options.rootAnchorSnapshots, nextWorldBoxes)) {
+    didRunAnchorPass = true;
     const anchorLayoutStartedAt = performance.now();
     rebuildLayout({
       preserveSubtreeHeightCache: options.preserveSubtreeHeightCache,
@@ -12800,8 +12885,15 @@ async function redrawAllInternal(
     });
     layoutRebuildMs += performance.now() - anchorLayoutStartedAt;
     layoutPerfMetrics = getLastLayoutPerfMetrics();
-    layoutTranslationOps = getLastLayoutTranslationOps();
-    layoutChangedNodeIds = options.useLayoutChangedNodeIds ? getLastLayoutChangedNodeIds() : [];
+    // Pass-2 layoutTranslationOps only reflect State 1 -> State 2, not State 0 -> State 2.
+    layoutTranslationOps = [];
+    if (options.useLayoutChangedNodeIds) {
+      const mergedChanged = new Set(layoutChangedNodeIds);
+      getLastLayoutChangedNodeIds().forEach((id) => mergedChanged.add(id));
+      layoutChangedNodeIds = Array.from(mergedChanged);
+    } else {
+      layoutChangedNodeIds = [];
+    }
     const anchorWorldBoxesStartedAt = performance.now();
     nextWorldBoxes = buildWorldBoxes(props.doc, layoutLocal);
     worldBoxes.value = nextWorldBoxes;
@@ -12871,6 +12963,7 @@ async function redrawAllInternal(
   let edgeAffectedParentCount = 0;
   let edgeTranslatedParentCount = 0;
   if (
+    !didRunAnchorPass &&
     (changedNodeIds.length || options.touchedParentIds?.length) &&
     !options.removedNodeIds?.length &&
     !options.hiddenNodeIds?.length &&
@@ -14359,7 +14452,21 @@ async function onWindowPaste(event: ClipboardEvent) {
   const imageItem = items.find((item) => item.type.startsWith('image/'));
   const plainText = clipboardData?.getData('text/plain') ?? '';
   const electronNodeState = clipboardEventNodeState || imageItem ? null : await readElectronNodeClipboardPayload();
-  const nodeClipboardState = clipboardEventNodeState ?? electronNodeState;
+  const normalizedPlainText = plainText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const internalState = getInternalClipboard();
+  const internalFallbackState =
+    !clipboardEventNodeState &&
+    !electronNodeState &&
+    !imageItem &&
+    internalState.type !== 'empty' &&
+    normalizedPlainText.length > 0 &&
+    normalizedPlainText ===
+      (lastCopiedNodeClipboardPlainText ?? getNodeClipboardSystemText(internalState))
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n')
+      ? internalState
+      : null;
+  const nodeClipboardState = clipboardEventNodeState ?? electronNodeState ?? internalFallbackState;
   if (nodeClipboardState && pasteTargetNodeIds.length && !editingTextActive) {
     event.preventDefault();
     event.stopPropagation();
@@ -15705,7 +15812,9 @@ function mcpMoveNode(nodeId: string, newParentId: string, index?: number) {
     { getNodes: getMindNodes, setSelection, applyMutation: summaryChange.applyMutation },
     {
       movingRootIds: [nodeId], beforeChildrenByParent: beforeChildren, afterChildrenByParent: afterChildren,
-      touchedParentIds: parentIds, invalidateSubtreeHeightNodeIds: parentIds, forceFullEdgeRebuild: true,
+      touchedParentIds: parentIds,
+      invalidateSubtreeHeightNodeIds: Array.from(new Set(parentIds.flatMap((id) => collectAncestorNodeIds(id)))),
+      forceFullEdgeRebuild: true,
       previousSelection: snapshotSelection(), nextSelection: { ids: [nodeId], primaryId: nodeId },
       applyDoState: currentNodes => { currentNodes[nodeId].parentId = newParentId; summaryChange.apply(); },
       applyUndoState: currentNodes => {
@@ -15731,6 +15840,19 @@ function mcpCopySubtree(nodeId: string, newParentId: string, index?: number) {
       cloned.id = idMap[sourceId];
       cloned.parentId = sourceId === nodeId ? newParentId : idMap[cloned.parentId] ?? cloned.parentId;
       cloned.children = Array.isArray(cloned.children) ? cloned.children.map((childId: string) => idMap[childId]).filter(Boolean) : [];
+      if (Array.isArray(cloned.summaries) && cloned.summaries.length) {
+        cloned.summaries = cloned.summaries
+          .map((summary: any, summaryIndex: number) => {
+            const mappedSummaryNodeId = idMap[summary?.summaryNodeId];
+            if (!mappedSummaryNodeId) return null;
+            return {
+              ...summary,
+              id: `sum_${createNodeId()}_${summaryIndex}`,
+              summaryNodeId: mappedSummaryNodeId,
+            };
+          })
+          .filter(Boolean);
+      }
       return [idMap[sourceId], cloned];
     })
   );

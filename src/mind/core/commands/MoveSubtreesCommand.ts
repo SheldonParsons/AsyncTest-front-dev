@@ -69,8 +69,8 @@ export function createMoveSubtreesCommand(
         invalidateSubtreeHeightNodeIds,
         touchedParentIds,
         forceFullEdgeRebuild,
-        reuseDescendantCounts: true,
-        trustExistingNodeMeasureCache: true,
+        reuseDescendantCounts: false,
+        trustExistingNodeMeasureCache: false,
         useLayoutChangedNodeIds: true,
       });
     },
@@ -85,8 +85,8 @@ export function createMoveSubtreesCommand(
         invalidateSubtreeHeightNodeIds,
         touchedParentIds,
         forceFullEdgeRebuild,
-        reuseDescendantCounts: true,
-        trustExistingNodeMeasureCache: true,
+        reuseDescendantCounts: false,
+        trustExistingNodeMeasureCache: false,
         useLayoutChangedNodeIds: true,
       });
     },
@@ -101,8 +101,8 @@ export function createMoveSubtreesCommand(
         invalidateSubtreeHeightNodeIds,
         touchedParentIds,
         forceFullEdgeRebuild,
-        reuseDescendantCounts: true,
-        trustExistingNodeMeasureCache: true,
+        reuseDescendantCounts: false,
+        trustExistingNodeMeasureCache: false,
         useLayoutChangedNodeIds: true,
       });
     },

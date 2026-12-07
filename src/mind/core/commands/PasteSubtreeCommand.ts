@@ -37,10 +37,17 @@ export function createPasteSubtreeCommand(
     context.createNodeId
   );
   const newSelectionId = pastedSnapshotWithNewIds.rootId;
+  let previousTargetCollapsed: boolean | undefined;
 
   function insertIntoParent(nodes: MindNodes) {
     const parent = nodes[targetParentId];
     if (!parent) return;
+    if (previousTargetCollapsed === undefined) {
+      previousTargetCollapsed = Boolean(parent.collapsed);
+    }
+    if (parent.collapsed) {
+      parent.collapsed = false;
+    }
     parent.children = Array.isArray(parent.children) ? parent.children : [];
     if (!parent.children.includes(newSelectionId)) {
       parent.children.splice(Math.min(insertIndex, parent.children.length), 0, newSelectionId);
@@ -53,6 +60,9 @@ export function createPasteSubtreeCommand(
     parent.children = Array.isArray(parent.children) ? parent.children : [];
     const actualIndex = parent.children.indexOf(newSelectionId);
     if (actualIndex >= 0) parent.children.splice(actualIndex, 1);
+    if (previousTargetCollapsed) {
+      parent.collapsed = true;
+    }
   }
 
   return {

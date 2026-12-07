@@ -25,6 +25,7 @@ export function createBatchAddChildCommand(
   options: BatchAddChildCommandOptions
 ): Command {
   const { parentIds, newNodeIds, previousSelection } = options;
+  const previousCollapsedByParent = new Map<string, boolean>();
 
   return {
     name: 'BatchAddChildCommand',
@@ -34,6 +35,10 @@ export function createBatchAddChildCommand(
       parentIds.forEach((parentId, index) => {
         const parent = nodes[parentId];
         if (!parent) return;
+        if (!previousCollapsedByParent.has(parentId)) {
+          previousCollapsedByParent.set(parentId, Boolean(parent.collapsed));
+        }
+        if (parent.collapsed) parent.collapsed = false;
         parent.children = Array.isArray(parent.children) ? parent.children : [];
         const newNodeId = newNodeIds[index];
         if (!nodes[newNodeId]) nodes[newNodeId] = context.createNodeRecord(newNodeId);
@@ -55,6 +60,9 @@ export function createBatchAddChildCommand(
         const childIndex = parent.children.indexOf(newNodeId);
         if (childIndex >= 0) parent.children.splice(childIndex, 1);
         delete nodes[newNodeId];
+        if (previousCollapsedByParent.get(parentId)) {
+          parent.collapsed = true;
+        }
       });
       context.setSelection(previousSelection.ids, previousSelection.primaryId);
       void context.applyMutation('history:undo-batch-add-child', {
@@ -67,6 +75,7 @@ export function createBatchAddChildCommand(
       parentIds.forEach((parentId, index) => {
         const parent = nodes[parentId];
         if (!parent) return;
+        if (parent.collapsed) parent.collapsed = false;
         parent.children = Array.isArray(parent.children) ? parent.children : [];
         const newNodeId = newNodeIds[index];
         if (!nodes[newNodeId]) nodes[newNodeId] = context.createNodeRecord(newNodeId);
