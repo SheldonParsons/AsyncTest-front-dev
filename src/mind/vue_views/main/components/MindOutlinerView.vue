@@ -1,5 +1,5 @@
 <template>
-  <div class="mind-outliner" :class="{ 'is-dark': isDark }" @pointerdown.stop>
+  <div class="mind-outliner" :class="{ 'is-dark': isDark }" data-mind-scroll-overlay @pointerdown.stop @wheel.stop>
     <div class="mind-outliner__toolbar">
       <div class="mind-outliner__toolbar-left">
         <span class="mind-outliner__badge">

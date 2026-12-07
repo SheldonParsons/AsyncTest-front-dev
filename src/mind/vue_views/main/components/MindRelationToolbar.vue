@@ -2,10 +2,12 @@
   <div
     v-if="visible"
     class="mind-relation-toolbar"
+    data-mind-scroll-overlay
     :style="toolbarStyle"
     @pointerdown.stop
     @mousedown.stop
     @click.stop
+    @wheel.stop
   >
     <div class="mind-relation-toolbar__label-row">
       <input

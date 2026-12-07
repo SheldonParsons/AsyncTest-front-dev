@@ -103,6 +103,10 @@ export function useInteraction(
   }
 
   function onWheel(event: WheelEvent) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest?.('[data-mind-scroll-overlay]')) {
+      return;
+    }
     event.preventDefault();
 
     const deltaX = normalizeWheelDelta(event.deltaX, event.deltaMode);
