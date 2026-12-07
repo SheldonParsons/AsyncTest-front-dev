@@ -10,6 +10,9 @@ import { buildBranchSubtreeDoc } from './exportPreview';
 import { boxToRect, type WorldRect } from './geom/rect';
 import { getNodeImageWorldRect } from './imageInteraction';
 import { getNodeAccessoryRects } from './nodeAccessories';
+import { collectMindBoundaryRects } from './nodeBoundaries';
+import { resolveBoundaryFillForTheme } from '@/mind/core/boundaryMeta';
+import { layoutNodeLabelPills } from './nodeLabels';
 import {
   getNodeBodyWorldRect,
   getNodeMarkerRowStartX,
@@ -120,6 +123,8 @@ export async function exportMindSvg(
   const { relationGeoms, rebuildRelationCache } = useRelations();
   rebuildRelationCache(targetDoc, worldBoxes);
 
+  const boundaryItems = collectMindBoundaryRects(activeNodes, worldBoxes);
+
   // Compute full bounding box
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
@@ -138,6 +143,10 @@ export async function exportMindSvg(
   }
   for (const geom of parentEdgeGeoms.value) includeRect(geom.bbox);
   for (const rel of relationGeoms.value.values()) includeRect(rel.bbox);
+  for (const b of boundaryItems) {
+    includeRect(b.rect);
+    includeRect(b.titlePillRect);
+  }
 
   if (!Number.isFinite(minX)) return null;
 
@@ -170,6 +179,36 @@ export async function exportMindSvg(
   );
   parts.push(`<rect x="0" y="0" width="${width}" height="${height}" fill="${escapeXml(background)}" />`);
   parts.push(`<g transform="translate(${fmt(tx)}, ${fmt(ty)})">`);
+
+  // 0. Boundaries (behind edges & nodes)
+  if (boundaryItems.length) {
+    parts.push(`<g class="mind-boundaries">`);
+    for (const item of boundaryItems) {
+      const { boundary, rect } = item;
+      const bw = Math.max(1, rect.x2 - rect.x1);
+      const bh = Math.max(1, rect.y2 - rect.y1);
+      const strokeColor = boundary.strokeColor || '#3b82f6';
+      const fillColor = resolveBoundaryFillForTheme(boundary, theme.isDark);
+      const dashAttr = boundary.borderStyle === 'solid' ? '' : ' stroke-dasharray="7 5"';
+      parts.push(
+        `<rect x="${fmt(rect.x1)}" y="${fmt(rect.y1)}" width="${fmt(bw)}" height="${fmt(bh)}" rx="14" fill="${escapeXml(fillColor)}" stroke="${escapeXml(strokeColor)}" stroke-width="1.6"${dashAttr} />`
+      );
+      if (boundary.title?.trim()) {
+        const t = boundary.title.trim();
+        measureCtx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
+        const pillW = Math.max(36, Math.ceil(measureCtx.measureText(t).width) + 16);
+        const px = rect.x1 + 12;
+        const py = rect.y1 - 10;
+        parts.push(
+          `<rect x="${fmt(px)}" y="${fmt(py)}" width="${fmt(pillW)}" height="20" rx="10" fill="${escapeXml(strokeColor)}" />`
+        );
+        parts.push(
+          `<text x="${fmt(px + pillW / 2)}" y="${fmt(py + 13.5)}" text-anchor="middle" font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif' font-size="11" font-weight="600" fill="#ffffff">${escapeXml(t)}</text>`
+        );
+      }
+    }
+    parts.push(`</g>`);
+  }
 
   // 1. Branch edges
   parts.push(`<g class="mind-edges" stroke-linecap="round" stroke-linejoin="round">`);
@@ -383,6 +422,17 @@ export async function exportMindSvg(
             `</a>`
         );
       }
+    }
+
+    // Free-text Label capsules below bodyRect
+    const labelPills = layoutNodeLabelPills(measureCtx, node, bodyRect, theme.isDark);
+    for (const pill of labelPills) {
+      parts.push(
+        `<rect x="${fmt(pill.x)}" y="${fmt(pill.y)}" width="${fmt(pill.w)}" height="${fmt(pill.h)}" rx="${fmt(pill.h / 2)}" fill="${escapeXml(pill.colors.bg)}" stroke="${escapeXml(pill.colors.border)}" stroke-width="1" />`
+      );
+      parts.push(
+        `<text x="${fmt(pill.x + pill.w / 2)}" y="${fmt(pill.y + pill.h / 2 + 3.8)}" text-anchor="middle" font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif' font-size="11" font-weight="500" fill="${escapeXml(pill.colors.text)}">${escapeXml(pill.label)}</text>`
+      );
     }
 
     // Secrecy pill on root if set

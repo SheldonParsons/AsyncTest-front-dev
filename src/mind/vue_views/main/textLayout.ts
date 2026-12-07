@@ -5,6 +5,7 @@ import { getDomTextBaselineMetrics } from '@/mind/core/text/domTextCalibration';
 import { buildDefaultNodeTextStyle } from './nodeStyles';
 import { measureNodeMarkerRow } from './nodeMarkers';
 import { measureNodeAccessories } from './nodeAccessories';
+import { getNodeLabelBandHeight, measureNodeLabelRowWidth } from './nodeLabels';
 import {
   measureNodeTextPlain,
   NODE_H_HARD_MAX,
@@ -633,8 +634,12 @@ export function measureNodeVisualLayout(
   }
 
   const minNodeWidth = getNodeMinimumWidth(node, richText, image, styleContext);
+  const labelRowWidth = measureNodeLabelRowWidth(ctx, node);
   const width = clamp(
-    Math.max(textLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + markerIW + accessoryIW,
+    Math.max(
+      Math.max(textLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + markerIW + accessoryIW,
+      labelRowWidth
+    ),
     minNodeWidth,
     NODE_W_HARD_MAX
   );
@@ -647,7 +652,8 @@ export function measureNodeVisualLayout(
       baseStyle.lineHeightPx + NODE_PADDING_Y,
       NODE_H_HARD_MAX
     );
-  const height = bodyHeight;
+  const labelBandHeight = getNodeLabelBandHeight(node);
+  const height = bodyHeight + labelBandHeight;
   return {
     textLayout,
     image,

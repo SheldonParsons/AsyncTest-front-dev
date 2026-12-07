@@ -19,6 +19,8 @@ import { getMindNodeDefaultVisualStyle } from '../nodeStyles';
 import { getMindCanvasTheme, resolveMindEdgeStyle } from '../colorSchemes';
 import { drawRootSecrecyBadge } from '../rootSecrecyBadge';
 import { drawNodeAccessories, type NodeAccessoryKind } from '../nodeAccessories';
+import { collectMindBoundaryRects, drawMindBoundaries } from '../nodeBoundaries';
+import { drawNodeLabels } from '../nodeLabels';
 import { getCollapsedNodeRightExtensionPx, type CollapseTagInfo } from '../collapseTags';
 import {
   getNodeBodyWorldRect,
@@ -1042,7 +1044,9 @@ export function useDraw(
   }>,
   cameraInteractionPreview?: Ref<{ kind: 'zoom' } | null>,
   hoveredAccessory?: Ref<{ nodeId: string; kind: NodeAccessoryKind } | null>,
-  drillRootId?: Ref<string | null>
+  drillRootId?: Ref<string | null>,
+  selectedBoundaryId?: Ref<string | null>,
+  hoverBoundaryId?: Ref<string | null>
 ) {
   const drawStats = ref<DrawStats>({
     worldViewportRect: null,
@@ -2123,6 +2127,7 @@ export function useDraw(
       drawNodeMarkers(targetCtx, node, bodyRect, getLoadedNodeImage, markerHoverIdx >= 0 ? markerHoverIdx : undefined);
       const hAcc = hoveredAccessory?.value;
       drawNodeAccessories(targetCtx, node, bodyRect, hAcc && hAcc.nodeId === id ? hAcc.kind : null);
+      drawNodeLabels(targetCtx, node, bodyRect, canvasTheme.isDark);
       drawRootSecrecyBadgeIfNeeded(targetCtx, rootNodeIds, id, node, bodyRect);
       targetCtx.restore();
     }
@@ -2321,6 +2326,15 @@ export function useDraw(
 
       targetCtx.save();
       targetCtx.setTransform(cam.scale * dpr, 0, 0, cam.scale * dpr, (cam.tx + offsetX) * dpr, (cam.ty + offsetY) * dpr);
+      const resolvedBoundaries = collectMindBoundaryRects(nodes, nodeWorldBoxes);
+      if (resolvedBoundaries.length) {
+        drawMindBoundaries(targetCtx, resolvedBoundaries, {
+          isDark: canvasTheme.isDark,
+          selectedBoundaryId: selectedBoundaryId?.value ?? null,
+          hoverBoundaryId: hoverBoundaryId?.value ?? null,
+          scale: cam.scale,
+        });
+      }
       for (const { geom, branchEntries, colorSourceChildId } of renderVisibleEdgeGroups) {
         drawVisibleEdgeGroup(targetCtx, { geom, branchEntries, colorSourceChildId });
       }
@@ -2384,6 +2398,8 @@ export function useDraw(
         canvasTheme.canvasBg,
         resolveMindEdgeStyle(props.doc),
         drillRootId?.value ?? '',
+        selectedBoundaryId?.value ?? '',
+        hoverBoundaryId?.value ?? '',
         roughStyle.themeSignature,
         dragBaseSignature,
       ].join('|');

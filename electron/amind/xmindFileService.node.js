@@ -763,7 +763,7 @@ function buildBoardFromSheet(sheet, boardIndex, resourceBytesMap, warnings) {
         applyXmindMarkersToNode(topic, node);
         node.image = createNodeImageFromXmindTopic(topic, resourceBytesMap);
         const retained = {};
-        const mappedKeys = new Set(['id', 'title', 'class', 'children', 'summaries', 'markers', 'markerRefs', 'image', 'branch', 'attributedTitle', 'href']);
+        const mappedKeys = new Set(['id', 'title', 'class', 'children', 'summaries', 'markers', 'markerRefs', 'image', 'branch', 'attributedTitle', 'href', 'labels', 'boundaries']);
         for (const [key, value] of Object.entries(topic)) {
             if (!mappedKeys.has(key) && value != null) retained[key] = cloneJson(value);
             if (!mappedKeys.has(key) && !['style', 'labels', 'href', 'numbering', 'boundaries', 'structureClass', 'extensions', 'customWidth', 'notes', 'position'].includes(key)) {
@@ -784,10 +784,56 @@ function buildBoardFromSheet(sheet, boardIndex, resourceBytesMap, warnings) {
         if (extension?.metadata) node.metadata = cloneJson(extension.metadata);
         if (extension?.style) node.style = cloneJson(extension.style);
         if (Array.isArray(extension?.markers)) node.markers = [...new Set([...(node.markers || []), ...extension.markers])];
+        if (Array.isArray(topic.labels) && topic.labels.length) {
+            const rawLabels = topic.labels
+                .filter((label) => typeof label === 'string' && label.trim() && label !== extension?.secrecyLabel)
+                .map((label) => label.trim());
+            const uniqueLabels = [...new Set(rawLabels)];
+            if (uniqueLabels.length) node.labels = uniqueLabels;
+        }
+        if (Array.isArray(topic.boundaries) && topic.boundaries.length) {
+            const parsedBoundaries = [];
+            for (const item of topic.boundaries) {
+                if (!item || typeof item !== 'object') continue;
+                const bId = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : randomUUID();
+                const rangeStr = typeof item.range === 'string' ? item.range.trim() : '';
+                let scope = 'range';
+                let startIndex = -1;
+                let endIndex = -1;
+                if (rangeStr === 'master') {
+                    scope = 'self';
+                } else {
+                    const m = /^\(\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(rangeStr);
+                    if (!m) continue;
+                    startIndex = Math.min(Number(m[1]), Number(m[2]));
+                    endIndex = Math.max(Number(m[1]), Number(m[2]));
+                }
+                const props = item.style?.properties || {};
+                const strokeColor = typeof props['line-color'] === 'string' && props['line-color'].trim()
+                    ? props['line-color'].trim()
+                    : '#3b82f6';
+                const fillColor = typeof props['svg:fill'] === 'string' && props['svg:fill'].trim()
+                    ? props['svg:fill'].trim()
+                    : 'rgba(59, 130, 246, 0.07)';
+                const borderStyle = props['line-pattern'] === 'solid' ? 'solid' : 'dashed';
+                const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : undefined;
+                parsedBoundaries.push({
+                    id: bId,
+                    scope,
+                    startIndex,
+                    endIndex,
+                    ...(title ? { title } : {}),
+                    strokeColor,
+                    fillColor,
+                    borderStyle,
+                });
+            }
+            if (parsedBoundaries.length) node.boundaries = parsedBoundaries;
+        }
         if (extension?.secrecyLabel && Array.isArray(retained.labels)) retained.labels = retained.labels.filter((label) => label !== extension.secrecyLabel);
         const unknownMarkers = (topic.markers || topic.markerRefs || []).filter((item) => item.markerId && !mapXmindMarkerIdToAmind(item.markerId));
         node.xmindMeta = { ...node.xmindMeta, retained, unknownMarkers };
-        for (const key of ['labels', 'href', 'numbering', 'boundaries']) {
+        for (const key of ['href', 'numbering']) {
             if (retained[key]?.length || retained[key] && !Array.isArray(retained[key])) warn(warnings, 'XMIND_METADATA_RETAINED', `XMind 的 ${key} 已保留在文件中，AsyncTest 暂不提供等价显示或编辑。`, { nodeId: node.id, field: key });
         }
         if (topic.style || topic.structureClass || topic.customWidth) warn(warnings, 'XMIND_LAYOUT_ADAPTED', '样式和布局使用 AsyncTest 的显示方式，原 XMind 设置保留供再次导出。', { nodeId: node.id });
@@ -1166,11 +1212,38 @@ function buildTopicFromNode(nodes, nodeId, fallbackTitle = '主题', resourceEnt
     const extension = {};
     if (node?.metadata) extension.metadata = cloneJson(node.metadata);
     if (node?.style) extension.style = cloneJson(node.style);
+    const nodeLabels = Array.isArray(node?.labels)
+        ? node.labels.filter((l) => typeof l === 'string' && l.trim()).map((l) => l.trim())
+        : [];
     const secrecyLabel = formatSecrecyLabel(node?.secrecy);
+    const mergedLabels = [...new Set([...(Array.isArray(topic.labels) ? topic.labels : []), ...nodeLabels, ...(secrecyLabel ? [secrecyLabel] : [])])];
+    if (mergedLabels.length) {
+        topic.labels = mergedLabels;
+    } else {
+        delete topic.labels;
+    }
     if (secrecyLabel) {
         extension.secrecy = cloneJson(node.secrecy);
         extension.secrecyLabel = secrecyLabel;
-        topic.labels = [...new Set([...(Array.isArray(topic.labels) ? topic.labels : []), secrecyLabel])];
+    }
+    if (Array.isArray(node?.boundaries) && node.boundaries.length) {
+        topic.boundaries = node.boundaries
+            .filter((b) => b && typeof b === 'object')
+            .map((b) => ({
+                id: typeof b.id === 'string' && b.id.trim() ? b.id.trim() : randomUUID(),
+                ...(typeof b.title === 'string' && b.title.trim() ? { title: b.title.trim() } : {}),
+                range: b.scope === 'self' ? 'master' : `(${Math.max(0, Number(b.startIndex) || 0)},${Math.max(0, Number(b.endIndex) || 0)})`,
+                style: {
+                    id: randomUUID(),
+                    properties: {
+                        'svg:fill': b.fillColor || 'rgba(59, 130, 246, 0.07)',
+                        'line-color': b.strokeColor || '#3b82f6',
+                        'line-pattern': b.borderStyle === 'solid' ? 'solid' : 'dash',
+                    },
+                },
+            }));
+    } else if (!node?.xmindMeta?.retained?.boundaries) {
+        delete topic.boundaries;
     }
     const unmappedMarkers = (node?.markers || []).filter((key) => !mapAmindMarkerKeyToXmind(key));
     if (unmappedMarkers.length) extension.markers = unmappedMarkers;
@@ -1665,7 +1738,7 @@ export function convertAmindDocToXmindWorkbook(doc, { warnings = [], ignoreUnrea
             if ((node.markers || []).some((key) => !mapAmindMarkerKeyToXmind(key))) warn(warnings, 'AMIND_MARKER_EXTENSION', '部分标记在 XMind 中没有对应图标，已保存在扩展中供回转。', { boardId, nodeId: id });
             if (node.images?.length) throw new Error(`Unsupported multiple/legacy images on node ${id}; conversion stopped to avoid losing images`);
             for (const key of Object.keys(node)) {
-                if (!['id', 'text', 'title', 'textPlain', 'richText', 'textLexical', 'children', 'images', 'image', 'note', 'notes', 'remark', 'markers', 'collapsed', 'secrecy', 'nodeKind', 'summaries', 'style', 'metadata', 'xmindMeta'].includes(key)) warn(warnings, 'AMIND_FIELD_UNMAPPED', `节点字段 ${key} 暂不转换。`, { boardId, nodeId: id, field: key });
+                if (!['id', 'text', 'title', 'textPlain', 'richText', 'textLexical', 'children', 'images', 'image', 'note', 'notes', 'remark', 'href', 'labels', 'boundaries', 'markers', 'collapsed', 'secrecy', 'nodeKind', 'summaries', 'style', 'metadata', 'xmindMeta'].includes(key)) warn(warnings, 'AMIND_FIELD_UNMAPPED', `节点字段 ${key} 暂不转换。`, { boardId, nodeId: id, field: key });
             }
         };
         board.roots.forEach((root) => visit(root.rootId));

@@ -75,6 +75,7 @@ const shortcutGroups = computed(() => [
       { label: '同级节点上移 / 下移', keys: [alt.value, '↑ / ↓'] },
       { label: '进入编辑 / 节点内换行', keys: ['Space', '/', shift.value, 'Enter'] },
       { label: '添加 / 编辑超链接', keys: [mod.value, 'K'] },
+      { label: '管理自由标签', keys: [mod.value, 'L'] },
       { label: '删除选中节点', keys: ['Delete'] },
     ],
   },

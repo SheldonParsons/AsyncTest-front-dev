@@ -55,6 +55,8 @@ export type MindNodeLike = {
   image?: MindNodeImage;
   images?: unknown[];
   markers?: string[];
+  labels?: string[];
+  boundaries?: unknown[];
   note?: string | null;
   notes?: string | null;
   remark?: string | null;
@@ -230,6 +232,65 @@ export function setNodeHref(node: MindNodeLike | null | undefined, href: string 
   if (node.xmindMeta?.retained && 'href' in node.xmindMeta.retained) {
     delete node.xmindMeta.retained.href;
   }
+}
+
+export const MAX_NODE_LABELS = 20;
+export const MAX_NODE_LABEL_LENGTH = 40;
+
+export function normalizeNodeLabels(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().slice(0, MAX_NODE_LABEL_LENGTH);
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (result.length >= MAX_NODE_LABELS) break;
+  }
+  return result;
+}
+
+export function getNodeLabels(node: MindNodeLike | null | undefined): string[] {
+  if (!node) return [];
+  if (Array.isArray(node.labels)) return normalizeNodeLabels(node.labels);
+  const retained = node.xmindMeta?.retained?.labels;
+  if (Array.isArray(retained)) return normalizeNodeLabels(retained);
+  return [];
+}
+
+export function hasNodeLabels(node: MindNodeLike | null | undefined): boolean {
+  return getNodeLabels(node).length > 0;
+}
+
+export function setNodeLabels(node: MindNodeLike | null | undefined, labels: string[] | null | undefined) {
+  if (!node) return;
+  const normalized = normalizeNodeLabels(labels ?? []);
+  if (!normalized.length) {
+    delete node.labels;
+  } else {
+    node.labels = normalized;
+  }
+  if (node.xmindMeta?.retained && 'labels' in node.xmindMeta.retained) {
+    delete node.xmindMeta.retained.labels;
+  }
+}
+
+export function addNodeLabel(node: MindNodeLike | null | undefined, label: string) {
+  if (!node) return;
+  const trimmed = label.trim().slice(0, MAX_NODE_LABEL_LENGTH);
+  if (!trimmed) return;
+  setNodeLabels(node, [...getNodeLabels(node), trimmed]);
+}
+
+export function removeNodeLabel(node: MindNodeLike | null | undefined, label: string) {
+  if (!node) return;
+  const target = label.trim();
+  setNodeLabels(
+    node,
+    getNodeLabels(node).filter((item) => item !== target)
+  );
 }
 
 export function getNodeRichText(node: MindNodeLike | null | undefined): RichTextDocument {

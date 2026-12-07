@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  addMindDocNodeLabel,
   addMindDocNodeMarker,
   cloneJson,
   collapseMindDocToLevel,
@@ -8,8 +9,10 @@ import {
   createMindDocNodes,
   deleteMindDocNode,
   moveMindDocNode,
+  removeMindDocNodeLabel,
   removeMindDocNodeMarker,
   setMindDocNodeCollapsed,
+  setMindDocNodeLabels,
   setMindDocNodeMarkers,
   updateMindDocNodeMetadata,
   updateMindDocNodeNote,
@@ -29,6 +32,9 @@ const OPERATION_METHODS = {
   set_markers: (doc, op) => setMindDocNodeMarkers(doc, op.nodeId, op.markers, op),
   add_marker: (doc, op) => addMindDocNodeMarker(doc, op.nodeId, op.markerKey, op),
   remove_marker: (doc, op) => removeMindDocNodeMarker(doc, op.nodeId, op.markerKey, op),
+  set_labels: (doc, op) => setMindDocNodeLabels(doc, op.nodeId, op.labels, op),
+  add_label: (doc, op) => addMindDocNodeLabel(doc, op.nodeId, op.label, op),
+  remove_label: (doc, op) => removeMindDocNodeLabel(doc, op.nodeId, op.label, op),
   set_root_secrecy: (doc, op) => updateMindDocNodeMetadata(doc, op.nodeId || getRootNodeId(doc, op.boardId), { secrecy: op.secrecy }, op),
   create_node: (doc, op) => createMindDocNode(doc, op.parentId, op.text, op),
   create_nodes: (doc, op) => createMindDocNodes(doc, op.parentId, op.nodes, op),

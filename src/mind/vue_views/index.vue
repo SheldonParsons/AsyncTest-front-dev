@@ -66,6 +66,12 @@
                         <img class="mind-header-shortcut-icon" :src="sumIcon" alt="" />
                         <span class="mind-header-shortcut-label">概要</span>
                     </button>
+                    <button class="mind-header-shortcut-entry"
+                        :class="{ 'is-disabled': !nodeCountState.canCreateBoundary }" type="button"
+                        :disabled="!nodeCountState.canCreateBoundary" @click="onHeaderBoundaryClick">
+                        <SquareDashed class="mind-header-shortcut-icon" :size="16" :stroke-width="1.8" />
+                        <span class="mind-header-shortcut-label">外框</span>
+                    </button>
                 </div>
             </div>
             <div class="mind-header-panel-actions">
@@ -254,7 +260,7 @@ import { MAX_MIND_BOARDS, ensureMultiMindDoc, getActiveMind, getActiveMindId, li
 import { getNodePlainText } from '@/mind/core/nodeContent'
 import { ApiCheckProjectFileExists } from '@/api/project/index'
 import { ensureAmindFileName, getRemoteBinding, type MindRemoteBinding } from '@/mind/vue_views/remoteBinding'
-import { History, RefreshCw, RotateCcw, TriangleAlert, X } from '@/components/icons/lucide'
+import { History, RefreshCw, RotateCcw, SquareDashed, TriangleAlert, X } from '@/components/icons/lucide'
 import { onMounted, onBeforeUnmount, ref, computed, nextTick, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useStore } from '@/store'
@@ -291,6 +297,7 @@ type MindMainExpose = {
     triggerHeaderChildBranchAction: () => boolean;
     triggerHeaderRelationAction: () => boolean;
     triggerHeaderSummaryAction: () => boolean;
+    triggerHeaderBoundaryAction?: () => boolean;
     zoomTo: (scale: number) => void;
     fitToCanvas?: () => void;
     centerOnRoot?: () => void;
@@ -337,6 +344,7 @@ type MindDocumentSession = {
         selectedNodes: number;
         canCreateRelation: boolean;
         canCreateSummary: boolean;
+        canCreateBoundary?: boolean;
     };
     currentScale: number;
 };
@@ -443,6 +451,7 @@ const nodeCountState = computed(() => activeSession.value?.nodeCountState ?? {
     selectedNodes: 0,
     canCreateRelation: false,
     canCreateSummary: false,
+    canCreateBoundary: false,
 });
 const hasSelectedNodes = computed(() => nodeCountState.value.selectedNodes > 0);
 const isMac = computed(() => window.electronAPI?.platform === 'darwin');
@@ -533,6 +542,7 @@ function createDocumentSession(payload: any): MindDocumentSession | null {
             selectedNodes: 0,
             canCreateRelation: false,
             canCreateSummary: false,
+            canCreateBoundary: false,
         },
         currentScale: 1,
     };
@@ -1126,7 +1136,7 @@ function updateSaveState(targetDocId: string, value: { isDirty: boolean; isSavin
     }
 }
 
-function updateNodeCountState(targetDocId: string, value: { totalNodes: number; selectedNodes: number; canCreateSummary?: boolean; canCreateRelation?: boolean }) {
+function updateNodeCountState(targetDocId: string, value: { totalNodes: number; selectedNodes: number; canCreateSummary?: boolean; canCreateRelation?: boolean; canCreateBoundary?: boolean }) {
     const session = openDocuments.value.find((item) => item.docId === targetDocId);
     if (!session) return;
     session.nodeCountState = {
@@ -1134,6 +1144,7 @@ function updateNodeCountState(targetDocId: string, value: { totalNodes: number; 
         selectedNodes: value.selectedNodes,
         canCreateSummary: value.canCreateSummary === true,
         canCreateRelation: value.canCreateRelation === true,
+        canCreateBoundary: value.canCreateBoundary === true,
     };
 }
 
@@ -1151,6 +1162,10 @@ function onHeaderRelationClick() {
 
 function onHeaderSummaryClick() {
     mindMainRef.value?.triggerHeaderSummaryAction();
+}
+
+function onHeaderBoundaryClick() {
+    mindMainRef.value?.triggerHeaderBoundaryAction?.();
 }
 
 function toggleFormatPanel() {

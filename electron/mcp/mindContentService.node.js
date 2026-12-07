@@ -560,6 +560,9 @@ export function serializeNode(board, nodeId, options = {}) {
       ? [...node.markers]
       : (Array.isArray(node.markerKeys) ? [...node.markerKeys] : []);
   }
+  if (options.includeLabels) {
+    base.labels = getNormalizedNodeLabelList(node);
+  }
   if (options.includeRichText) base.richText = getNodeRichTextDocument(node);
   if (options.includeStyle) base.style = cloneJson(node.style ?? null);
   if (options.includeNotes) base.note = getNodeNote(node);
@@ -573,6 +576,7 @@ export function serializeNode(board, nodeId, options = {}) {
       collapsed: !!node.collapsed,
       icon: node.icon ?? null,
       markers: cloneJson(node.markers ?? node.markerKeys ?? null),
+      labels: getNormalizedNodeLabelList(node),
       style: cloneJson(node.style ?? null),
       secrecy: cloneJson(node.secrecy ?? null),
       nodeKind: node.nodeKind ?? null,
@@ -596,6 +600,9 @@ export function buildOutlineNode(board, nodeId, depth, maxDepth, budget = null, 
     result.markers = Array.isArray(node.markers)
       ? [...node.markers]
       : (Array.isArray(node.markerKeys) ? [...node.markerKeys] : []);
+  }
+  if (options.includeLabels) {
+    result.labels = getNormalizedNodeLabelList(node);
   }
   if (maxDepth == null || depth < maxDepth) {
     const children = (Array.isArray(node.children) ? node.children : [])
@@ -792,6 +799,41 @@ function getNormalizedNodeMarkerList(node) {
   return raw.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
 }
 
+const MAX_MIND_NODE_LABELS = 12;
+const MAX_MIND_NODE_LABEL_LENGTH = 24;
+
+function normalizeMindNodeLabels(raw) {
+  if (!Array.isArray(raw)) {
+    throw createInvalidArgError('labels must be an array of strings');
+  }
+  const seen = new Set();
+  const result = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item.replace(/\s+/g, ' ').trim().slice(0, MAX_MIND_NODE_LABEL_LENGTH);
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+    if (result.length >= MAX_MIND_NODE_LABELS) break;
+  }
+  return result;
+}
+
+function getNormalizedNodeLabelList(node) {
+  if (!Array.isArray(node?.labels)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const item of node.labels) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item.replace(/\s+/g, ' ').trim().slice(0, MAX_MIND_NODE_LABEL_LENGTH);
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+    if (result.length >= MAX_MIND_NODE_LABELS) break;
+  }
+  return result;
+}
+
 export function searchMindDocNodes(doc, query, options = {}) {
   const { boardId, board } = getActiveBoard(doc, options.boardId);
   const needle = typeof query === 'string' ? query.trim() : '';
@@ -808,6 +850,17 @@ export function searchMindDocNodes(doc, query, options = {}) {
     throw createInvalidArgError(`Invalid markerMatchMode: ${markerMatchMode}. Allowed: all, any, none`);
   }
 
+  const rawLabels = Array.isArray(options.labels)
+    ? options.labels
+    : (typeof options.label === 'string' && options.label.trim() ? [options.label.trim()] : []);
+  const filterLabels = rawLabels
+    .map((item) => (typeof item === 'string' ? item.replace(/\s+/g, ' ').trim() : ''))
+    .filter(Boolean);
+  const labelMatchMode = options.labelMatchMode ?? 'all';
+  if (!['all', 'any', 'none'].includes(labelMatchMode)) {
+    throw createInvalidArgError(`Invalid labelMatchMode: ${labelMatchMode}. Allowed: all, any, none`);
+  }
+
   const hasMinDepth = Number.isInteger(options.minDepth);
   const hasMaxDepth = Number.isInteger(options.maxDepth);
   const hasAnyFilter = Boolean(
@@ -816,6 +869,8 @@ export function searchMindDocNodes(doc, query, options = {}) {
     || noteIncludes
     || markerKeys.length
     || typeof options.hasMarkers === 'boolean'
+    || filterLabels.length
+    || typeof options.hasLabels === 'boolean'
     || typeof options.collapsed === 'boolean'
     || typeof options.hasChildren === 'boolean'
     || typeof options.hasNote === 'boolean'
@@ -825,9 +880,10 @@ export function searchMindDocNodes(doc, query, options = {}) {
     || options.parentId
     || options.countOnly === true
     || options.includeMarkerStats === true
+    || options.includeLabelStats === true
   );
   if (!hasAnyFilter) {
-    throw createInvalidArgError('Provide query or at least one filter (markerKeys, hasMarkers, parentId, minDepth, maxDepth, collapsed, hasChildren, hasNote, countOnly, includeMarkerStats)');
+    throw createInvalidArgError('Provide query or at least one filter (markerKeys, hasMarkers, labels, hasLabels, parentId, minDepth, maxDepth, collapsed, hasChildren, hasNote, countOnly, includeMarkerStats, includeLabelStats)');
   }
 
   const caseSensitive = options.caseSensitive === true;
@@ -836,6 +892,7 @@ export function searchMindDocNodes(doc, query, options = {}) {
   const normalizedNoteIncludes = caseSensitive ? noteIncludes : noteIncludes.toLowerCase();
   const countOnly = options.countOnly === true;
   const includeMarkerStats = options.includeMarkerStats === true || countOnly;
+  const includeLabelStats = options.includeLabelStats === true;
   const limit = Math.max(1, Math.min(500, Number.parseInt(String(options.limit ?? 50), 10) || 50));
   const offset = Math.max(0, Number.parseInt(String(options.offset ?? 0), 10) || 0);
 
@@ -849,6 +906,9 @@ export function searchMindDocNodes(doc, query, options = {}) {
   const byGroup = {};
   let markedCount = 0;
   let unmarkedCount = 0;
+  const byLabel = {};
+  let labeledCount = 0;
+  let unlabeledCount = 0;
 
   for (const entry of candidates) {
     const { nodeId, node, depth } = entry;
@@ -875,6 +935,15 @@ export function searchMindDocNodes(doc, query, options = {}) {
       if (markerMatchMode === 'all' && !markerKeys.every((key) => nodeMarkers.includes(key))) continue;
       if (markerMatchMode === 'any' && !markerKeys.some((key) => nodeMarkers.includes(key))) continue;
       if (markerMatchMode === 'none' && markerKeys.some((key) => nodeMarkers.includes(key))) continue;
+    }
+
+    const nodeLabels = getNormalizedNodeLabelList(node);
+    if (typeof options.hasLabels === 'boolean' && (nodeLabels.length > 0) !== options.hasLabels) continue;
+
+    if (filterLabels.length) {
+      if (labelMatchMode === 'all' && !filterLabels.every((lbl) => nodeLabels.includes(lbl))) continue;
+      if (labelMatchMode === 'any' && !filterLabels.some((lbl) => nodeLabels.includes(lbl))) continue;
+      if (labelMatchMode === 'none' && filterLabels.some((lbl) => nodeLabels.includes(lbl))) continue;
     }
 
     if (needle || textIncludes || noteIncludes) {
@@ -904,6 +973,17 @@ export function searchMindDocNodes(doc, query, options = {}) {
         unmarkedCount += 1;
       }
     }
+
+    if (includeLabelStats) {
+      if (nodeLabels.length) {
+        labeledCount += 1;
+        for (const lbl of nodeLabels) {
+          byLabel[lbl] = (byLabel[lbl] || 0) + 1;
+        }
+      } else {
+        unlabeledCount += 1;
+      }
+    }
   }
 
   const totalMatchedCount = matched.length;
@@ -915,6 +995,7 @@ export function searchMindDocNodes(doc, query, options = {}) {
         includeImages: options.includeImages === true,
         includeMetadata: options.includeMetadata === true,
         includeMarkers: options.includeMarkers === true || markerKeys.length > 0 || typeof options.hasMarkers === 'boolean',
+        includeLabels: options.includeLabels === true || filterLabels.length > 0 || typeof options.hasLabels === 'boolean',
         includeCollapsed: options.includeCollapsed === true || typeof options.collapsed === 'boolean',
         includeRichText: options.includeRichText === true,
         includeStyle: options.includeStyle === true,
@@ -935,6 +1016,14 @@ export function searchMindDocNodes(doc, query, options = {}) {
       unmarkedCount,
       byMarker,
       byGroup,
+    };
+  }
+  if (includeLabelStats) {
+    response.labelStats = {
+      totalMatched: totalMatchedCount,
+      labeledCount,
+      unlabeledCount,
+      byLabel,
     };
   }
   return response;
@@ -1224,6 +1313,54 @@ export function removeMindDocNodeMarker(doc, nodeId, markerKey, options = {}) {
   return result;
 }
 
+export function setMindDocNodeLabels(doc, nodeId, labels, options = {}) {
+  const { boardId, board } = getActiveBoard(doc, options.boardId);
+  const node = board?.nodes?.[nodeId];
+  if (!node) throw new Error(`Node not found: ${nodeId}`);
+  const normalized = normalizeMindNodeLabels(labels ?? []);
+  if (normalized.length) node.labels = normalized;
+  else delete node.labels;
+  touchDoc(doc);
+  const result = { boardId, ok: true, nodeId, labels: normalized, changedCount: 1, dirty: true };
+  if (options.includeNode === true) {
+    result.node = serializeNode(board, nodeId, { ...options, includeLabels: true });
+  }
+  return result;
+}
+
+export function addMindDocNodeLabel(doc, nodeId, label, options = {}) {
+  const { boardId, board } = getActiveBoard(doc, options.boardId);
+  const node = board?.nodes?.[nodeId];
+  if (!node) throw new Error(`Node not found: ${nodeId}`);
+  const target = typeof label === 'string' ? label.replace(/\s+/g, ' ').trim().slice(0, MAX_MIND_NODE_LABEL_LENGTH) : '';
+  if (!target) throw createInvalidArgError('label is required');
+  const next = normalizeMindNodeLabels([...getNormalizedNodeLabelList(node), target]);
+  node.labels = next;
+  touchDoc(doc);
+  const result = { boardId, ok: true, nodeId, labels: next, changedCount: 1, dirty: true };
+  if (options.includeNode === true) {
+    result.node = serializeNode(board, nodeId, { ...options, includeLabels: true });
+  }
+  return result;
+}
+
+export function removeMindDocNodeLabel(doc, nodeId, label, options = {}) {
+  const { boardId, board } = getActiveBoard(doc, options.boardId);
+  const node = board?.nodes?.[nodeId];
+  if (!node) throw new Error(`Node not found: ${nodeId}`);
+  const target = typeof label === 'string' ? label.replace(/\s+/g, ' ').trim() : '';
+  if (!target) throw createInvalidArgError('label is required');
+  const next = getNormalizedNodeLabelList(node).filter((item) => item !== target);
+  if (next.length) node.labels = next;
+  else delete node.labels;
+  touchDoc(doc);
+  const result = { boardId, ok: true, nodeId, labels: next, changedCount: 1, dirty: true };
+  if (options.includeNode === true) {
+    result.node = serializeNode(board, nodeId, { ...options, includeLabels: true });
+  }
+  return result;
+}
+
 export function createMindDocNode(doc, parentId, text, options = {}) {
   const { boardId, board } = getActiveBoard(doc, options.boardId);
   const parent = board?.nodes?.[parentId];
@@ -1263,6 +1400,11 @@ function applyNodeSpecToNode(node, spec) {
   if (spec.note != null) node.note = String(spec.note);
   if (Array.isArray(spec.markers)) {
     node.markers = normalizeMindMarkerKeys(spec.markers, { strict: true, exclusiveByGroup: true });
+  }
+  if (Array.isArray(spec.labels)) {
+    const normalizedLabels = normalizeMindNodeLabels(spec.labels);
+    if (normalizedLabels.length) node.labels = normalizedLabels;
+    else delete node.labels;
   }
   if (spec.secrecy !== undefined) node.secrecy = spec.secrecy == null ? null : cloneJson(spec.secrecy);
   if (typeof spec.collapsed === 'boolean') {
@@ -1540,7 +1682,16 @@ export async function readMindFileContent(filePath, options = {}) {
   if (!options.mode && options.nodeId && options.depth !== undefined) mode = 'subtree';
   if (
     !options.mode
-    && (options.query || Array.isArray(options.markerKeys) || typeof options.hasMarkers === 'boolean' || options.countOnly === true || options.includeMarkerStats === true)
+    && (
+      options.query
+      || Array.isArray(options.markerKeys)
+      || typeof options.hasMarkers === 'boolean'
+      || Array.isArray(options.labels)
+      || typeof options.hasLabels === 'boolean'
+      || options.countOnly === true
+      || options.includeMarkerStats === true
+      || options.includeLabelStats === true
+    )
   ) {
     mode = 'search';
   }

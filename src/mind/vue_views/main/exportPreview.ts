@@ -17,6 +17,8 @@ import { getMindNodeDefaultVisualStyle } from './nodeStyles';
 import { getMindCanvasTheme } from './colorSchemes';
 import { drawRootSecrecyBadge, getRootSecrecyBadgeWorldRect } from './rootSecrecyBadge';
 import { drawNodeAccessories } from './nodeAccessories';
+import { collectMindBoundaryRects, drawMindBoundaries } from './nodeBoundaries';
+import { drawNodeLabels } from './nodeLabels';
 import {
   getNodeTextStyle,
   measureNodeVisualLayout,
@@ -210,9 +212,11 @@ export async function exportMindPreviewPng(doc: any) {
       return getRootSecrecyBadgeWorldRect(ctx, getNodeBodyWorldRect(node, rect), getNodeSecrecy(node));
     })
     .filter((rect): rect is WorldRect => !!rect);
+  const boundaryItems = collectMindBoundaryRects(activeNodes, worldBoxes);
+  const boundaryBBoxes = boundaryItems.map((item) => item.rect);
   const bounds = computePreviewBounds(
     worldBoxes,
-    [...parentEdgeGeoms.value.map((geom) => geom.bbox), ...markerBBoxes, ...secrecyBadgeBBoxes]
+    [...parentEdgeGeoms.value.map((geom) => geom.bbox), ...markerBBoxes, ...secrecyBadgeBBoxes, ...boundaryBBoxes]
   );
   if (!bounds) return null;
 
@@ -230,6 +234,10 @@ export async function exportMindPreviewPng(doc: any) {
   ctx.scale(scale, scale);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+
+  if (boundaryItems.length) {
+    drawMindBoundaries(ctx, boundaryItems, { isDark: previewTheme.isDark });
+  }
 
   for (const geom of parentEdgeGeoms.value) {
     const childIds = Array.from(geom.childBranchPaths.keys());
@@ -343,6 +351,7 @@ export async function exportMindPreviewPng(doc: any) {
     }
 
     drawNodeAccessories(ctx, node, bodyRect);
+    drawNodeLabels(ctx, node, bodyRect, previewTheme.isDark);
     if (rootNodeIds.has(nodeId)) {
       drawRootSecrecyBadge(ctx, bodyRect, getNodeSecrecy(node));
     }
@@ -459,9 +468,11 @@ export async function exportMindHighResPng(
         })
         .filter((rect): rect is WorldRect => !!rect)
     : [];
+  const boundaryItems = collectMindBoundaryRects(activeNodes, worldBoxes);
+  const boundaryBBoxes = boundaryItems.map((item) => item.rect);
   const bounds = computePreviewBounds(
     worldBoxes,
-    [...parentEdgeGeoms.value.map((geom) => geom.bbox), ...markerBBoxes, ...secrecyBadgeBBoxes]
+    [...parentEdgeGeoms.value.map((geom) => geom.bbox), ...markerBBoxes, ...secrecyBadgeBBoxes, ...boundaryBBoxes]
   );
   if (!bounds) return null;
 
@@ -497,6 +508,10 @@ export async function exportMindHighResPng(
   ctx.translate(tx, ty);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+
+  if (boundaryItems.length) {
+    drawMindBoundaries(ctx, boundaryItems, { isDark: hdTheme.isDark });
+  }
 
   // Draw colorful branch edges matching live canvas visuals
   for (const geom of parentEdgeGeoms.value) {
@@ -609,6 +624,7 @@ export async function exportMindHighResPng(
     }
 
     drawNodeAccessories(ctx, node, bodyRect);
+    drawNodeLabels(ctx, node, bodyRect, hdTheme.isDark);
     if (rootNodeIds.has(nodeId)) {
       drawRootSecrecyBadge(ctx, bodyRect, getNodeSecrecy(node));
     }

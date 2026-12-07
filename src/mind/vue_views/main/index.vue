@@ -100,6 +100,30 @@
         @delete="onSelectedRelationDelete"
         @close="setSelectedRelation(null)"
       />
+      <MindBoundaryToolbar
+        :visible="viewMode === 'canvas' && selectedBoundaryToolbarState.visible"
+        :anchor-x="selectedBoundaryToolbarState.anchorX"
+        :anchor-y="selectedBoundaryToolbarState.anchorY"
+        :viewport-w="viewportW"
+        :viewport-h="viewportH"
+        :title="selectedBoundaryToolbarState.title"
+        :stroke-color="selectedBoundaryToolbarState.strokeColor"
+        :border-style="selectedBoundaryToolbarState.borderStyle"
+        :focus-title-token="boundaryFocusTitleToken"
+        @update="onSelectedBoundaryUpdate"
+        @delete="onSelectedBoundaryDelete"
+        @close="setSelectedBoundary(null)"
+      />
+      <MindLabelPopover
+        :visible="labelPopover.visible"
+        :node-title="labelPopoverNodeTitle"
+        :labels="labelPopoverCurrentLabels"
+        :suggestions="boardLabelSuggestions"
+        :anchor-x="labelPopover.anchorX"
+        :anchor-y="labelPopover.anchorY"
+        @update="onLabelPopoverUpdate"
+        @close="closeLabelPopover"
+      />
       <MindOutlinerView
         v-if="viewMode === 'outliner'"
         :doc="props.doc"
@@ -121,6 +145,7 @@
         @collapse-all="expandToLevel(0)"
         @edit-note="onOutlinerEditNote"
         @edit-link="onOutlinerEditLink"
+        @edit-labels="onOutlinerEditLabels"
         @open-href="openNodeExternalLink"
         @focus-in-canvas="onOutlinerFocusInCanvas"
         @switch-to-canvas="setViewMode('canvas')"
@@ -199,7 +224,7 @@
               <button class="drawer-segment-btn" :class="{ 'is-active': searchPanelTab === 'mark' }" type="button"
                 role="tab" :aria-selected="searchPanelTab === 'mark'" @click="searchPanelTab = 'mark'">
                 标记
-                <span v-if="searchMarkerKeys.length" class="drawer-segment-badge">{{ searchMarkerKeys.length }}</span>
+                <span v-if="searchMarkerKeys.length + searchLabels.length" class="drawer-segment-badge">{{ searchMarkerKeys.length + searchLabels.length }}</span>
               </button>
             </div>
             <button class="drawer-close-btn" type="button" aria-label="关闭搜索面板" title="关闭搜索面板"
@@ -334,9 +359,26 @@
                     </button>
                   </div>
                 </section>
+                <section v-if="boardLabelSuggestions.length" class="marker-group search-label-group">
+                  <h3 class="marker-group-title">自由标签</h3>
+                  <div class="search-label-pill-list">
+                    <button
+                      v-for="item in boardLabelSuggestions"
+                      :key="item.label"
+                      type="button"
+                      class="search-label-pill"
+                      :class="{ 'is-selected': searchLabels.includes(item.label) }"
+                      :style="getFreeLabelChipStyle(item.label)"
+                      @click="onSearchLabelPillClick(item.label)"
+                    >
+                      <span>{{ item.label }}</span>
+                      <span class="search-label-pill-count">{{ item.count }}</span>
+                    </button>
+                  </div>
+                </section>
               </div>
 
-              <div v-if="searchMarkerKeys.length" class="search-status-bar">
+              <div v-if="searchMarkerKeys.length || searchLabels.length" class="search-status-bar">
                 <div class="search-status-main">
                   <span v-if="searchMarkerResultCountLabel" class="search-status-count">{{ searchMarkerResultCountLabel }}</span>
                   <span v-if="selectedSearchMarkerSummary" class="search-results-chip">{{ selectedSearchMarkerSummary }}</span>
@@ -353,6 +395,14 @@
                       <span class="search-result-order">{{ String(index + 1).padStart(2, '0') }}</span>
                       <span class="search-result-text" :data-empty="result.singleLineText ? 'false' : 'true'">{{
                         result.singleLineText }}</span>
+                      <span v-if="result.labels.length" class="search-result-labels">
+                        <span
+                          v-for="lbl in result.labels.slice(0, 2)"
+                          :key="lbl"
+                          class="search-result-label-chip"
+                          :style="getFreeLabelChipStyle(lbl)"
+                        >{{ lbl }}</span>
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -654,6 +704,63 @@
                   <span>清除所选节点标记</span>
                 </button>
               </div>
+
+              <section class="marker-group format-free-labels-section">
+                <div class="format-free-labels-header">
+                  <h3 class="marker-group-title">自由标签</h3>
+                  <span class="format-free-labels-hint">与图标标记独立</span>
+                </div>
+                <div v-if="selectedNodesUnionLabels.length" class="format-free-labels-chips">
+                  <span
+                    v-for="label in selectedNodesUnionLabels"
+                    :key="label"
+                    class="format-free-label-chip"
+                    :style="getFreeLabelChipStyle(label)"
+                  >
+                    <span>{{ label }}</span>
+                    <button
+                      type="button"
+                      class="format-free-label-remove"
+                      :aria-label="`从选中节点移除标签 ${label}`"
+                      @click="removeLabelFromSelectedNodes(label)"
+                    >
+                      <X :size="10" :stroke-width="2.2" />
+                    </button>
+                  </span>
+                </div>
+                <div class="format-free-labels-input-row">
+                  <input
+                    v-model="formatPanelLabelDraft"
+                    type="text"
+                    class="format-free-labels-input"
+                    placeholder="输入自由标签后回车…"
+                    :maxlength="MAX_NODE_LABEL_LENGTH"
+                    @keydown.stop
+                    @keydown.enter.prevent="addDraftLabelToSelectedNodes"
+                  />
+                  <button
+                    type="button"
+                    class="format-free-labels-add"
+                    :disabled="!formatPanelLabelDraft.trim()"
+                    @click="addDraftLabelToSelectedNodes"
+                  >
+                    添加
+                  </button>
+                </div>
+                <div v-if="boardLabelSuggestions.length" class="format-free-labels-suggestions">
+                  <button
+                    v-for="item in boardLabelSuggestions.slice(0, 12)"
+                    :key="item.label"
+                    type="button"
+                    class="format-free-label-suggestion"
+                    :class="{ 'is-selected': selectedNodesUnionLabels.includes(item.label) }"
+                    :style="getFreeLabelChipStyle(item.label)"
+                    @click="toggleLabelOnSelectedNodes(item.label)"
+                  >
+                    {{ item.label }}
+                  </button>
+                </div>
+              </section>
             </div>
 
             <div v-if="formatPanelTab === 'theme'" class="theme-panel" @pointerdown.prevent @mousedown.prevent>
@@ -1059,6 +1166,7 @@ import {
   formatNodeSecrecyLabel,
   getNodeHref,
   getNodeImage,
+  getNodeLabels,
   getNodeLexicalState,
   getNodeNote,
   getNodePlainText,
@@ -1067,13 +1175,29 @@ import {
   getNodeSecrecy,
   hasNodeHref,
   hasNodeNote,
+  MAX_NODE_LABEL_LENGTH,
+  normalizeNodeLabels,
   setNodeHref,
+  setNodeLabels,
   setNodeLexicalState,
   setNodeNote,
   setNodeSecrecy,
   type MindNodeImage,
   type MindNodeSecrecy,
 } from '@/mind/core/nodeContent';
+import {
+  adjustBoundariesForSiblingInsert,
+  getNodeBoundaries,
+  MIND_BOUNDARY_PRESETS,
+  setNodeBoundaries,
+  type MindBoundaryBorderStyle,
+  type MindBoundaryMeta,
+} from '@/mind/core/boundaryMeta';
+import {
+  collectMindBoundaryRects,
+  hitTestMindBoundary,
+} from './nodeBoundaries';
+import { resolveNodeLabelColor } from './nodeLabels';
 import { assertValidMindMarkerKey, getMindMarkerMeta } from '@/mind/markerRegistry.js';
 import type { DragDropState, DragDropTarget } from '@/mind/core/drag/types';
 import { createHistory, type Command, type HistorySnapshot } from '@/mind/core/history';
@@ -1090,6 +1214,8 @@ import MindRelationToolbar, {
   type MindRelationArrowMode,
   type MindRelationLineStyle,
 } from './components/MindRelationToolbar.vue';
+import MindBoundaryToolbar from './components/MindBoundaryToolbar.vue';
+import MindLabelPopover, { type MindBoardLabelSuggestion } from './components/MindLabelPopover.vue';
 import MindOutlinerView from './components/MindOutlinerView.vue';
 import {
   hitTestSummaryBracketHandle,
@@ -1307,6 +1433,7 @@ type SearchPanelNodeEntry = {
   singleLineText: string;
   normalizedLineTexts: string[];
   markerKeys: string[];
+  labels: string[];
 };
 
 type SearchExportFormat = 'xmind' | 'amind';
@@ -1337,7 +1464,7 @@ const emit = defineEmits<{
   (event: 'filePathChange', value: string | null): void;
   (event: 'docReloaded', value: { doc: any; filePath: string | null }): void;
   (event: 'saveStateChange', value: { isDirty: boolean; isSaving: boolean; displayName: string }): void;
-  (event: 'nodeCountChange', value: { totalNodes: number; selectedNodes: number; canCreateSummary: boolean; canCreateRelation: boolean }): void;
+  (event: 'nodeCountChange', value: { totalNodes: number; selectedNodes: number; canCreateSummary: boolean; canCreateRelation: boolean; canCreateBoundary?: boolean }): void;
   (event: 'toggleSearchPanel'): void;
   (event: 'toggleFormatPanel'): void;
   (event: 'scaleChange', value: number): void;
@@ -1369,6 +1496,19 @@ const searchExportDropdownOpen = ref(false);
 const searchExportDropdownRef = ref<HTMLElement | null>(null);
 const isExportingSearchResults = ref(false);
 const searchMarkerKeys = ref<string[]>([]);
+const searchLabels = ref<string[]>([]);
+const formatPanelLabelDraft = ref('');
+const labelPopover = ref<{
+  visible: boolean;
+  nodeId: string;
+  anchorX: number;
+  anchorY: number;
+}>({
+  visible: false,
+  nodeId: '',
+  anchorX: 0,
+  anchorY: 0,
+});
 const searchResultScrollRef = ref<HTMLDivElement | null>(null);
 const searchResultHorizontalScrollbarRef = ref<HTMLDivElement | null>(null);
 const searchResultVerticalScrollbarRef = ref<HTMLDivElement | null>(null);
@@ -1391,12 +1531,64 @@ const searchResultScrollbarDrag = ref<null | {
   startClient: number;
   startOffset: number;
 }>(null);
-const selectedSearchMarkerSummary = computed(() => {
-  if (!searchMarkerKeys.value.length) return '';
-  if (searchMarkerKeys.value.length === 1) {
-    return getNodeMarkerItem(searchMarkerKeys.value[0])?.name ?? '已选 1 个标记';
+const boardLabelSuggestions = computed<MindBoardLabelSuggestion[]>(() => {
+  contentRevision.value;
+  const nodes = getMindNodes();
+  if (!nodes) return [];
+  const counts = new Map<string, number>();
+  for (const node of Object.values(nodes)) {
+    for (const label of getNodeLabels(node)) {
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
   }
-  return `已选 ${searchMarkerKeys.value.length} 个标记`;
+  return Array.from(counts.entries())
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => (b.count !== a.count ? b.count - a.count : a.label.localeCompare(b.label, 'zh-CN')));
+});
+const selectedNodesUnionLabels = computed<string[]>(() => {
+  contentRevision.value;
+  const nodes = getMindNodes();
+  if (!nodes || !selectedIds.value.size) return [];
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  for (const nodeId of selectedIds.value) {
+    for (const label of getNodeLabels(nodes[nodeId])) {
+      if (!seen.has(label)) {
+        seen.add(label);
+        ordered.push(label);
+      }
+    }
+  }
+  return ordered;
+});
+const labelPopoverNodeTitle = computed(() => {
+  contentRevision.value;
+  if (!labelPopover.value.visible || !labelPopover.value.nodeId) return '';
+  const node = getMindNodes()?.[labelPopover.value.nodeId];
+  return node ? getNodePlainText(node).replace(/\s+/g, ' ').trim() : '';
+});
+const labelPopoverCurrentLabels = computed<string[]>(() => {
+  contentRevision.value;
+  if (!labelPopover.value.visible || !labelPopover.value.nodeId) return [];
+  const node = getMindNodes()?.[labelPopover.value.nodeId];
+  return node ? getNodeLabels(node) : [];
+});
+const selectedSearchMarkerSummary = computed(() => {
+  const markerCount = searchMarkerKeys.value.length;
+  const labelCount = searchLabels.value.length;
+  if (!markerCount && !labelCount) return '';
+  const parts: string[] = [];
+  if (markerCount === 1) {
+    parts.push(getNodeMarkerItem(searchMarkerKeys.value[0])?.name ?? '1 个标记');
+  } else if (markerCount > 1) {
+    parts.push(`${markerCount} 个标记`);
+  }
+  if (labelCount === 1) {
+    parts.push(`标签「${searchLabels.value[0]}」`);
+  } else if (labelCount > 1) {
+    parts.push(`${labelCount} 个标签`);
+  }
+  return parts.join(' + ');
 });
 const searchTextResults = computed(() => {
   if (!props.showSearchPanel) return [] as SearchPanelNodeEntry[];
@@ -1405,9 +1597,13 @@ const searchTextResults = computed(() => {
   return searchNodeEntries.value.filter((entry) => entry.normalizedLineTexts.some((lineText) => lineText.includes(query)));
 });
 const searchMarkerResults = computed(() => {
-  if (!props.showSearchPanel || !searchMarkerKeys.value.length) return [] as SearchPanelNodeEntry[];
-  return searchNodeEntries.value.filter((entry) =>
-    searchMarkerKeys.value.every((markerKey) => entry.markerKeys.includes(markerKey))
+  if (!props.showSearchPanel || (!searchMarkerKeys.value.length && !searchLabels.value.length)) {
+    return [] as SearchPanelNodeEntry[];
+  }
+  return searchNodeEntries.value.filter(
+    (entry) =>
+      searchMarkerKeys.value.every((markerKey) => entry.markerKeys.includes(markerKey)) &&
+      searchLabels.value.every((label) => entry.labels.includes(label))
   );
 });
 const currentSearchResults = computed(() =>
@@ -1428,14 +1624,14 @@ const searchTextResultCountLabel = computed(() =>
   searchResolvedTextQuery.value ? `找到 ${searchTextResults.value.length} 个节点` : ''
 );
 const searchMarkerResultCountLabel = computed(() => {
-  if (!searchMarkerKeys.value.length) return '';
+  if (!searchMarkerKeys.value.length && !searchLabels.value.length) return '';
   return `找到 ${searchMarkerResults.value.length} 个节点`;
 });
 const searchTextEmptyState = computed(() =>
   searchResolvedTextQuery.value ? '未找到匹配节点' : ''
 );
 const searchMarkerEmptyState = computed(() =>
-  searchMarkerKeys.value.length ? '当前组合标记下没有节点' : ''
+  searchMarkerKeys.value.length || searchLabels.value.length ? '当前筛选条件下没有节点' : ''
 );
 let searchTextQueryDebounceTimerId: number | null = null;
 let searchResultResizeObserver: ResizeObserver | null = null;
@@ -2217,6 +2413,7 @@ function buildSearchNodeEntries() {
       singleLineText,
       normalizedLineTexts: plainText.split('\n').map((lineText) => normalizeSearchQuery(lineText)),
       markerKeys: getNodeMarkerKeys(nodes[nodeId]),
+      labels: getNodeLabels(nodes[nodeId]),
     } satisfies SearchPanelNodeEntry;
   });
 }
@@ -2456,6 +2653,9 @@ const pendingDirectTypeCaptureComposing = ref(false);
 let pendingDirectTypeFlushTimeoutId: number | null = null;
 let pendingDirectTypeFocusRetryRafId: number | null = null;
 const selectedRelationId = ref<string | null>(null);
+const selectedBoundaryId = ref<string | null>(null);
+const hoverBoundaryId = ref<string | null>(null);
+const boundaryFocusTitleToken = ref(0);
 const primarySelectedNodeId = ref<string | null>(null);
 const selectionAnchorNodeId = ref<string | null>(null);
 const selectionAnchorByGroup = ref<Record<string, string>>({});
@@ -2711,7 +2911,9 @@ const { draw } = useDraw(
   editorDebugState,
   cameraInteractionPreview,
   hoveredAccessory,
-  drillDownRootId
+  drillDownRootId,
+  selectedBoundaryId,
+  hoverBoundaryId
 );
 
 // persistence（只存 camera）
@@ -3796,6 +3998,7 @@ function emitNodeCountState() {
     selectedNodes: getVisibleSelectedNodeCount(),
     canCreateSummary: resolveSummaryCreationCandidates().length > 0,
     canCreateRelation: !relationDraft.value.active,
+    canCreateBoundary: !!resolveBoundaryCreationCandidate(),
   });
 }
 
@@ -4161,8 +4364,13 @@ function setSelectedRelation(
   relationId: string | null,
   options?: { suppressRender?: boolean; suppressFocus?: boolean }
 ) {
-  const changed = selectedRelationId.value !== relationId || allRelationsSelected.value || allImagesSelected.value;
+  const changed =
+    selectedRelationId.value !== relationId ||
+    selectedBoundaryId.value != null ||
+    allRelationsSelected.value ||
+    allImagesSelected.value;
   selectedRelationId.value = relationId;
+  selectedBoundaryId.value = null;
   allRelationsSelected.value = false;
   allImagesSelected.value = false;
   if (relationId) {
@@ -4178,10 +4386,42 @@ function setSelectedRelation(
   if (changed && !options?.suppressRender) requestRender();
 }
 
+function setSelectedBoundary(
+  boundaryId: string | null,
+  options?: { suppressRender?: boolean; suppressFocus?: boolean }
+) {
+  const changed =
+    selectedBoundaryId.value !== boundaryId ||
+    selectedRelationId.value != null ||
+    allRelationsSelected.value ||
+    allImagesSelected.value ||
+    (boundaryId != null && selectedIds.value.size > 0);
+  selectedBoundaryId.value = boundaryId;
+  if (boundaryId) {
+    selectedRelationId.value = null;
+    allRelationsSelected.value = false;
+    allImagesSelected.value = false;
+    const releaseSelectionWatchSuppression = holdSelectionWatchSuppression();
+    selectedIds.value = new Set();
+    primarySelectedNodeId.value = null;
+    selectionAnchorNodeId.value = null;
+    selectionAnchorByGroup.value = {};
+    releaseSelectionWatchSuppression();
+  }
+  if (!options?.suppressFocus) focusViewportWithoutScroll();
+  scheduleNodeCountStateEmit();
+  if (changed && !options?.suppressRender) requestRender();
+}
+
 function setAllRelationsSelected(options?: { suppressRender?: boolean; suppressFocus?: boolean }) {
   const hasRelations = getMindRelations().length > 0;
-  const changed = !allRelationsSelected.value || selectedRelationId.value != null || allImagesSelected.value;
+  const changed =
+    !allRelationsSelected.value ||
+    selectedRelationId.value != null ||
+    selectedBoundaryId.value != null ||
+    allImagesSelected.value;
   selectedRelationId.value = null;
+  selectedBoundaryId.value = null;
   allRelationsSelected.value = hasRelations;
   allImagesSelected.value = false;
   if (hasRelations) {
@@ -4396,9 +4636,11 @@ function setSelection(
   const selectionChanged =
     prevSelection.size !== nextIdsSet.size || nextIds.some((nodeId) => !prevSelection.has(nodeId));
   const primaryChanged = primarySelectedNodeId.value !== nextPrimaryId;
-  const relationSelectionChanged = selectedRelationId.value != null || allRelationsSelected.value;
+  const relationSelectionChanged =
+    selectedRelationId.value != null || selectedBoundaryId.value != null || allRelationsSelected.value;
   const imageSelectionChanged = allImagesSelected.value;
   if (selectedRelationId.value) selectedRelationId.value = null;
+  if (selectedBoundaryId.value) selectedBoundaryId.value = null;
   if (allRelationsSelected.value) allRelationsSelected.value = false;
   if (allImagesSelected.value) allImagesSelected.value = false;
   selectedIds.value = nextIdsSet;
@@ -4967,6 +5209,23 @@ function onSearchMarkerTileClick(markerKey: string) {
   searchMarkerKeys.value = [...searchMarkerKeys.value, markerKey];
 }
 
+function onSearchLabelPillClick(label: string) {
+  if (searchLabels.value.includes(label)) {
+    searchLabels.value = searchLabels.value.filter((item) => item !== label);
+    return;
+  }
+  searchLabels.value = [...searchLabels.value, label];
+}
+
+function getFreeLabelChipStyle(label: string): CSSProperties {
+  const palette = resolveNodeLabelColor(label, false);
+  return {
+    backgroundColor: palette.bg,
+    borderColor: palette.border,
+    color: palette.text,
+  };
+}
+
 function clearSearchTextQuery() {
   if (searchTextQueryDebounceTimerId != null) {
     window.clearTimeout(searchTextQueryDebounceTimerId);
@@ -4983,6 +5242,7 @@ function clearSearchTextQuery() {
 
 function clearSearchMarkerKeys() {
   searchMarkerKeys.value = [];
+  searchLabels.value = [];
 }
 
 function splitSearchHighlightSegments(text: string): Array<{ text: string; match: boolean }> {
@@ -7216,6 +7476,363 @@ function onSelectedRelationResetCurve() {
 function onSelectedRelationDelete() {
   if (!selectedRelationId.value) return;
   executeCommand(createDeleteRelationCommand(selectedRelationId.value));
+}
+
+function findBoundaryById(boundaryId: string): { hostNodeId: string; boundary: MindBoundaryMeta } | null {
+  const nodes = getMindNodes();
+  if (!nodes || !boundaryId) return null;
+  for (const [nodeId, node] of Object.entries(nodes)) {
+    const list = getNodeBoundaries(node);
+    const hit = list.find((item) => item.id === boundaryId);
+    if (hit) return { hostNodeId: nodeId, boundary: hit };
+  }
+  return null;
+}
+
+const selectedBoundaryToolbarState = computed(() => {
+  contentRevision.value;
+  camera.value;
+  const bId = selectedBoundaryId.value;
+  if (!bId || editingSession.value) {
+    return {
+      visible: false,
+      anchorX: 0,
+      anchorY: 0,
+      title: '',
+      strokeColor: '#2563eb',
+      borderStyle: 'dashed' as MindBoundaryBorderStyle,
+    };
+  }
+  const nodes = getMindNodes() ?? {};
+  const resolved = collectMindBoundaryRects(nodes, worldBoxes.value).find((item) => item.boundary.id === bId);
+  if (!resolved) {
+    return {
+      visible: false,
+      anchorX: 0,
+      anchorY: 0,
+      title: '',
+      strokeColor: '#3b82f6',
+      borderStyle: 'dashed' as MindBoundaryBorderStyle,
+    };
+  }
+  const centerWorldX = (resolved.rect.x1 + resolved.rect.x2) / 2;
+  const topWorldY = resolved.rect.y1;
+  const screen = worldToScreen(camera.value, centerWorldX, topWorldY);
+  return {
+    visible: true,
+    anchorX: screen.x,
+    anchorY: screen.y,
+    title: resolved.boundary.title ?? '',
+    strokeColor: resolved.boundary.strokeColor ?? '#3b82f6',
+    borderStyle: resolved.boundary.borderStyle ?? ('dashed' as MindBoundaryBorderStyle),
+  };
+});
+
+type BoundaryCreationCandidate =
+  | { hostNodeId: string; scope: 'self' }
+  | { hostNodeId: string; scope: 'range'; startIndex: number; endIndex: number };
+
+function resolveBoundaryCreationCandidate(): BoundaryCreationCandidate | null {
+  const nodes = getMindNodes();
+  if (!nodes || !selectedIds.value.size) return null;
+  const selected = Array.from(selectedIds.value).filter((id) => !!nodes[id] && !isSummaryNode(nodes[id]));
+  if (!selected.length) return null;
+  if (selected.length === 1) {
+    return { hostNodeId: selected[0], scope: 'self' };
+  }
+  const normalized = normalizeSelectedTargets({ allowRoot: true, collapseToRootIfSelected: false });
+  const targets = normalized.finalTargets.filter((t) => !!t.parentId && t.indexInParent >= 0 && !isSummaryNode(nodes[t.nodeId]));
+  if (!targets.length) return null;
+  const parentIds = new Set(targets.map((t) => t.parentId!));
+  if (parentIds.size !== 1) return null;
+  const hostNodeId = targets[0].parentId!;
+  const indexes = targets.map((t) => t.indexInParent);
+  return {
+    hostNodeId,
+    scope: 'range',
+    startIndex: Math.min(...indexes),
+    endIndex: Math.max(...indexes),
+  };
+}
+
+function findMatchingBoundary(candidate: BoundaryCreationCandidate): MindBoundaryMeta | null {
+  const hostNode = getMindNodes()?.[candidate.hostNodeId];
+  if (!hostNode) return null;
+  const existing = getNodeBoundaries(hostNode);
+  if (candidate.scope === 'self') {
+    return existing.find((b) => b.scope === 'self') ?? null;
+  }
+  return (
+    existing.find(
+      (b) => b.scope === 'range' && b.startIndex === candidate.startIndex && b.endIndex === candidate.endIndex
+    ) ?? null
+  );
+}
+
+function createAddBoundaryCommand(candidate: BoundaryCreationCandidate): Command | null {
+  const nodes = getMindNodes();
+  const hostNode = nodes?.[candidate.hostNodeId];
+  if (!hostNode) return null;
+  const beforeBoundaries = getNodeBoundaries(hostNode);
+  const preset = MIND_BOUNDARY_PRESETS[beforeBoundaries.length % MIND_BOUNDARY_PRESETS.length];
+  const newBoundary: MindBoundaryMeta = {
+    id: createNodeId(),
+    scope: candidate.scope,
+    startIndex: candidate.scope === 'range' ? candidate.startIndex : 0,
+    endIndex: candidate.scope === 'range' ? candidate.endIndex : 0,
+    title: '分组外框',
+    strokeColor: preset.strokeColor,
+    fillColor: preset.fillColor,
+    borderStyle: 'dashed',
+  };
+  const afterBoundaries = [...beforeBoundaries, newBoundary];
+  const prevSelection = snapshotSelection();
+
+  return {
+    name: 'AddBoundaryCommand',
+    do: () => {
+      const currentHost = getMindNodes()?.[candidate.hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, afterBoundaries);
+      setSelectedBoundary(newBoundary.id, { suppressRender: true });
+      boundaryFocusTitleToken.value += 1;
+      void applyDocumentMutation('history:add-boundary');
+    },
+    undo: () => {
+      const currentHost = getMindNodes()?.[candidate.hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, beforeBoundaries);
+      if (selectedBoundaryId.value === newBoundary.id) {
+        selectedBoundaryId.value = null;
+      }
+      setSelection(prevSelection.ids, prevSelection.primaryId, { suppressRender: true });
+      void applyDocumentMutation('history:undo-add-boundary');
+    },
+  };
+}
+
+function createUpdateBoundaryCommand(
+  boundaryId: string,
+  patch: Partial<Pick<MindBoundaryMeta, 'title' | 'strokeColor' | 'fillColor' | 'borderStyle'>>
+): Command | null {
+  const found = findBoundaryById(boundaryId);
+  if (!found) return null;
+  const { hostNodeId, boundary } = found;
+  const hostNode = getMindNodes()?.[hostNodeId];
+  if (!hostNode) return null;
+  const beforeBoundaries = getNodeBoundaries(hostNode);
+  const nextBoundary: MindBoundaryMeta = {
+    ...boundary,
+    ...(typeof patch.title === 'string' ? { title: patch.title.trim().slice(0, 40) } : {}),
+    ...(typeof patch.strokeColor === 'string' && patch.strokeColor.trim() ? { strokeColor: patch.strokeColor.trim() } : {}),
+    ...(typeof patch.fillColor === 'string' && patch.fillColor.trim() ? { fillColor: patch.fillColor.trim() } : {}),
+    ...(patch.borderStyle === 'solid' || patch.borderStyle === 'dashed' ? { borderStyle: patch.borderStyle } : {}),
+  };
+  const unchanged =
+    nextBoundary.title === boundary.title &&
+    nextBoundary.strokeColor === boundary.strokeColor &&
+    nextBoundary.fillColor === boundary.fillColor &&
+    nextBoundary.borderStyle === boundary.borderStyle;
+  if (unchanged) return null;
+  const afterBoundaries = beforeBoundaries.map((item) => (item.id === boundaryId ? nextBoundary : item));
+
+  return {
+    name: 'UpdateBoundaryCommand',
+    do: () => {
+      const currentHost = getMindNodes()?.[hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, afterBoundaries);
+      void applyDocumentMutation('history:update-boundary');
+    },
+    undo: () => {
+      const currentHost = getMindNodes()?.[hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, beforeBoundaries);
+      void applyDocumentMutation('history:undo-update-boundary');
+    },
+  };
+}
+
+function createDeleteBoundaryCommand(boundaryId: string): Command | null {
+  const found = findBoundaryById(boundaryId);
+  if (!found) return null;
+  const { hostNodeId } = found;
+  const hostNode = getMindNodes()?.[hostNodeId];
+  if (!hostNode) return null;
+  const beforeBoundaries = getNodeBoundaries(hostNode);
+  const afterBoundaries = beforeBoundaries.filter((item) => item.id !== boundaryId);
+
+  return {
+    name: 'DeleteBoundaryCommand',
+    do: () => {
+      const currentHost = getMindNodes()?.[hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, afterBoundaries);
+      if (selectedBoundaryId.value === boundaryId) {
+        selectedBoundaryId.value = null;
+      }
+      void applyDocumentMutation('history:delete-boundary');
+    },
+    undo: () => {
+      const currentHost = getMindNodes()?.[hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, beforeBoundaries);
+      setSelectedBoundary(boundaryId, { suppressRender: true });
+      void applyDocumentMutation('history:undo-delete-boundary');
+    },
+  };
+}
+
+function onSelectedBoundaryUpdate(
+  patch: Partial<Pick<MindBoundaryMeta, 'title' | 'strokeColor' | 'fillColor' | 'borderStyle'>>
+) {
+  if (!selectedBoundaryId.value) return;
+  const cmd = createUpdateBoundaryCommand(selectedBoundaryId.value, patch);
+  if (cmd) executeCommand(cmd);
+}
+
+function onSelectedBoundaryDelete() {
+  if (!selectedBoundaryId.value) return;
+  const cmd = createDeleteBoundaryCommand(selectedBoundaryId.value);
+  if (cmd) executeCommand(cmd);
+}
+
+function createBoundaryFromCurrentSelection() {
+  const candidate = resolveBoundaryCreationCandidate();
+  if (!candidate) {
+    window.$toast?.({ title: '请先选中单个主题或同级连续分支以添加外框', type: 'info' });
+    return false;
+  }
+  const existing = findMatchingBoundary(candidate);
+  if (existing) {
+    setSelectedBoundary(existing.id);
+    boundaryFocusTitleToken.value += 1;
+    return true;
+  }
+  const cmd = createAddBoundaryCommand(candidate);
+  if (!cmd) return false;
+  executeCommand(cmd);
+  return true;
+}
+
+function triggerHeaderBoundaryAction() {
+  return createBoundaryFromCurrentSelection();
+}
+
+function openLabelPopoverForNode(nodeId: string, anchor?: { x: number; y: number }) {
+  const node = getMindNodes()?.[nodeId];
+  if (!node) return;
+  let anchorX = anchor?.x ?? 0;
+  let anchorY = anchor?.y ?? 0;
+  if (!anchor) {
+    const rect = worldBoxes.value.get(nodeId);
+    const canvasEl = canvasRef.value;
+    if (rect && canvasEl) {
+      const canvasBounds = canvasEl.getBoundingClientRect();
+      const screen = worldToScreen(camera.value, rect.x1, rect.y2);
+      anchorX = canvasBounds.left + screen.x;
+      anchorY = canvasBounds.top + screen.y + 8;
+    } else {
+      anchorX = Math.round(window.innerWidth / 2 - 170);
+      anchorY = Math.round(window.innerHeight / 2 - 120);
+    }
+  }
+  labelPopover.value = {
+    visible: true,
+    nodeId,
+    anchorX,
+    anchorY,
+  };
+}
+
+function closeLabelPopover() {
+  labelPopover.value = { ...labelPopover.value, visible: false };
+}
+
+function onOutlinerEditLabels(payload: { nodeId: string; x: number; y: number }) {
+  setSingleSelected(payload.nodeId, { suppressFocus: true });
+  openLabelPopoverForNode(payload.nodeId, { x: payload.x, y: payload.y });
+}
+
+function createUpdateNodeLabelsCommand(
+  targetNodeIds: string[],
+  computeNextLabels: (current: string[]) => string[],
+  commandName = 'UpdateNodeLabelsCommand'
+): Command | null {
+  const nodes = getMindNodes();
+  if (!nodes) return null;
+  const validIds = Array.from(new Set(targetNodeIds)).filter((id) => !!nodes[id]);
+  if (!validIds.length) return null;
+  const beforeMap = new Map<string, string[]>();
+  const afterMap = new Map<string, string[]>();
+  let changed = false;
+  for (const id of validIds) {
+    const before = getNodeLabels(nodes[id]);
+    const after = normalizeNodeLabels(computeNextLabels(before));
+    beforeMap.set(id, before);
+    afterMap.set(id, after);
+    if (before.length !== after.length || before.some((v, idx) => v !== after[idx])) {
+      changed = true;
+    }
+  }
+  if (!changed) return null;
+  const invalidateIds = Array.from(
+    new Set(validIds.flatMap((id) => [id, ...collectAncestorNodeIds(id)]))
+  );
+
+  const applyMap = (map: Map<string, string[]>, reason: string) => {
+    const currentNodes = getMindNodes();
+    if (!currentNodes) return;
+    for (const [id, labels] of map.entries()) {
+      const node = currentNodes[id];
+      if (node) setNodeLabels(node, labels);
+    }
+    void applyDocumentMutation(`history:${reason}`, {
+      invalidateSubtreeHeightNodeIds: invalidateIds,
+    });
+  };
+
+  return {
+    name: commandName,
+    do: () => applyMap(afterMap, 'update-node-labels'),
+    undo: () => applyMap(beforeMap, 'undo-update-node-labels'),
+  };
+}
+
+function onLabelPopoverUpdate(nextLabels: string[]) {
+  if (!labelPopover.value.nodeId) return;
+  const cmd = createUpdateNodeLabelsCommand([labelPopover.value.nodeId], () => nextLabels);
+  if (cmd) executeCommand(cmd);
+}
+
+function addDraftLabelToSelectedNodes() {
+  const cleaned = formatPanelLabelDraft.value.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return;
+  const ids = getSelectedNodeIds();
+  if (!ids.length) return;
+  formatPanelLabelDraft.value = '';
+  const cmd = createUpdateNodeLabelsCommand(ids, (cur) => [...cur, cleaned], 'AddNodeLabelCommand');
+  if (cmd) executeCommand(cmd);
+}
+
+function removeLabelFromSelectedNodes(label: string) {
+  const ids = getSelectedNodeIds();
+  if (!ids.length) return;
+  const cmd = createUpdateNodeLabelsCommand(ids, (cur) => cur.filter((item) => item !== label), 'RemoveNodeLabelCommand');
+  if (cmd) executeCommand(cmd);
+}
+
+function toggleLabelOnSelectedNodes(label: string) {
+  const ids = getSelectedNodeIds();
+  if (!ids.length) return;
+  const nodes = getMindNodes() ?? {};
+  const allHave = ids.every((id) => getNodeLabels(nodes[id]).includes(label));
+  const cmd = createUpdateNodeLabelsCommand(
+    ids,
+    (cur) => (allHave ? cur.filter((item) => item !== label) : [...cur, label]),
+    allHave ? 'RemoveNodeLabelCommand' : 'AddNodeLabelCommand'
+  );
+  if (cmd) executeCommand(cmd);
 }
 
 function finishRelationHandleDrag(commit: boolean) {
@@ -10820,6 +11437,7 @@ defineExpose({
   triggerHeaderChildBranchAction,
   triggerHeaderRelationAction,
   triggerHeaderSummaryAction,
+  triggerHeaderBoundaryAction,
   zoomTo,
   fitToCanvas,
   centerOnRoot,
@@ -14009,6 +14627,8 @@ function createAddSiblingCommandAt(nodeId: string, options?: { insertBefore?: bo
   const mutationReason = insertBefore ? 'add-sibling-before' : 'add-sibling';
   const beforeSummaries = getNodeSummaries(parentNode);
   const afterSummaries = adjustSummariesForSiblingInsert(beforeSummaries, insertIndex);
+  const beforeBoundaries = getNodeBoundaries(parentNode);
+  const afterBoundaries = adjustBoundariesForSiblingInsert(beforeBoundaries, insertIndex);
 
   return {
     name: commandName,
@@ -14049,6 +14669,7 @@ function createAddSiblingCommandAt(nodeId: string, options?: { insertBefore?: bo
         ms: roundPerfMs(performance.now() - selectionStartedAt),
       });
       setNodeSummaries(currentParent, afterSummaries);
+      setNodeBoundaries(currentParent, afterBoundaries);
       void applyDocumentMutation(`history:${mutationReason}`, {
         ensureVisibleNodeId: newNodeId,
         invalidateSubtreeHeightNodeIds: [newNodeId, ...collectAncestorNodeIds(parentId)],
@@ -14063,6 +14684,7 @@ function createAddSiblingCommandAt(nodeId: string, options?: { insertBefore?: bo
       const nextIndex = currentParent.children.indexOf(newNodeId);
       if (nextIndex >= 0) currentParent.children.splice(nextIndex, 1);
       setNodeSummaries(currentParent, beforeSummaries);
+      setNodeBoundaries(currentParent, beforeBoundaries);
       delete currentNodes[newNodeId];
       const restoredSelectionId = resolveFallbackSelection(previousSelectionId, parentId);
       setSingleSelected(restoredSelectionId, { suppressRender: true, suppressFocus: true });
@@ -14083,6 +14705,7 @@ function createAddSiblingCommandAt(nodeId: string, options?: { insertBefore?: bo
       const nextIndex = Math.min(insertIndex, currentParent.children.length);
       if (!currentParent.children.includes(newNodeId)) currentParent.children.splice(nextIndex, 0, newNodeId);
       setNodeSummaries(currentParent, afterSummaries);
+      setNodeBoundaries(currentParent, afterBoundaries);
       setSingleSelected(newNodeId, { suppressRender: true });
       markNodePendingSpaceSelectAll(newNodeId);
       void applyDocumentMutation(`history:redo-${mutationReason}`, {
@@ -14208,6 +14831,9 @@ function rebuildSpatialCaches() {
   rebuildRelationCache(props.doc, worldBoxes.value);
   if (selectedRelationId.value && !findRelationById(selectedRelationId.value)) {
     selectedRelationId.value = null;
+  }
+  if (selectedBoundaryId.value && !findBoundaryById(selectedBoundaryId.value)) {
+    selectedBoundaryId.value = null;
   }
   if (allRelationsSelected.value && !getMindRelations().length) {
     allRelationsSelected.value = false;
@@ -14552,6 +15178,9 @@ async function redrawAllInternal(
   if (selectedRelationId.value && !findRelationById(selectedRelationId.value)) {
     selectedRelationId.value = null;
   }
+  if (selectedBoundaryId.value && !findBoundaryById(selectedBoundaryId.value)) {
+    selectedBoundaryId.value = null;
+  }
   if (allRelationsSelected.value && !getMindRelations().length) {
     allRelationsSelected.value = false;
   }
@@ -14714,6 +15343,15 @@ function updateHoverFromScreenPoint(screenX: number, screenY: number) {
   const markerHit = nextCollapseTagHoverId ? null : getMarkerHitAtWorldPoint(worldPoint);
   const nextHoverId = nextCollapseTagHoverId ?? markerHit?.nodeId ?? hitTest(screenX, screenY);
   const nextHoverRelationId = nextHoverId ? null : hitTestRelation(screenX, screenY, camera.value);
+  let nextHoverBoundaryId: string | null = null;
+  if (!nextHoverId && !nextHoverRelationId) {
+    const boundaryItems = collectMindBoundaryRects(getMindNodes() ?? {}, worldBoxes.value);
+    if (boundaryItems.length) {
+      const tolWorld = 8 / Math.max(camera.value.scale, 0.0001);
+      const bHit = hitTestMindBoundary(boundaryItems, worldPoint.x, worldPoint.y, tolWorld);
+      if (bHit) nextHoverBoundaryId = bHit.boundary.id;
+    }
+  }
 
   // Detect marker hover within the hovered node
   let nextHoveredMarker: { nodeId: string; index: number } | null = null;
@@ -14768,11 +15406,13 @@ function updateHoverFromScreenPoint(screenX: number, screenY: number) {
     nextHoverId === hoverNodeId.value &&
     nextCollapseTagHoverId === collapseTagHoverNodeId.value &&
     nextHoverRelationId === hoverRelationId.value &&
+    nextHoverBoundaryId === hoverBoundaryId.value &&
     !markerChanged &&
     !accessoryChanged
   ) return;
   hoverNodeId.value = nextHoverId;
   hoverRelationId.value = nextHoverRelationId;
+  hoverBoundaryId.value = nextHoverBoundaryId;
   hoveredMarker.value = nextHoveredMarker;
   hoveredAccessory.value = nextHoveredAccessory;
   collapseTagHoverNodeId.value = nextCollapseTagHoverId;
@@ -15076,6 +15716,23 @@ function onCanvasPointerDown(event: PointerEvent) {
     return;
   }
 
+  {
+    const boundaryItems = collectMindBoundaryRects(getMindNodes() ?? {}, worldBoxes.value);
+    if (boundaryItems.length) {
+      const tolWorld = 8 / Math.max(camera.value.scale, 0.0001);
+      const hitBoundary = hitTestMindBoundary(boundaryItems, downWorld.x, downWorld.y, tolWorld);
+      if (hitBoundary) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearRelationDraft({ suppressRender: true });
+        setSelectedBoundary(hitBoundary.boundary.id);
+        hoverBoundaryId.value = hitBoundary.boundary.id;
+        resetInteractionToIdle('pointerdown-boundary');
+        return;
+      }
+    }
+  }
+
   interactionState.value = {
     mode: 'pointerDownBlank',
     pointerId: event.pointerId,
@@ -15093,8 +15750,9 @@ function onCanvasPointerDown(event: PointerEvent) {
     shouldClearSelectionOnClick: !(event.ctrlKey || event.metaKey || event.shiftKey),
     dragCandidate: null,
   };
-  if (selectedRelationId.value || allRelationsSelected.value) {
+  if (selectedRelationId.value || selectedBoundaryId.value || allRelationsSelected.value) {
     selectedRelationId.value = null;
+    selectedBoundaryId.value = null;
     allRelationsSelected.value = false;
     pointerDownNeedsRender = true;
   }
@@ -15143,9 +15801,22 @@ async function onCanvasDoubleClick(event: MouseEvent) {
       relationFocusLabelToken.value += 1;
       return;
     }
+    const dblWorldPoint = screenToWorld(camera.value, screenX, screenY);
+    const boundaryItems = collectMindBoundaryRects(getMindNodes() ?? {}, worldBoxes.value);
+    if (boundaryItems.length) {
+      const tolWorld = 8 / Math.max(camera.value.scale, 0.0001);
+      const hitBoundary = hitTestMindBoundary(boundaryItems, dblWorldPoint.x, dblWorldPoint.y, tolWorld);
+      if (hitBoundary) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSelectedBoundary(hitBoundary.boundary.id);
+        boundaryFocusTitleToken.value += 1;
+        return;
+      }
+    }
     event.preventDefault();
     event.stopPropagation();
-    const worldPoint = screenToWorld(camera.value, screenX, screenY);
+    const worldPoint = dblWorldPoint;
     const { command } = createFreeRootCommandAt(worldPoint);
     executeCommand(command);
     return;
@@ -15398,6 +16069,7 @@ function formatContextShortcut(
     | 'paste'
     | 'delete'
     | 'link'
+    | 'labels'
     | 'drill'
     | 'toggle-collapse'
 ) {
@@ -15413,6 +16085,7 @@ function formatContextShortcut(
     case 'paste': return mac ? '⌘V' : 'Ctrl+V';
     case 'delete': return mac ? '⌫' : 'Del';
     case 'link': return mac ? '⌘K' : 'Ctrl+K';
+    case 'labels': return mac ? '⌘L' : 'Ctrl+L';
     case 'drill': return 'F6';
     case 'toggle-collapse': return '/';
   }
@@ -15622,6 +16295,9 @@ async function onCanvasContextMenu(event: MouseEvent) {
   const summaryMenuItem: MindContextMenuItem | null = canCreateSummaryFromCurrentSelection(hitId)
     ? { id: 'create-summary', label: '概要', icon: 'summary' }
     : null;
+  const boundaryMenuItem: MindContextMenuItem | null = resolveBoundaryCreationCandidate()
+    ? { id: 'create-boundary', label: '外框', icon: 'boundary' }
+    : null;
 
   const isCurrentDrillRoot = drillDownRootId.value === hitId;
   const canDrillDownHit =
@@ -15679,6 +16355,12 @@ async function onCanvasContextMenu(event: MouseEvent) {
             icon: 'external-link' as const,
             shortcut: formatContextShortcut('link'),
           },
+          {
+            id: 'edit-labels',
+            label: '管理自由标签…',
+            icon: 'tags' as const,
+            shortcut: formatContextShortcut('labels'),
+          },
         ]
       : []),
     { type: 'separator' },
@@ -15697,6 +16379,7 @@ async function onCanvasContextMenu(event: MouseEvent) {
     ...(secrecyMenuItem ? [secrecyMenuItem] : []),
     ...(relationMenuItem ? [relationMenuItem] : []),
     ...(summaryMenuItem ? [summaryMenuItem] : []),
+    ...(boundaryMenuItem ? [boundaryMenuItem] : []),
     { type: 'separator' },
     ...(canDrillDownHit
       ? [{
@@ -15830,6 +16513,10 @@ async function onCanvasContextMenu(event: MouseEvent) {
     openAccessoryPopoverForNode(hitId, 'link', { x: event.clientX, y: event.clientY });
     return;
   }
+  if (action === 'edit-labels') {
+    openLabelPopoverForNode(hitId, { x: event.clientX, y: event.clientY });
+    return;
+  }
   if (action === 'toggle-drill-down') {
     if (drillDownRootId.value === hitId) {
       exitDrillDown();
@@ -15865,6 +16552,10 @@ async function onCanvasContextMenu(event: MouseEvent) {
   }
   if (action === 'create-summary') {
     createSummaryFromCurrentSelection();
+    return;
+  }
+  if (action === 'create-boundary') {
+    createBoundaryFromCurrentSelection();
     return;
   }
   if (action === 'create-relation') {
@@ -16006,7 +16697,7 @@ function onCanvasPointerMove(event: PointerEvent) {
     }
     updateHoverFromScreenPoint(screenPoint.x, screenPoint.y);
     if (collapseTagHoverNodeId.value || hoveredAccessory.value) setCanvasCursor('pointer');
-    else if (hoverRelationId.value) setCanvasCursor('pointer');
+    else if (hoverRelationId.value || hoverBoundaryId.value) setCanvasCursor('pointer');
     else {
       const nodeWidthTarget = getPrimarySelectedNodeWidthTarget(screenPoint.x, screenPoint.y);
       if (nodeWidthTarget) {
@@ -16616,7 +17307,7 @@ function onWindowKeyDown(event: KeyboardEvent) {
   if (event.isComposing || isTextEditingActive(event.target)) {
     return;
   }
-  if (accessoryPopover.value.visible) {
+  if (accessoryPopover.value.visible || labelPopover.value.visible) {
     return;
   }
 
@@ -16639,6 +17330,7 @@ function onWindowKeyDown(event: KeyboardEvent) {
   const isCopyShortcut = isModifierPressed && !event.altKey && lowerKey === 'c';
   const isCutShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'x';
   const isEditLinkShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'k';
+  const isEditLabelsShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'l';
   const isDrillDownShortcut = !isModifierPressed && !event.altKey && !event.shiftKey && event.key === 'F6';
   const isLevelMarkerShortcut =
     isModifierPressed &&
@@ -16689,6 +17381,7 @@ function onWindowKeyDown(event: KeyboardEvent) {
     isSelectAllShortcut ||
     isCutShortcut ||
     isEditLinkShortcut ||
+    isEditLabelsShortcut ||
     isDrillDownShortcut ||
     isSlashCollapseShortcut ||
     isLevelMarkerShortcut ||
@@ -16778,6 +17471,11 @@ function onWindowKeyDown(event: KeyboardEvent) {
 
   if (isEditLinkShortcut && primarySelectedId) {
     openAccessoryPopoverForNode(primarySelectedId, 'link');
+    return;
+  }
+
+  if (isEditLabelsShortcut && primarySelectedId) {
+    openLabelPopoverForNode(primarySelectedId);
     return;
   }
 
@@ -16931,6 +17629,12 @@ function onWindowKeyDown(event: KeyboardEvent) {
 
   if (isDeleteShortcut && selectedRelationId.value) {
     executeCommand(createDeleteRelationCommand(selectedRelationId.value));
+    return;
+  }
+
+  if (isDeleteShortcut && selectedBoundaryId.value) {
+    const cmd = createDeleteBoundaryCommand(selectedBoundaryId.value);
+    if (cmd) executeCommand(cmd);
     return;
   }
 
@@ -17370,6 +18074,9 @@ function mcpSerializeNode(nodeId: string, options: any = {}) {
       ? [...node.markers]
       : (Array.isArray(node.markerKeys) ? [...node.markerKeys] : []);
   }
+  if (options.includeLabels) {
+    result.labels = getNodeLabels(node);
+  }
   if (options.includeRichText) result.richText = cloneRichText(getNodeRichText(node));
   if (options.includeStyle) result.style = mcpCloneJson(node.style ?? null);
   if (options.includeNotes) result.note = mcpGetNodeNote(node);
@@ -17382,6 +18089,7 @@ function mcpSerializeNode(nodeId: string, options: any = {}) {
       collapsed: !!node.collapsed,
       icon: node.icon ?? null,
       markers: mcpCloneJson(node.markers ?? node.markerKeys ?? null),
+      labels: getNodeLabels(node),
       style: mcpCloneJson(node.style ?? null),
       secrecy: mcpCloneJson(node.secrecy ?? null),
       nodeKind: node.nodeKind ?? null,
@@ -17412,6 +18120,9 @@ function mcpBuildOutlineNode(
     result.markers = Array.isArray(node.markers)
       ? [...node.markers]
       : (Array.isArray(node.markerKeys) ? [...node.markerKeys] : []);
+  }
+  if (options.includeLabels) {
+    result.labels = getNodeLabels(node);
   }
   if (maxDepth == null || depth < maxDepth) {
     const childOutlines = children
@@ -17559,6 +18270,19 @@ function mcpSearchNodes(params: any = {}) {
     throw error;
   }
 
+  const rawLabels = Array.isArray(params.labels)
+    ? params.labels
+    : (typeof params.label === 'string' && params.label.trim() ? [params.label.trim()] : []);
+  const filterLabels: string[] = rawLabels
+    .map((item: unknown) => (typeof item === 'string' ? item.replace(/\s+/g, ' ').trim() : ''))
+    .filter(Boolean);
+  const labelMatchMode = params.labelMatchMode ?? 'all';
+  if (!['all', 'any', 'none'].includes(labelMatchMode)) {
+    const error: any = new Error(`Invalid labelMatchMode: ${labelMatchMode}. Allowed: all, any, none`);
+    error.code = 'INVALID_ARGUMENT';
+    throw error;
+  }
+
   const hasMinDepth = Number.isInteger(params.minDepth);
   const hasMaxDepth = Number.isInteger(params.maxDepth);
   const hasAnyFilter = Boolean(
@@ -17567,6 +18291,8 @@ function mcpSearchNodes(params: any = {}) {
     || noteIncludes
     || markerKeys.length
     || typeof params.hasMarkers === 'boolean'
+    || filterLabels.length
+    || typeof params.hasLabels === 'boolean'
     || typeof params.collapsed === 'boolean'
     || typeof params.hasChildren === 'boolean'
     || typeof params.hasNote === 'boolean'
@@ -17576,9 +18302,10 @@ function mcpSearchNodes(params: any = {}) {
     || params.parentId
     || params.countOnly === true
     || params.includeMarkerStats === true
+    || params.includeLabelStats === true
   );
   if (!hasAnyFilter) {
-    const error: any = new Error('Provide query or at least one filter (markerKeys, hasMarkers, parentId, minDepth, maxDepth, collapsed, hasChildren, hasNote, countOnly, includeMarkerStats)');
+    const error: any = new Error('Provide query or at least one filter (markerKeys, hasMarkers, labels, hasLabels, parentId, minDepth, maxDepth, collapsed, hasChildren, hasNote, countOnly, includeMarkerStats, includeLabelStats)');
     error.code = 'INVALID_ARGUMENT';
     throw error;
   }
@@ -17589,6 +18316,7 @@ function mcpSearchNodes(params: any = {}) {
   const normalizedNoteIncludes = caseSensitive ? noteIncludes : noteIncludes.toLowerCase();
   const countOnly = params.countOnly === true;
   const includeMarkerStats = params.includeMarkerStats === true || countOnly;
+  const includeLabelStats = params.includeLabelStats === true;
   const limit = Math.max(1, Math.min(500, Number.parseInt(String(params.limit ?? 50), 10) || 50));
   const offset = Math.max(0, Number.parseInt(String(params.offset ?? 0), 10) || 0);
 
@@ -17604,6 +18332,9 @@ function mcpSearchNodes(params: any = {}) {
   const byGroup: Record<string, number> = {};
   let markedCount = 0;
   let unmarkedCount = 0;
+  const byLabel: Record<string, number> = {};
+  let labeledCount = 0;
+  let unlabeledCount = 0;
 
   for (const entry of candidates) {
     const { node, depth } = entry;
@@ -17634,6 +18365,14 @@ function mcpSearchNodes(params: any = {}) {
       if (markerMatchMode === 'none' && markerKeys.some((key: string) => nodeMarkers.includes(key))) continue;
     }
 
+    const nodeLabels = getNodeLabels(node);
+    if (typeof params.hasLabels === 'boolean' && (nodeLabels.length > 0) !== params.hasLabels) continue;
+    if (filterLabels.length) {
+      if (labelMatchMode === 'all' && !filterLabels.every((lbl: string) => nodeLabels.includes(lbl))) continue;
+      if (labelMatchMode === 'any' && !filterLabels.some((lbl: string) => nodeLabels.includes(lbl))) continue;
+      if (labelMatchMode === 'none' && filterLabels.some((lbl: string) => nodeLabels.includes(lbl))) continue;
+    }
+
     if (needle || normalizedTextIncludes || normalizedNoteIncludes) {
       const text = mcpGetNodeText(node);
       const cmpText = caseSensitive ? text : text.toLowerCase();
@@ -17661,6 +18400,17 @@ function mcpSearchNodes(params: any = {}) {
         unmarkedCount += 1;
       }
     }
+
+    if (includeLabelStats) {
+      if (nodeLabels.length) {
+        labeledCount += 1;
+        for (const lbl of nodeLabels) {
+          byLabel[lbl] = (byLabel[lbl] || 0) + 1;
+        }
+      } else {
+        unlabeledCount += 1;
+      }
+    }
   }
 
   const totalMatchedCount = matched.length;
@@ -17671,6 +18421,7 @@ function mcpSearchNodes(params: any = {}) {
         _nodes: nodes,
         depth,
         includeMarkers: params.includeMarkers === true || markerKeys.length > 0 || typeof params.hasMarkers === 'boolean',
+        includeLabels: params.includeLabels === true || filterLabels.length > 0 || typeof params.hasLabels === 'boolean',
         includeCollapsed: params.includeCollapsed === true || typeof params.collapsed === 'boolean',
       }));
 
@@ -17689,6 +18440,14 @@ function mcpSearchNodes(params: any = {}) {
       unmarkedCount,
       byMarker,
       byGroup,
+    };
+  }
+  if (includeLabelStats) {
+    response.labelStats = {
+      totalMatched: totalMatchedCount,
+      labeledCount,
+      unlabeledCount,
+      byLabel,
     };
   }
   return response;
@@ -18383,7 +19142,14 @@ watch(
 );
 
 watch(
-  [() => !!props.showSearchPanel, () => searchPanelTab.value, () => searchResolvedTextQuery.value, () => searchMarkerKeys.value.join('|'), contentRevision],
+  [
+    () => !!props.showSearchPanel,
+    () => searchPanelTab.value,
+    () => searchResolvedTextQuery.value,
+    () => searchMarkerKeys.value.join('|'),
+    () => searchLabels.value.join('|'),
+    contentRevision,
+  ],
   ([visible]) => {
     closeSearchExportDropdown();
     if (!visible) {
@@ -21124,5 +21890,181 @@ onBeforeUnmount(() => {
 .edge-style-label {
   font-size: 11.5px;
   font-weight: 500;
+}
+
+.search-label-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.08);
+}
+
+.search-label-pill-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.search-label-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0.85;
+  transition: opacity 0.12s ease, box-shadow 0.12s ease;
+  &:hover {
+    opacity: 1;
+  }
+  &.is-selected {
+    opacity: 1;
+    box-shadow: 0 0 0 1.5px #2563eb;
+  }
+}
+
+.search-label-pill-count {
+  font-size: 10px;
+  opacity: 0.72;
+}
+
+.search-result-labels {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.search-result-label-chip {
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 500;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.format-free-labels-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.format-free-labels-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.format-free-labels-hint {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.format-free-labels-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.format-free-label-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.format-free-label-remove {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.72;
+  &:hover {
+    opacity: 1;
+    background: rgba(15, 23, 42, 0.08);
+  }
+}
+
+.format-free-labels-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.format-free-labels-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12px;
+  outline: none;
+  &:focus {
+    border-color: #2563eb;
+    background: #ffffff;
+  }
+}
+
+.format-free-labels-add {
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 10px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+}
+
+.format-free-labels-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.format-free-label-suggestion {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0.85;
+  &:hover {
+    opacity: 1;
+  }
+  &.is-selected {
+    opacity: 1;
+    box-shadow: 0 0 0 1.5px #2563eb;
+  }
 }
 </style>

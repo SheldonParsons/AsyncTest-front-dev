@@ -218,7 +218,9 @@ import {
   RotateCcw,
   Scissors,
   Shield,
+  SquareDashed,
   Tag,
+  Tags,
   Trash2,
   UnfoldVertical,
   Upload,
@@ -248,6 +250,8 @@ export type MindContextMenuIconName =
   | 'eraser'
   | 'link'
   | 'summary'
+  | 'boundary'
+  | 'tags'
   | 'shield'
   | 'collapse-single'
   | 'expand-single'
@@ -296,6 +300,8 @@ const ICON_MAP: Record<MindContextMenuIconName, Component> = {
   eraser: Eraser,
   link: Link2,
   summary: Braces,
+  boundary: SquareDashed,
+  tags: Tags,
   shield: Shield,
   'collapse-single': FoldVertical,
   'expand-single': UnfoldVertical,

@@ -104,6 +104,20 @@
             @keydown="onInputKeyDown($event, row, rowIndex)"
           />
 
+          <span v-if="row.labels.length" class="mind-outliner__labels">
+            <button
+              v-for="label in row.labels"
+              :key="label"
+              type="button"
+              class="mind-outliner__label-pill"
+              :style="getLabelPillStyle(label)"
+              :title="`点击管理标签：${label}`"
+              @click.stop="emit('editLabels', { nodeId: row.nodeId, x: $event.clientX, y: $event.clientY })"
+            >
+              {{ label }}
+            </button>
+          </span>
+
           <span v-if="row.collapsed && row.descendantCount > 0" class="mind-outliner__collapsed-pill">
             +{{ row.descendantCount }}
           </span>
@@ -140,6 +154,15 @@
               @click.stop="handleAddChildClick(row.nodeId)"
             >
               <Plus :size="13" :stroke-width="2" />
+            </button>
+            <button
+              type="button"
+              class="mind-outliner__row-btn"
+              title="管理自由标签"
+              aria-label="管理自由标签"
+              @click.stop="emit('editLabels', { nodeId: row.nodeId, x: $event.clientX, y: $event.clientY })"
+            >
+              <Tag :size="12" :stroke-width="2" />
             </button>
             <button
               type="button"
@@ -188,10 +211,12 @@ import {
   GitBranch,
   ListTree,
   Plus,
+  Tag,
 } from '@/components/icons/lucide';
-import { getNodeHref, getNodeNote, getNodePlainText, hasNodeHref, hasNodeNote } from '@/mind/core/nodeContent';
+import { getNodeHref, getNodeLabels, getNodeNote, getNodePlainText, hasNodeHref, hasNodeNote } from '@/mind/core/nodeContent';
 import { getActiveMind } from '../actions/useDocUtils';
 import { resolveNodeMarkers } from '../nodeMarkers';
+import { resolveNodeLabelColor } from '../nodeLabels';
 import { getMindNodeDefaultVisualStyle } from '../nodeStyles';
 
 export type OutlinerRow = {
@@ -204,6 +229,7 @@ export type OutlinerRow = {
   collapsed: boolean;
   descendantCount: number;
   markers: Array<{ key: string; label: string; src: string }>;
+  labels: string[];
   hasNote: boolean;
   notePreview: string;
   hasHref: boolean;
@@ -234,6 +260,7 @@ const emit = defineEmits<{
   collapseAll: [];
   editNote: [payload: { nodeId: string; x: number; y: number }];
   editLink: [payload: { nodeId: string; x: number; y: number }];
+  editLabels: [payload: { nodeId: string; x: number; y: number }];
   openHref: [href: string];
   focusInCanvas: [nodeId: string];
   switchToCanvas: [];
@@ -259,6 +286,15 @@ function setInputRef(nodeId: string, el: HTMLTextAreaElement | null) {
 function autoResizeTextarea(el: HTMLTextAreaElement) {
   el.style.height = 'auto';
   el.style.height = `${Math.max(24, el.scrollHeight)}px`;
+}
+
+function getLabelPillStyle(label: string) {
+  const p = resolveNodeLabelColor(label, props.isDark);
+  return {
+    backgroundColor: p.bg,
+    borderColor: p.border,
+    color: p.text,
+  };
 }
 
 function countDescendants(nodes: Record<string, any>, nodeId: string, seen = new Set<string>()): number {
@@ -298,6 +334,7 @@ const rows = computed<OutlinerRow[]>(() => {
       collapsed: !!node.collapsed,
       descendantCount: children.length > 0 ? countDescendants(nodes, nodeId) : 0,
       markers: resolveNodeMarkers(node).map((m: any) => ({ key: m.key, label: m.label, src: m.src })),
+      labels: getNodeLabels(node),
       hasNote: hasNodeNote(node),
       notePreview: note.length > 80 ? `${note.slice(0, 80)}…` : note,
       hasHref: hasNodeHref(node),
@@ -784,6 +821,27 @@ function onRowDragEnd() {
   justify-content: center;
   cursor: pointer;
   padding: 0;
+}
+
+.mind-outliner__labels {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  max-width: 240px;
+}
+
+.mind-outliner__label-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
 .mind-outliner__acc-btn--note {

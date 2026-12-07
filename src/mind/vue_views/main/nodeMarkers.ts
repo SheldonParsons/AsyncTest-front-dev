@@ -1,5 +1,6 @@
 import type { MindNodeLike } from '@/mind/core/nodeContent';
 import type { WorldRect } from './geom/rect';
+import { getNodeLabelBandHeight } from './nodeLabels';
 import { MIND_MARKER_GROUPS, getMindMarkerMeta } from '@/mind/markerRegistry.js';
 
 export const NODE_MARKER_GROUPS = [
@@ -141,8 +142,15 @@ export function measureNodeMarkerRow(node: MindNodeLike | null | undefined) {
   };
 }
 
-export function getNodeBodyWorldRect(_node: MindNodeLike | null | undefined, rect: WorldRect): WorldRect {
-  return rect;
+export function getNodeBodyWorldRect(node: MindNodeLike | null | undefined, rect: WorldRect): WorldRect {
+  const labelBandH = getNodeLabelBandHeight(node);
+  if (labelBandH <= 0) return rect;
+  return {
+    x1: rect.x1,
+    y1: rect.y1,
+    x2: rect.x2,
+    y2: Math.max(rect.y1 + 20, rect.y2 - labelBandH),
+  };
 }
 
 export function getNodeMarkerRowStartX(node: MindNodeLike | null | undefined, bodyRect: WorldRect) {

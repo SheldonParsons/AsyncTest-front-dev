@@ -8,7 +8,7 @@ import {
     getActiveMind
 } from './useDocUtils';
 import { collectSubtreeNodeIds } from '@/mind/core/commands/subtreeSnapshot';
-import { getNodeHref, getNodeNote } from '@/mind/core/nodeContent';
+import { getNodeHref, getNodeLabels, getNodeNote } from '@/mind/core/nodeContent';
 import { doSummaryRangesOverlap, getNodeSummaries, getRegularChildIds, getNodeSummaryLaneMap } from '@/mind/core/summaryMeta';
 import { getMindFontLayoutEpoch, measureNodeVisualLayout, type NodeTextLayout } from '../textLayout';
 import { getMindNodeRole } from '../nodeStyles';
@@ -94,6 +94,7 @@ export function useLayout(
         textStyleRef: unknown;
         imageRef: unknown;
         markersRef: unknown;
+        labelsKey: string;
         noteValue: string;
         hrefValue: string;
         result: { w: number; h: number; bodyH: number; markerBandH: number; subtreeH: number };
@@ -160,6 +161,7 @@ export function useLayout(
             const colorSchemeKey = resolveMindDocumentColorSchemeKey(props.doc);
             const noteValue = getNodeNote(node);
             const hrefValue = getNodeHref(node);
+            const labelsKey = getNodeLabels(node).join('\u0001');
             const cached = nodeMeasureCache.get(node);
             if (
                 trustExistingNodeMeasureCache &&
@@ -168,6 +170,7 @@ export function useLayout(
                 cached.fontEpoch === currentFontEpoch &&
                 cached.role === role &&
                 cached.colorSchemeKey === colorSchemeKey &&
+                cached.labelsKey === labelsKey &&
                 cached.noteValue === noteValue &&
                 cached.hrefValue === hrefValue
             ) {
@@ -190,6 +193,7 @@ export function useLayout(
                 cached.textStyleRef === textStyleRef &&
                 cached.imageRef === node.image &&
                 cached.markersRef === node.markers &&
+                cached.labelsKey === labelsKey &&
                 cached.noteValue === noteValue &&
                 cached.hrefValue === hrefValue
             ) {
@@ -220,6 +224,7 @@ export function useLayout(
                 textStyleRef,
                 imageRef: node.image,
                 markersRef: node.markers,
+                labelsKey,
                 noteValue,
                 hrefValue,
                 result,
@@ -473,8 +478,8 @@ export function useLayout(
         const m = measureNode(ctx, n, nodeId);
         const sh = subtreeHeight(nodes, nodeId, ctx, vGap);
 
-        // 将 body 居中于子树分配空间内，保证 body 中心 == 子树中心，从而连线锚点正确对齐
-        const y = topY + (sh - m.bodyH) / 2;
+        // 将节点整体（含底部自由标签区）居中于子树分配空间内，避免底部标签溢出到下方同级节点
+        const y = topY + (sh - m.h) / 2;
         const nextBox = { x: nodeX, y, w: m.w, h: m.h };
         layoutLocal.set(nodeId, nextBox);
         nodeGapById.set(nodeId, { hGap, vGap });
@@ -508,7 +513,7 @@ export function useLayout(
             const childNode = nodes?.[child.nodeId];
             const childMeasure = childNode ? measureNode(ctx, childNode, child.nodeId) : null;
             const childX = nodeX + m.w + hGap;
-            const childY = cursorY + (child.height - (childMeasure?.bodyH ?? 0)) / 2;
+            const childY = cursorY + (child.height - (childMeasure?.h ?? 0)) / 2;
             const previousChildBox = previousLayoutSnapshot?.get(child.nodeId);
             const canTranslateSubtree =
                 !!childNode &&
@@ -747,7 +752,7 @@ export function useLayout(
             if (root?.rootKind === 'free') {
                 const rootMeasure = measureNode(ctx, nodes?.[rootId], rootId);
                 const rootSubtreeHeight = subtreeHeight(nodes, rootId, ctx, vGap);
-                const anchoredTopY = rootPos.y - (rootSubtreeHeight - rootMeasure.bodyH) / 2;
+                const anchoredTopY = rootPos.y - (rootSubtreeHeight - rootMeasure.h) / 2;
                 place(nodes, rootId, ctx, rootPos.x, anchoredTopY, hGap, vGap);
             } else {
                 place(nodes, rootId, ctx, rootPos.x, rootPos.y, hGap, vGap);
