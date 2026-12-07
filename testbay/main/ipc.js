@@ -58,9 +58,15 @@ export function registerTestbayIpc() {
   if (registered) return;
   registered = true;
 
-  ipcMain.handle('testbay:call', async (_event, payload = {}) => {
+  ipcMain.handle('testbay:call', async (event, payload = {}) => {
     const { name, args } = payload || {};
-    return callTool(name, args || {});
+    const sender = event.sender;
+    // 长任务（启动模拟器）的阶段回调：直推渲染进程，UI 的进度条才有真实阶段
+    return callTool(name, args || {}, {
+      onStage: (stage) => {
+        if (!sender.isDestroyed()) sender.send('testbay:stage', { name, stage });
+      },
+    });
   });
 
   ipcMain.handle('testbay:status', async () => statusSnapshot());
@@ -75,7 +81,7 @@ export function registerTestbayIpc() {
     error: {
       code: 'E_TOOL_PENDING',
       message: '截图尚未接入（计划批 D）',
-      hint: '当前批次只开放环境检测与设备列表',
+      hint: '当前批次开放环境检测、设备列表与模拟器启停',
     },
   }));
 

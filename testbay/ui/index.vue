@@ -29,6 +29,7 @@
         :busy-avd="busyAvd"
         :elapsed="elapsed"
         :stage="stage"
+        :stopping="stopping"
         @refresh="loadDevices"
         @start="startDevice"
         @stop="stopDevice"
@@ -153,9 +154,12 @@ const globalError = ref('');
 const logs = ref<LogEntry[]>([]);
 let logSeq = 0;
 const busyAvd = ref<string | null>(null);
+const stopping = ref(false);
 const stage = ref('');
 const elapsed = ref(0);
 let tickTimer: ReturnType<typeof setInterval> | null = null;
+/** 阶段推送的退订函数（启动模拟器时主进程主动推 booting/bootanim/package/unlock/ui/ready） */
+let offStage: (() => void) | null = null;
 
 const screenImage = computed(() => screenResult.value?.dataUrl ?? null);
 const onlineDevices = computed(() => deviceData.value?.devices.filter((d) => d.state === 'device') ?? []);
@@ -335,9 +339,16 @@ async function startDevice(avd: string | null) {
 }
 
 async function stopDevice(serial: string | null) {
-  const reply = await call('cwz_device_stop', serial ? { serial } : {});
-  if (reply?.ok) await loadDevices();
-  else if (reply) globalError.value = reply.error?.message || '停止设备失败';
+  if (stopping.value) return;
+  stopping.value = true;
+  globalError.value = '';
+  try {
+    const reply = await call('cwz_device_stop', serial ? { serial } : {});
+    if (reply?.ok) await loadDevices();
+    else if (reply) globalError.value = reply.error?.message || '停止设备失败';
+  } finally {
+    stopping.value = false;
+  }
 }
 
 async function captureScreen(args: { serial?: string; compare?: string }) {
@@ -401,12 +412,23 @@ function onKeydown(event: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener('keydown', onKeydown);
   document.addEventListener('visibilitychange', onVisibilityChange);
+  const client = api();
+  if (typeof client?.onStage === 'function') {
+    offStage = client.onStage((payload) => {
+      if (!payload?.stage) return;
+      // 只有启动类长任务更新阶段；其它工具没有阶段语义
+      if (payload.name === 'cwz_device_start' || payload.name === 'cwz_show_emulator') {
+        stage.value = payload.stage;
+      }
+    });
+  }
   void bootstrap();
 });
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
   document.removeEventListener('visibilitychange', onVisibilityChange);
   if (tickTimer) clearInterval(tickTimer);
+  if (offStage) { offStage(); offStage = null; }
 });
 </script>
 

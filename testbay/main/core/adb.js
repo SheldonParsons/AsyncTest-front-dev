@@ -199,6 +199,18 @@ export function adbRead(config, serial, args, options = {}) {
   return runTool(config.adb, ['-s', serial, ...args], options);
 }
 
+/**
+ * adb 写操作：先拿设备写锁再执行，避免与 UI 并发操作互相踩（对齐 `adb_write`）。
+ * @param {any} config
+ * @param {string} serial
+ * @param {string[]} args
+ * @param {{avd?: string | null, timeout?: number}} [options]
+ */
+export async function adbWrite(config, serial, args, options = {}) {
+  const { avd = null, ...rest } = options;
+  return withWriteLock({ serial, avd }, () => adbRead(config, serial, args, rest));
+}
+
 /** adb 只读字节流（截图 / uiautomator dump 等） */
 export async function adbReadBytes(config, serial, args, options = {}) {
   const result = await adbRead(config, serial, args, { ...options, binary: true });
@@ -287,14 +299,16 @@ export async function getAvdName(config, serial) {
   }
 }
 
-function pidAlive(pid) {
+/** 进程是否存活（`process.kill(pid, 0)` 探活，权限不足按存活处理） */
+export function pidAlive(pid) {
   const target = Number(pid);
   if (!Number.isFinite(target) || target <= 0) return false;
   try {
     process.kill(target, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    // EPERM 表示进程存在但无权限探活，不能判死，否则会误删归属记录
+    return error?.code === 'EPERM';
   }
 }
 

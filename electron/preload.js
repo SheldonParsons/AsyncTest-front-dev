@@ -215,6 +215,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
         screen: (args = {}) => ipcRenderer.invoke('testbay:screen', args),
         pickFile: (options = {}) => ipcRenderer.invoke('testbay:pickFile', options),
         mcpConfig: () => ipcRenderer.invoke('testbay:mcpConfig'),
+        // 长任务阶段推送（启动模拟器：booting → bootanim → package → unlock → ui → ready）
+        onStage: (callback) => {
+            const handler = (event, data) => callback(data);
+            ipcRenderer.on('testbay:stage', handler);
+            return () => ipcRenderer.removeListener('testbay:stage', handler);
+        },
     },
 
     python: {

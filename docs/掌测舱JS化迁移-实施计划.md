@@ -1,7 +1,7 @@
 # 掌测舱 JS 化迁移 · 实施计划
 
-> 状态：**批 A 已实施（2026-12-07）**，D1~D4 按建议拍板；批 B~E 待做
-> 基线：Gitee 暂存仓 `main` @ `6e61190`（批 3 已提交）
+> 状态：**批 A、批 B 已实施（2026-12-07）**，D1~D4 按建议拍板；批 C~E 待做
+> 基线：Gitee 暂存仓 `main` @ `1c3ae3e`（批 A 已提交）
 > 目标：把掌测舱从「独立 Python 子进程服务」改造为「AsyncTest Electron 主进程内的 JS 模块」
 > 本文只管工程批次、迁移映射、文件改动与交付清单。UI 视觉以《掌测舱接入AsyncTest-界面设计方案》+ 视觉稿 v2 为准。
 
@@ -346,11 +346,19 @@ testbay/
 
 自测：`node --test` 22 项全绿；`vue-tsc` 213 条历史报错持平、testbay 相关 0；`vite build` 通过；`main.js`/`preload.js`/全部新文件 `node --check` 通过。**Electron 实机点按需智爷手验**（当前环境起不了 GUI）。
 
-### 批 B · 设备与模拟器
+### 批 B · 设备与模拟器 · ✅ 已实施
 
 - `device_start` / `device_stop` / `wait_ready` / `show_emulator`
 - 对齐超时、进度、owned devices 状态文件
 - **验收**：能幂等启停模拟器；长任务期间 UI 按钮禁用且有加载态；关窗后无残留 adb/emulator 进程
+
+**实施记录（2026-12-07）**，与上面计划有 3 处差异：
+
+1. **阶段推送走新增 IPC 通道** `testbay:stage`：`callTool(name, args, {onStage})` → `webContents.send` → `electronAPI.testbay.onStage`。Python 版的 `on_stage` 回调在 MCP 层根本没接到 UI，这次补上了，UI 的 `launching/booting/bootanim/package/unlock/ui` 文案终于有真实数据源
+2. **`show_emulator` 退化为「窗口模式启动」**（D2 定案不迁 `emulator_host.py`），返回 `shown` / `window: 'native'`；已在运行时只等就绪，不重复拉起
+3. **`wait_ready` 不做独立 MCP 工具**（与 Python 一致）：它是 `device_start` 的内部阶段，只导出函数供测试与后续批 C/D 复用
+
+自测：`node --test` **31 项全绿**（新增 8 项设备用例，含幂等、阶段顺序、归属记录、三种 stop 短路、就绪超时）；`vue-tsc` 213 条历史报错持平、testbay 相关 0；`vite build` 通过。**真机启停需智爷手验**（本机无 SDK/AVD，只能验证报错链路）。
 
 ### 批 C · 应用与文件
 

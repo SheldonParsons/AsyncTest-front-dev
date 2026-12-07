@@ -62,7 +62,7 @@
       <button
         class="dp-btn dp-btn-primary"
         type="button"
-        :disabled="loading || !!busyAvd || !selected"
+        :disabled="loading || !!busyAvd || stopping || !selected"
         @click="emit('start', selected)"
       >
         <LoaderCircle v-if="busyAvd" :size="14" class="is-spinning" />
@@ -73,11 +73,12 @@
         class="dp-btn dp-btn-ghost"
         :class="{ 'is-confirm': confirmStop }"
         type="button"
-        :disabled="loading || !!busyAvd || !stopTarget"
+        :disabled="loading || !!busyAvd || stopping || !stopTarget"
         @click="onStop"
       >
-        <CircleStop :size="14" />
-        {{ confirmStop ? `确认停止 · ${countdown}s` : stopExternal ? '停止外部设备' : '停止设备' }}
+        <LoaderCircle v-if="stopping" :size="14" class="is-spinning" />
+        <CircleStop v-else :size="14" />
+        {{ stopping ? '停止中…' : confirmStop ? `确认停止 · ${countdown}s` : stopExternal ? '停止外部设备' : '停止设备' }}
       </button>
     </div>
 
@@ -99,6 +100,7 @@ const props = defineProps<{
   busyAvd: string | null;
   elapsed: number;
   stage: string;
+  stopping: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -140,6 +142,7 @@ function errorAvd(avd: string) {
 }
 function stateText(avd: string) {
   if (props.busyAvd === avd) return '启动中 · 请稍候';
+  if (props.stopping && props.devices.some((d) => d.avd === avd)) return '停止中 · 请稍候';
   const item = props.devices.find((d) => d.avd === avd);
   if (item?.state === 'device') return `运行中 · ${item.serial}`;
   if (item) return `已连接 · ${item.state}`;

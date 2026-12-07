@@ -7,9 +7,22 @@ import test from 'node:test';
 
 import { PENDING_TOOLS, callTool, hasTool, listToolNames, listTools } from '../main/registry.js';
 
-test('批 A 已接入 3 个工具', () => {
+test('批 A+B 已接入 6 个工具', () => {
   const names = listToolNames();
-  assert.deepEqual(names.sort(), ['cwz_device_list', 'cwz_env_check', 'cwz_sdk_dir']);
+  assert.deepEqual(names.sort(), [
+    'cwz_device_list',
+    'cwz_device_start',
+    'cwz_device_stop',
+    'cwz_env_check',
+    'cwz_sdk_dir',
+    'cwz_show_emulator',
+  ]);
+});
+
+test('设备类工具不在待接入表里', () => {
+  for (const name of ['cwz_device_start', 'cwz_device_stop', 'cwz_show_emulator']) {
+    assert.equal(PENDING_TOOLS[name], undefined);
+  }
 });
 
 test('tools/list 元数据含 name/description/inputSchema', () => {

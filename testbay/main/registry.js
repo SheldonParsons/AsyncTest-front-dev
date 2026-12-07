@@ -14,12 +14,12 @@
 
 import { loadConfig } from './core/config.js';
 import { toErrorPayload } from './core/errors.js';
-import { deviceList } from './tools/device.js';
+import { deviceList, deviceStart, deviceStop, showEmulator } from './tools/device.js';
 import { envCheck } from './tools/env.js';
 import { sdkDir } from './tools/sdk.js';
 
 /**
- * @typedef {{name: string, description: string, inputSchema: object, handler: (args: any) => Promise<any>}} ToolDef
+ * @typedef {{name: string, description: string, inputSchema: object, handler: (args: any, hooks?: {onStage?: (stage: string) => void, signal?: AbortSignal}) => Promise<any>}} ToolDef
  */
 
 /** @type {Map<string, ToolDef>} */
@@ -55,11 +55,65 @@ register({
   handler: async (args) => sdkDir(args),
 });
 
+register({
+  name: 'cwz_device_start',
+  description: '幂等启动模拟器并等到可操作（开机完成、开机动画停止、包管理器可用、UI dump 成功、已解锁）',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      avd: { type: 'string', description: 'AVD 名称，省略用配置默认' },
+      headless: { type: 'boolean', description: '无窗口启动' },
+      timeout: { type: 'integer', description: '等待秒数，默认 180' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args, hooks) => {
+    const timeout = Number(args?.timeout);
+    return deviceStart(loadConfig(), {
+      avd: args?.avd ?? null,
+      headless: Boolean(args?.headless),
+      timeout: Number.isFinite(timeout) && timeout > 0 ? timeout : 180,
+      onStage: hooks?.onStage,
+      signal: hooks?.signal,
+    });
+  },
+});
+
+register({
+  name: 'cwz_device_stop',
+  description: '幂等停止设备；只停本程序启动的模拟器，不会误杀外部设备',
+  inputSchema: {
+    type: 'object',
+    properties: { serial: { type: 'string', description: '设备序列号，省略用配置默认' } },
+    additionalProperties: false,
+  },
+  handler: async (args) => deviceStop(loadConfig(), args?.serial ?? null),
+});
+
+register({
+  name: 'cwz_show_emulator',
+  description: '以窗口模式启动模拟器；已在运行则直接等到就绪',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      avd: { type: 'string', description: 'AVD 名称，省略用配置默认' },
+      timeout: { type: 'integer', description: '等待秒数，默认 180' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args, hooks) => {
+    const timeout = Number(args?.timeout);
+    return showEmulator(loadConfig(), {
+      avd: args?.avd ?? null,
+      timeout: Number.isFinite(timeout) && timeout > 0 ? timeout : 180,
+      onStage: hooks?.onStage,
+      signal: hooks?.signal,
+    });
+  },
+});
+
 /** 尚未接入的工具 → 所属批次 */
 export const PENDING_TOOLS = {
-  cwz_device_start: 'B',
-  cwz_device_stop: 'B',
-  cwz_show_emulator: 'B',
   cwz_apk_inspect: 'C',
   cwz_apk_install: 'C',
   cwz_app_launch: 'C',
@@ -99,9 +153,10 @@ export function hasTool(name) {
  * 调用工具，永不抛异常（错误统一进 error 字段）。
  * @param {string} name
  * @param {Record<string, any>} [args]
+ * @param {{onStage?: (stage: string) => void, signal?: AbortSignal}} [hooks] 长任务的阶段回调 / 取消信号
  * @returns {Promise<{ok: boolean, data: any, error: {code: string, message: string, hint?: string, data?: any} | null}>}
  */
-export async function callTool(name, args = {}) {
+export async function callTool(name, args = {}, hooks = {}) {
   if (typeof name !== 'string' || !name) {
     return { ok: false, data: null, error: { code: 'E_UNKNOWN', message: '缺少工具名' } };
   }
@@ -115,7 +170,7 @@ export async function callTool(name, args = {}) {
         error: {
           code: 'E_TOOL_PENDING',
           message: `${name} 尚未接入（计划批 ${batch}）`,
-          hint: '该能力正在从 Python 迁移到 JS，当前批次只开放环境检测与设备列表',
+          hint: '该能力正在从 Python 迁移到 JS，当前批次开放环境检测、设备列表与模拟器启停',
         },
       };
     }
@@ -123,7 +178,7 @@ export async function callTool(name, args = {}) {
   }
 
   try {
-    const data = await def.handler(args ?? {});
+    const data = await def.handler(args ?? {}, hooks);
     return { ok: true, data: data ?? null, error: null };
   } catch (error) {
     return { ok: false, data: null, error: toErrorPayload(error) };
