@@ -16,16 +16,16 @@ export type NodeLabelColorStyle = {
   text: string;
 };
 
-// Refined XMind-inspired flat low-saturation tag palette (borderless / whisper tint)
+// Refined XMind-inspired flat pastel tag palette — crisp and clearly distinguishable on both white canvas and tinted boundaries
 const LIGHT_LABEL_PALETTE: ReadonlyArray<NodeLabelColorStyle> = [
-  { bg: '#eef2ff', border: 'transparent', text: '#3730a3' },
-  { bg: '#ecfdf5', border: 'transparent', text: '#065f46' },
-  { bg: '#fef3c7', border: 'transparent', text: '#92400e' },
-  { bg: '#ffe4e6', border: 'transparent', text: '#9f1239' },
-  { bg: '#f3e8ff', border: 'transparent', text: '#6b21a8' },
-  { bg: '#e0f2fe', border: 'transparent', text: '#075985' },
-  { bg: '#f1f5f9', border: 'transparent', text: '#334155' },
-  { bg: '#e0e7ff', border: 'transparent', text: '#312e81' },
+  { bg: '#dbeafe', border: 'transparent', text: '#1e40af' },
+  { bg: '#d1fae5', border: 'transparent', text: '#065f46' },
+  { bg: '#fde68a', border: 'transparent', text: '#92400e' },
+  { bg: '#fecdd3', border: 'transparent', text: '#9f1239' },
+  { bg: '#e9d5ff', border: 'transparent', text: '#6b21a8' },
+  { bg: '#cffafe', border: 'transparent', text: '#155e75' },
+  { bg: '#fed7aa', border: 'transparent', text: '#9a3412' },
+  { bg: '#e0e7ff', border: 'transparent', text: '#3730a3' },
 ];
 
 const DARK_LABEL_PALETTE: ReadonlyArray<NodeLabelColorStyle> = [
