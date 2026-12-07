@@ -357,17 +357,20 @@ onBeforeUnmount(() => {
 
 .lexical-editor-root :deep(.lexical-text-underline) {
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: max(1px, 0.068em);
   text-decoration-skip-ink: none;
 }
 
 .lexical-editor-root :deep(.lexical-text-strikethrough) {
   text-decoration: line-through;
+  text-decoration-thickness: max(1px, 0.068em);
 }
 
 .lexical-editor-root :deep(.lexical-text-underline-strikethrough) {
   text-decoration: underline line-through;
-  text-underline-offset: 2px;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: max(1px, 0.068em);
   text-decoration-skip-ink: none;
 }
 </style>
