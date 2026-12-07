@@ -717,12 +717,25 @@ export function useEdges() {
       affectedParents?: Array<{ parentId: string; rootId: string }>;
       previousWorldBoxes?: WorldBoxes;
       translatedParentOffsets?: Map<string, { dx: number; dy: number }>;
+      drillRootId?: string | null;
     }
   ) {
     const rebuildStart = performance.now();
     const activeMind = getActiveMind(doc);
     const nodes = activeMind?.nodes || {};
-    const roots = Array.isArray(activeMind?.roots) ? activeMind.roots : [];
+    const rawRoots = Array.isArray(activeMind?.roots) ? activeMind.roots : [];
+    const activeDrillRootId = options?.drillRootId ?? null;
+    const roots =
+      activeDrillRootId && nodes?.[activeDrillRootId]
+        ? [
+            {
+              rootId: activeDrillRootId,
+              pos: { x: 0, y: 0 },
+              layout: rawRoots[0]?.layout ?? { direction: 'right', hGap: DEFAULT_ROOT_H_GAP, vGap: 10 },
+              rootKind: 'main',
+            },
+          ]
+        : rawRoots;
     const hGapByRootId = new Map<string, number>();
     roots.forEach((root: any) => {
       if (root?.rootId) {

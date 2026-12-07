@@ -210,7 +210,8 @@
             @switch-board="onSwitchBoard" @rename-board="onRenameBoard" @add-board="onAddBoard"
             @duplicate-board="onDuplicateBoard" @delete-board="onDeleteBoard"
             @zoom-to="onZoomTo" @fit-to-canvas="onFitToCanvas" @center-on-root="onCenterOnRoot"
-            @expand-to-level="onExpandToLevel" @toggle-minimap="toggleMinimap"></MindFooter>
+            @expand-to-level="onExpandToLevel" @toggle-minimap="toggleMinimap"
+            @toggle-shortcuts="onToggleShortcuts"></MindFooter>
         <div v-else class="mind-empty-footer"></div>
         <UserProfileDialog ref="userProfileDialogRef" />
         <DialogAnimation ref="loginDialogRef" title="登录" bgtype="white" :showCancel="false" :showComfirm="false">
@@ -287,6 +288,7 @@ type MindMainExpose = {
     fitToCanvas?: () => void;
     centerOnRoot?: () => void;
     expandToLevel?: (level: number | 'all') => boolean;
+    toggleShortcutsModal?: () => void;
     handleMindMcpRequest: (method: string, params?: any) => Promise<any>;
     needsCloseConfirmation: () => boolean;
     requestDocumentClose: () => Promise<boolean>;
@@ -1425,6 +1427,10 @@ function onExpandToLevel(level: number | 'all') {
 
 function toggleMinimap() {
     showMinimap.value = !showMinimap.value;
+}
+
+function onToggleShortcuts() {
+    mindMainRef.value?.toggleShortcutsModal?.();
 }
 </script>
 

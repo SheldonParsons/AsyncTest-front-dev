@@ -4,6 +4,7 @@ import { buildCanvasFont } from '@/mind/core/text/font';
 import { getDomTextBaselineMetrics } from '@/mind/core/text/domTextCalibration';
 import { buildDefaultNodeTextStyle } from './nodeStyles';
 import { measureNodeMarkerRow } from './nodeMarkers';
+import { measureNodeAccessories } from './nodeAccessories';
 import {
   measureNodeTextPlain,
   NODE_H_HARD_MAX,
@@ -158,6 +159,7 @@ export type NodeVisualLayout = {
   textOffsetY: number;
   textHeight: number;
   markerInlineWidth: number;
+  accessoryInlineWidth: number;
 };
 
 export function isRichTextFullyEmpty(richText: RichTextDocument | null | undefined) {
@@ -605,10 +607,11 @@ export function measureNodeVisualLayout(
   const image = getNodeImage(node);
   const markerRow = measureNodeMarkerRow(node);
   const markerIW = markerRow.inlineWidth;
+  const accessoryIW = measureNodeAccessories(node).inlineWidth;
   const styleContext: NodeWidthStyleContext = {
     doc: options?.doc,
     nodeId: options?.nodeId,
-    markerInlineWidth: markerIW,
+    markerInlineWidth: markerIW + accessoryIW,
   };
   const widthConstraint = resolveNodeContentWidthConstraint(node, richText, image, styleContext);
   const textLayout = measureNodeTextLayout(ctx, richText, cache, {
@@ -631,7 +634,7 @@ export function measureNodeVisualLayout(
 
   const minNodeWidth = getNodeMinimumWidth(node, richText, image, styleContext);
   const width = clamp(
-    Math.max(textLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + markerIW,
+    Math.max(textLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + markerIW + accessoryIW,
     minNodeWidth,
     NODE_W_HARD_MAX
   );
@@ -655,6 +658,7 @@ export function measureNodeVisualLayout(
     textOffsetY,
     textHeight,
     markerInlineWidth: markerIW,
+    accessoryInlineWidth: accessoryIW,
   };
 }
 

@@ -13,4 +13,5 @@ export {
   Scissors, ClipboardPaste, CornerDownRight, CornerLeftUp, Braces, Shield,
   ChevronsDownUp, ChevronsUpDown, FoldVertical, UnfoldVertical, Eraser,
   Paintbrush, Link2, ListPlus, ShieldAlert, RotateCw,
+  Keyboard, ExternalLink, Focus, Home, ArrowUp, ArrowDown,
 } from '@lucide/vue'

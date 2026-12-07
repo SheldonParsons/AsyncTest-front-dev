@@ -15,6 +15,7 @@ import {
 } from './nodeMarkers';
 import { getMindNodeDefaultVisualStyle } from './nodeStyles';
 import { drawRootSecrecyBadge, getRootSecrecyBadgeWorldRect } from './rootSecrecyBadge';
+import { drawNodeAccessories } from './nodeAccessories';
 import {
   getNodeTextStyle,
   measureNodeVisualLayout,
@@ -265,11 +266,12 @@ export async function exportMindPreviewPng(doc: any) {
 
     const visualLayout = measureNodeVisualLayout(ctx, node, textCache, { doc, nodeId, collapseEmptyText: true });
     const markerIW = visualLayout.markerInlineWidth;
+    const accessoryIW = visualLayout.accessoryInlineWidth;
 
     if (visualLayout.image?.src) {
       const loadedImage = imageMap.get(visualLayout.image.src);
-      const contentRect = markerIW > 0
-        ? { x1: bodyRect.x1 + markerIW, y1: bodyRect.y1, x2: bodyRect.x2, y2: bodyRect.y2 }
+      const contentRect = markerIW > 0 || accessoryIW > 0
+        ? { x1: bodyRect.x1 + markerIW, y1: bodyRect.y1, x2: bodyRect.x2 - accessoryIW, y2: bodyRect.y2 }
         : bodyRect;
       const imageRect = loadedImage
         ? getNodeImageWorldRect(contentRect, {
@@ -298,7 +300,7 @@ export async function exportMindPreviewPng(doc: any) {
     }
 
     const textStyle = getNodeTextStyle(node, { doc, nodeId });
-    const textRegionWidth = rectWidth(bodyRect) - NODE_TEXT_INSET_X * 2 - markerIW;
+    const textRegionWidth = rectWidth(bodyRect) - NODE_TEXT_INSET_X * 2 - markerIW - accessoryIW;
     const textLeftX = bodyRect.x1 + NODE_TEXT_INSET_X + markerIW;
     let lineY = bodyRect.y1 + visualLayout.textGeometry.textGlyphTop;
     ctx.textBaseline = 'top';
@@ -308,7 +310,7 @@ export async function exportMindPreviewPng(doc: any) {
         effectiveAlign === 'center'
           ? textLeftX + Math.max(0, (textRegionWidth - line.width) / 2)
           : effectiveAlign === 'right'
-            ? bodyRect.x2 - NODE_TEXT_INSET_X - line.width
+            ? bodyRect.x2 - NODE_TEXT_INSET_X - accessoryIW - line.width
             : textLeftX;
       let cursorX = baseX;
       for (const segment of line.segments) {
@@ -328,6 +330,7 @@ export async function exportMindPreviewPng(doc: any) {
       lineY += line.height;
     }
 
+    drawNodeAccessories(ctx, node, bodyRect);
     if (rootNodeIds.has(nodeId)) {
       drawRootSecrecyBadge(ctx, bodyRect, getNodeSecrecy(node));
     }
@@ -522,11 +525,12 @@ export async function exportMindHighResPng(
 
     const visualLayout = measureNodeVisualLayout(ctx, node, textCache, { doc: targetDoc, nodeId, collapseEmptyText: true });
     const markerIW = visualLayout.markerInlineWidth;
+    const accessoryIW = visualLayout.accessoryInlineWidth;
 
     if (visualLayout.image?.src) {
       const loadedImage = imageMap.get(visualLayout.image.src);
-      const contentRect = markerIW > 0
-        ? { x1: bodyRect.x1 + markerIW, y1: bodyRect.y1, x2: bodyRect.x2, y2: bodyRect.y2 }
+      const contentRect = markerIW > 0 || accessoryIW > 0
+        ? { x1: bodyRect.x1 + markerIW, y1: bodyRect.y1, x2: bodyRect.x2 - accessoryIW, y2: bodyRect.y2 }
         : bodyRect;
       const imageRect = loadedImage
         ? getNodeImageWorldRect(contentRect, {
@@ -554,7 +558,7 @@ export async function exportMindHighResPng(
     }
 
     const textStyle = getNodeTextStyle(node, { doc: targetDoc, nodeId });
-    const textRegionWidth = rectWidth(bodyRect) - NODE_TEXT_INSET_X * 2 - markerIW;
+    const textRegionWidth = rectWidth(bodyRect) - NODE_TEXT_INSET_X * 2 - markerIW - accessoryIW;
     const textLeftX = bodyRect.x1 + NODE_TEXT_INSET_X + markerIW;
     let lineY = bodyRect.y1 + visualLayout.textGeometry.textGlyphTop;
     ctx.textBaseline = 'top';
@@ -564,7 +568,7 @@ export async function exportMindHighResPng(
         effectiveAlign === 'center'
           ? textLeftX + Math.max(0, (textRegionWidth - line.width) / 2)
           : effectiveAlign === 'right'
-            ? bodyRect.x2 - NODE_TEXT_INSET_X - line.width
+            ? bodyRect.x2 - NODE_TEXT_INSET_X - accessoryIW - line.width
             : textLeftX;
       let cursorX = baseX;
       for (const segment of line.segments) {
@@ -584,6 +588,7 @@ export async function exportMindHighResPng(
       lineY += line.height;
     }
 
+    drawNodeAccessories(ctx, node, bodyRect);
     if (rootNodeIds.has(nodeId)) {
       drawRootSecrecyBadge(ctx, bodyRect, getNodeSecrecy(node));
     }

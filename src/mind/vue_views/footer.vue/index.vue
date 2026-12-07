@@ -99,6 +99,16 @@
                 >
                     <MapIcon :size="14" :stroke-width="1.9" />
                 </button>
+
+                <button
+                    class="footer-tool-btn"
+                    type="button"
+                    aria-label="快捷键速查"
+                    title="快捷键速查 (?)"
+                    @click="emit('toggleShortcuts')"
+                >
+                    <Keyboard :size="14" :stroke-width="1.9" />
+                </button>
             </div>
 
             <span class="footer-divider" aria-hidden="true"></span>
@@ -197,7 +207,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { Copy, Crosshair, ListTree, MapIcon, Maximize2, Minus, Pencil, Plus, Trash2 } from '@/components/icons/lucide';
+import { Copy, Crosshair, Keyboard, ListTree, MapIcon, Maximize2, Minus, Pencil, Plus, Trash2 } from '@/components/icons/lucide';
 
 const MIN_PERCENT = 10;
 const MAX_PERCENT = 400;
@@ -241,6 +251,7 @@ const emit = defineEmits<{
     (event: 'centerOnRoot'): void;
     (event: 'expandToLevel', level: number | 'all'): void;
     (event: 'toggleMinimap'): void;
+    (event: 'toggleShortcuts'): void;
 }>();
 
 const isMac = computed(() => (window as any)?.electronAPI?.platform === 'darwin');

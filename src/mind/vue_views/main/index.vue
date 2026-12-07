@@ -13,6 +13,69 @@
         @expand="expandMindAgentControl"
       />
       <MindContextMenu ref="canvasContextMenuRef" />
+      <input
+        ref="localImageInputRef"
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+        class="mind-hidden-file-input"
+        @change="onLocalImageFileChange"
+      />
+      <div v-if="drillBreadcrumbItems.length" class="mind-drill-breadcrumb" @pointerdown.stop @click.stop>
+        <button
+          type="button"
+          class="mind-drill-crumb mind-drill-crumb--home"
+          title="返回全景导图 (F6)"
+          @click="exitDrillDown()"
+        >
+          <Home :size="13" :stroke-width="2" />
+          <span>全景</span>
+        </button>
+        <template v-for="(crumb, idx) in drillBreadcrumbItems" :key="crumb.nodeId">
+          <ChevronRight :size="12" :stroke-width="2" class="mind-drill-sep" aria-hidden="true" />
+          <button
+            type="button"
+            class="mind-drill-crumb"
+            :class="{ 'is-current': idx === drillBreadcrumbItems.length - 1 }"
+            :disabled="idx === drillBreadcrumbItems.length - 1"
+            :title="crumb.title"
+            @click="enterDrillDown(crumb.nodeId)"
+          >
+            {{ crumb.title }}
+          </button>
+        </template>
+        <button
+          type="button"
+          class="mind-drill-exit-btn"
+          title="退出下钻，返回全景导图"
+          @click="exitDrillDown()"
+        >
+          退出下钻
+        </button>
+      </div>
+      <div
+        v-if="hoveredAccessory && !accessoryPopover.visible && !editingSession"
+        class="mind-accessory-tooltip"
+        :style="hoveredAccessoryTooltipStyle"
+        role="tooltip"
+      >
+        <div class="mind-accessory-tooltip__badge">
+          {{ hoveredAccessory.kind === 'note' ? '备注（点击编辑）' : '超链接（点击打开）' }}
+        </div>
+        <div class="mind-accessory-tooltip__text">{{ hoveredAccessory.value }}</div>
+      </div>
+      <MindNoteLinkPopover
+        :visible="accessoryPopover.visible"
+        :mode="accessoryPopover.mode"
+        :node-title="accessoryPopoverNodeTitle"
+        :initial-value="accessoryPopoverInitialValue"
+        :anchor-x="accessoryPopover.anchorX"
+        :anchor-y="accessoryPopover.anchorY"
+        @save="onAccessoryPopoverSave"
+        @clear="onAccessoryPopoverClear"
+        @close="closeAccessoryPopover"
+        @open-external="openNodeExternalLink"
+      />
+      <MindShortcutsModal :visible="shortcutsModalVisible" @close="shortcutsModalVisible = false" />
       <canvas ref="canvasRef" class="mind-canvas" :width="canvasPixelW" :height="canvasPixelH" :style="canvasStyle"
         @dblclick="onCanvasDoubleClick" @pointerdown="onCanvasPointerDown" @pointermove="onCanvasPointerMove"
         @pointerleave="onCanvasPointerLeave" @pointerup="onCanvasPointerUp" @pointercancel="onCanvasPointerCancel"
@@ -908,12 +971,18 @@ import tools from '@/utils/tools';
 import {
   cloneNodeImage,
   formatNodeSecrecyLabel,
+  getNodeHref,
   getNodeImage,
   getNodeLexicalState,
+  getNodeNote,
   getNodePlainText,
   getNodeRichText,
   getNodeSecrecy,
+  hasNodeHref,
+  hasNodeNote,
+  setNodeHref,
   setNodeLexicalState,
+  setNodeNote,
   setNodeSecrecy,
   type MindNodeImage,
   type MindNodeSecrecy,
@@ -928,6 +997,14 @@ import { playMindTransactionPatch } from '@/mind/mcp/transactionPlayback';
 import { useMindAgentControl } from '@/mind/mcp/useMindAgentControl';
 import MindAgentControlBar from './components/MindAgentControlBar.vue';
 import MindContextMenu, { type MindContextMenuItem } from '../components/MindContextMenu.vue';
+import MindNoteLinkPopover from './components/MindNoteLinkPopover.vue';
+import MindShortcutsModal from './components/MindShortcutsModal.vue';
+import { ChevronRight, Home } from '@/components/icons/lucide';
+import {
+  hitTestNodeAccessory,
+  measureNodeAccessories,
+  type NodeAccessoryKind,
+} from './nodeAccessories';
 import { lexicalEditorManager } from '@/mind/core/lexicalEditorManager';
 import {
   cloneLexicalState,
@@ -2326,9 +2403,35 @@ function resizeToViewport() {
   canvasPixelH.value = Math.max(1, Math.round(viewportH.value * canvasDpr.value));
 }
 
+const drillDownRootId = ref<string | null>(null);
+const hoveredAccessory = ref<{
+  nodeId: string;
+  kind: NodeAccessoryKind;
+  value: string;
+  screenX: number;
+  screenY: number;
+} | null>(null);
+const accessoryPopover = ref<{
+  visible: boolean;
+  mode: 'note' | 'link';
+  nodeId: string;
+  anchorX: number;
+  anchorY: number;
+}>({
+  visible: false,
+  mode: 'note',
+  nodeId: '',
+  anchorX: 120,
+  anchorY: 120,
+});
+const shortcutsModalVisible = ref(false);
+const localImageInputRef = ref<HTMLInputElement | null>(null);
+const localImagePendingTargetIds = ref<string[]>([]);
+
 const canvasStyle = computed<CSSProperties>(() => ({
   width: `${viewportW.value}px`,
   height: `${viewportH.value}px`,
+  cursor: hoveredAccessory.value ? 'pointer' : undefined,
 }));
 
 // camera（唯一真相）
@@ -2340,11 +2443,16 @@ const {
   getLastLayoutPerfMetrics,
   getLastLayoutTranslationOps,
   getLastLayoutChangedNodeIds,
-} = useLayout(props, canvasRef, (nodeId) => {
-  const preview = editingPreview.value;
-  if (!preview || preview.nodeId !== nodeId) return null;
-  return { w: preview.computedNodeW, h: preview.computedNodeH };
-});
+} = useLayout(
+  props,
+  canvasRef,
+  (nodeId) => {
+    const preview = editingPreview.value;
+    if (!preview || preview.nodeId !== nodeId) return null;
+    return { w: preview.computedNodeW, h: preview.computedNodeH };
+  },
+  drillDownRootId
+);
 const {
   camera,
   clampScale,
@@ -2470,7 +2578,9 @@ const { draw } = useDraw(
   historySnapshot,
   internalClipboardState,
   editorDebugState,
-  cameraInteractionPreview
+  cameraInteractionPreview,
+  hoveredAccessory,
+  drillDownRootId
 );
 
 // persistence（只存 camera）
@@ -6179,7 +6289,439 @@ async function copyNodeImageToSystemClipboard(nodeId: string) {
 async function copySelectedImageToClipboard() {
   const nodeId = getSelectedImageNodeId();
   if (!nodeId) return false;
-  return copyNodeImageToSystemClipboard(nodeId);
+  const ok = await copyNodeImageToSystemClipboard(nodeId);
+  if (ok) window.$toast?.({ title: '已复制图片到剪贴板', type: 'success' });
+  return ok;
+}
+
+async function saveSelectedImageAs(targetNodeId?: string | null) {
+  const nodeId = targetNodeId ?? getSelectedImageNodeId();
+  if (!nodeId) return false;
+  const node = getNodeById(nodeId);
+  const image = getNodeImage(node);
+  if (!image?.src) return false;
+  try {
+    let bytes: Uint8Array;
+    if (image.src.startsWith('data:')) {
+      const commaIdx = image.src.indexOf(',');
+      if (commaIdx < 0) return false;
+      const header = image.src.slice(0, commaIdx);
+      const encoded = image.src.slice(commaIdx + 1);
+      const binary = header.includes(';base64') ? atob(encoded) : decodeURIComponent(encoded);
+      bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    } else {
+      const resp = await fetch(image.src);
+      bytes = new Uint8Array(await resp.arrayBuffer());
+    }
+    const baseTitle = (getNodePlainText(node) || 'mind-image').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
+    const ext = image.mime?.includes('jpeg') || image.mime?.includes('jpg')
+      ? 'jpg'
+      : image.mime?.includes('webp')
+        ? 'webp'
+        : image.mime?.includes('gif')
+          ? 'gif'
+          : 'png';
+    if (typeof window.electronAPI?.amind?.exportPngDialog === 'function') {
+      const result = await window.electronAPI.amind.exportPngDialog({
+        defaultPath: `${baseTitle}.${ext}`,
+        bytes,
+      });
+      if (result?.filePath) {
+        window.$toast?.({ title: '图片已另存为本地文件', type: 'success' });
+        return true;
+      }
+      return false;
+    }
+    const blob = new Blob([Uint8Array.from(bytes)], { type: image.mime || 'image/png' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${baseTitle}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch (error) {
+    console.error('[mind-save-image]', error);
+    window.$toast?.({ title: '另存图片失败', type: 'error' });
+    return false;
+  }
+}
+
+function resetSelectedImageSize(targetNodeId?: string | null) {
+  const nodeId = targetNodeId ?? getSelectedImageNodeId();
+  if (!nodeId) return false;
+  const node = getNodeById(nodeId);
+  const image = getNodeImage(node);
+  if (!node || !image) return false;
+  const naturalW = Math.max(1, image.naturalWidth || image.width);
+  const naturalH = Math.max(1, image.naturalHeight || image.height);
+  const maxDim = Math.max(naturalW, naturalH);
+  const scale = maxDim > 480 ? 480 / maxDim : 1;
+  const clamped = clampImageSize({
+    w: Math.max(1, Math.round(naturalW * scale)),
+    h: Math.max(1, Math.round(naturalH * scale)),
+  });
+  if (Math.round(image.width) === Math.round(clamped.w) && Math.round(image.height) === Math.round(clamped.h)) {
+    return true;
+  }
+  const afterImage: NonNullable<MindNodeImage> = {
+    ...cloneNodeImage(image)!,
+    width: clamped.w,
+    height: clamped.h,
+  };
+  executeCommand(
+    createSetNodeImageCommand(
+      {
+        getNodes: getMindNodes,
+        setSelection,
+        applyMutation: applyDocumentMutation,
+      },
+      {
+        nodeId,
+        beforeImage: cloneNodeImage(image),
+        afterImage,
+        previousSelection: snapshotSelection(),
+        nextSelection: { ids: [nodeId], primaryId: nodeId },
+      }
+    )
+  );
+  clearImageInteraction('reset-image-size');
+  return true;
+}
+
+function triggerLocalImagePicker(targetNodeIds: string[]) {
+  if (!targetNodeIds.length) return;
+  localImagePendingTargetIds.value = [...targetNodeIds];
+  if (localImageInputRef.value) {
+    localImageInputRef.value.value = '';
+    localImageInputRef.value.click();
+  }
+}
+
+async function onLocalImageFileChange(event: Event) {
+  const input = event.target as HTMLInputElement | null;
+  const file = input?.files?.[0] ?? null;
+  const targets = localImagePendingTargetIds.value.filter(Boolean);
+  localImagePendingTargetIds.value = [];
+  if (input) input.value = '';
+  if (!file || !targets.length) return;
+  try {
+    if (editingSession.value && targets.includes(editingSession.value.nodeId)) {
+      stopEditingSession();
+    }
+    const afterImage = await createPastedNodeImage(file);
+    executeCommand(
+      createCommandSequence(
+        'InsertLocalImageCommand',
+        targets.map((targetNodeId) => {
+          const node = getNodeById(targetNodeId);
+          if (!node) return null;
+          return createSetNodeImageCommand(
+            {
+              getNodes: getMindNodes,
+              setSelection,
+              applyMutation: applyDocumentMutation,
+            },
+            {
+              nodeId: targetNodeId,
+              beforeImage: cloneNodeImage(getNodeImage(node)),
+              afterImage: cloneNodeImage(afterImage),
+              previousSelection: snapshotSelection(),
+              nextSelection: { ids: [targetNodeId], primaryId: targetNodeId },
+            }
+          );
+        })
+      )
+    );
+  } catch (error) {
+    console.error('[mind-insert-local-image]', error);
+    window.$toast?.({ title: '插入本地图片失败', type: 'error' });
+  }
+}
+
+const accessoryPopoverNodeTitle = computed(() => {
+  const node = getNodeById(accessoryPopover.value.nodeId);
+  return node ? getNodePlainText(node) || '未命名主题' : '';
+});
+
+const accessoryPopoverInitialValue = computed(() => {
+  const node = getNodeById(accessoryPopover.value.nodeId);
+  if (!node) return '';
+  return accessoryPopover.value.mode === 'note' ? getNodeNote(node) : getNodeHref(node);
+});
+
+const hoveredAccessoryTooltipStyle = computed<CSSProperties>(() => {
+  const info = hoveredAccessory.value;
+  if (!info) return { display: 'none' };
+  const left = Math.max(12, Math.min(info.screenX + 12, Math.max(12, viewportW.value - 290)));
+  const top = Math.max(12, Math.min(info.screenY + 14, Math.max(12, viewportH.value - 130)));
+  return {
+    left: `${left}px`,
+    top: `${top}px`,
+  };
+});
+
+function openNodeExternalLink(url: string) {
+  const safeUrl = url?.trim();
+  if (!safeUrl || !/^(https?:\/\/|mailto:)/i.test(safeUrl)) return;
+  if (typeof window.electronAPI?.openExternal === 'function') {
+    window.electronAPI.openExternal(safeUrl);
+    return;
+  }
+  window.open(safeUrl, '_blank', 'noopener,noreferrer');
+}
+
+function openAccessoryPopoverForNode(nodeId: string, mode: 'note' | 'link', anchor?: { x: number; y: number }) {
+  const node = getNodeById(nodeId);
+  if (!node) return;
+  if (editingSession.value) commitEditingSession();
+  let anchorX = anchor?.x ?? 200;
+  let anchorY = anchor?.y ?? 160;
+  if (!anchor) {
+    const worldRect = worldBoxes.value.get(nodeId);
+    const canvasRect = canvasRef.value?.getBoundingClientRect();
+    if (worldRect && canvasRect) {
+      const bottomRight = worldToScreen(camera.value, worldRect.x2, worldRect.y2);
+      anchorX = canvasRect.left + bottomRight.x - 120;
+      anchorY = canvasRect.top + bottomRight.y + 8;
+    }
+  }
+  hoveredAccessory.value = null;
+  accessoryPopover.value = {
+    visible: true,
+    mode,
+    nodeId,
+    anchorX,
+    anchorY,
+  };
+}
+
+function closeAccessoryPopover() {
+  accessoryPopover.value = {
+    ...accessoryPopover.value,
+    visible: false,
+  };
+  focusViewportWithoutScroll();
+}
+
+function createUpdateNodeNoteCommand(nodeId: string, nextNote: string): Command | null {
+  const node = getNodeById(nodeId);
+  if (!node) return null;
+  const beforeNote = getNodeNote(node);
+  const afterNote = nextNote.trim() ? nextNote : '';
+  if (beforeNote === afterNote) return null;
+  const applyValue = (value: string, reason: string) => {
+    const target = getNodeById(nodeId);
+    if (!target) return;
+    setNodeNote(target, value);
+    void applyDocumentMutation(reason, {
+      ensureVisibleNodeId: nodeId,
+      invalidateSubtreeHeightNodeIds: collectAncestorNodeIds(nodeId),
+      forceFullEdgeRebuild: true,
+    });
+  };
+  return {
+    name: 'UpdateNodeNoteCommand',
+    do: () => applyValue(afterNote, 'history:update-node-note'),
+    undo: () => applyValue(beforeNote, 'history:undo-update-node-note'),
+    redo: () => applyValue(afterNote, 'history:redo-update-node-note'),
+  };
+}
+
+function createUpdateNodeHrefCommand(nodeId: string, nextHref: string): Command | null {
+  const node = getNodeById(nodeId);
+  if (!node) return null;
+  const beforeHref = getNodeHref(node);
+  const afterHref = nextHref.trim();
+  if (beforeHref === afterHref) return null;
+  const applyValue = (value: string, reason: string) => {
+    const target = getNodeById(nodeId);
+    if (!target) return;
+    setNodeHref(target, value);
+    void applyDocumentMutation(reason, {
+      ensureVisibleNodeId: nodeId,
+      invalidateSubtreeHeightNodeIds: collectAncestorNodeIds(nodeId),
+      forceFullEdgeRebuild: true,
+    });
+  };
+  return {
+    name: 'UpdateNodeHrefCommand',
+    do: () => applyValue(afterHref, 'history:update-node-href'),
+    undo: () => applyValue(beforeHref, 'history:undo-update-node-href'),
+    redo: () => applyValue(afterHref, 'history:redo-update-node-href'),
+  };
+}
+
+function onAccessoryPopoverSave(value: string) {
+  const { nodeId, mode } = accessoryPopover.value;
+  closeAccessoryPopover();
+  const command =
+    mode === 'note'
+      ? createUpdateNodeNoteCommand(nodeId, value)
+      : createUpdateNodeHrefCommand(nodeId, value);
+  if (command) executeCommand(command);
+}
+
+function onAccessoryPopoverClear() {
+  const { nodeId, mode } = accessoryPopover.value;
+  closeAccessoryPopover();
+  const command =
+    mode === 'note'
+      ? createUpdateNodeNoteCommand(nodeId, '')
+      : createUpdateNodeHrefCommand(nodeId, '');
+  if (command) executeCommand(command);
+}
+
+const drillBreadcrumbItems = computed(() => {
+  const targetId = drillDownRootId.value;
+  if (!targetId) return [] as Array<{ nodeId: string; title: string }>;
+  const nodes = getMindNodes();
+  if (!nodes?.[targetId]) return [];
+  const chain: Array<{ nodeId: string; title: string }> = [];
+  const visited = new Set<string>();
+  let currentId: string | null = targetId;
+  while (currentId && !visited.has(currentId)) {
+    visited.add(currentId);
+    const node = nodes[currentId];
+    if (!node) break;
+    chain.unshift({
+      nodeId: currentId,
+      title: getNodePlainText(node) || '未命名主题',
+    });
+    const parentInfo = parentIndexByNodeId.value.get(currentId);
+    currentId = parentInfo?.parentId ?? null;
+  }
+  return chain;
+});
+
+function enterDrillDown(nodeId: string) {
+  const nodes = getMindNodes();
+  if (!nodeId || !nodes?.[nodeId]) return;
+  if (editingSession.value) commitEditingSession();
+  const activeMind = getActiveMind(props.doc);
+  const mainRootId = activeMind?.roots?.[0]?.rootId ?? null;
+  if (nodeId === mainRootId && (activeMind?.roots?.length ?? 0) <= 1) {
+    exitDrillDown();
+    return;
+  }
+  if (drillDownRootId.value === nodeId) return;
+  drillDownRootId.value = nodeId;
+  setSingleSelected(nodeId, { suppressRender: true });
+  void redrawAllInternal('drill-down-enter', { restoreViewport: false, forceFullEdgeRebuild: true }).then(() => {
+    centerNodeInViewport(nodeId);
+  });
+}
+
+function exitDrillDown() {
+  const previousDrillId = drillDownRootId.value;
+  if (!previousDrillId) return;
+  if (editingSession.value) commitEditingSession();
+  drillDownRootId.value = null;
+  void redrawAllInternal('drill-down-exit', { restoreViewport: false, forceFullEdgeRebuild: true }).then(() => {
+    if (previousDrillId && getNodeById(previousDrillId)) {
+      setSingleSelected(previousDrillId, { suppressRender: true });
+      centerNodeInViewport(previousDrillId);
+    }
+  });
+}
+
+function toggleDrillDownOnSelection() {
+  const primaryId = getPrimarySelectedId();
+  if (drillDownRootId.value && (!primaryId || primaryId === drillDownRootId.value)) {
+    exitDrillDown();
+    return;
+  }
+  if (primaryId) {
+    enterDrillDown(primaryId);
+  }
+}
+
+function toggleShortcutsModal() {
+  shortcutsModalVisible.value = !shortcutsModalVisible.value;
+}
+
+function reorderSelectedSiblings(direction: -1 | 1) {
+  const nodes = getMindNodes();
+  const primaryId = getPrimarySelectedId();
+  if (!nodes || !primaryId) return false;
+  const selectedList = getSelectedNodeIds().filter((id) => !!nodes[id]);
+  const targetInfos = selectedList
+    .map((id) => getSelectionTargetInfo(nodes, id))
+    .filter((info): info is NonNullable<typeof info> => !!info && !!info.parentId && !isSummaryNode(nodes[info.nodeId]));
+  if (!targetInfos.length) return false;
+
+  const byParent = new Map<string, number[]>();
+  targetInfos.forEach((info) => {
+    if (!info.parentId) return;
+    const list = byParent.get(info.parentId) ?? [];
+    list.push(info.indexInParent);
+    byParent.set(info.parentId, list);
+  });
+
+  const beforeChildrenByParent: Record<string, string[]> = {};
+  const afterChildrenByParent: Record<string, string[]> = {};
+  const touchedParentIds: string[] = [];
+  let movedAny = false;
+
+  for (const [parentId, indices] of byParent.entries()) {
+    const parentNode = nodes[parentId];
+    const beforeChildren = Array.isArray(parentNode?.children) ? [...parentNode.children] : [];
+    const afterChildren = [...beforeChildren];
+    const sorted = [...new Set(indices)].sort((a, b) => (direction < 0 ? a - b : b - a));
+    for (const idx of sorted) {
+      const targetIdx = idx + direction;
+      if (targetIdx < 0 || targetIdx >= afterChildren.length) continue;
+      if (sorted.includes(targetIdx)) continue;
+      const [moved] = afterChildren.splice(idx, 1);
+      afterChildren.splice(targetIdx, 0, moved);
+      movedAny = true;
+    }
+    if (beforeChildren.some((id, i) => id !== afterChildren[i])) {
+      beforeChildrenByParent[parentId] = beforeChildren;
+      afterChildrenByParent[parentId] = afterChildren;
+      touchedParentIds.push(parentId);
+    }
+  }
+  if (!movedAny || !touchedParentIds.length) return false;
+
+  const beforeSummariesByParent = snapshotSummariesByParent(touchedParentIds);
+  const afterSummariesByParent = new Map<string, MindSummaryMeta[]>();
+  touchedParentIds.forEach((parentId) => {
+    afterSummariesByParent.set(
+      parentId,
+      remapSummariesByChildren(
+        beforeSummariesByParent.get(parentId) ?? [],
+        beforeChildrenByParent[parentId],
+        afterChildrenByParent[parentId]
+      )
+    );
+  });
+  const summaryChange = createSummaryChangeForCommand(beforeSummariesByParent, afterSummariesByParent);
+  const movingRootIds = targetInfos.map((info) => info.nodeId);
+  const invalidateNodeIds = Array.from(
+    new Set([...movingRootIds, ...touchedParentIds.flatMap((id) => collectAncestorNodeIds(id))])
+  );
+  executeCommand(
+    createMoveSubtreesCommand(
+      {
+        getNodes: getMindNodes,
+        setSelection,
+        applyMutation: summaryChange.applyMutation,
+      },
+      {
+        movingRootIds,
+        beforeChildrenByParent,
+        afterChildrenByParent,
+        touchedParentIds,
+        invalidateSubtreeHeightNodeIds: invalidateNodeIds,
+        forceFullEdgeRebuild: true,
+        previousSelection: snapshotSelection(),
+        nextSelection: snapshotSelection(),
+      }
+    )
+  );
+  return true;
 }
 
 async function cutSelectedImageToClipboard() {
@@ -6375,6 +6917,7 @@ function getEditingTextBoxRectForNode(
   const rect = getNodeBodyWorldRect(node, worldRect);
   const image = getNodeImage(node);
   const markerIW = measureNodeMarkerRow(node).inlineWidth;
+  const accessoryIW = measureNodeAccessories(node).inlineWidth;
   const activePreview = preview?.nodeId === nodeId ? preview : null;
   if (activePreview) {
     const previewBodyRect = {
@@ -6383,9 +6926,9 @@ function getEditingTextBoxRectForNode(
       x2: rect.x1 + activePreview.computedNodeW,
       y2: rect.y1 + activePreview.computedNodeH,
     };
-    const styleContext = { doc: props.doc, nodeId, markerInlineWidth: markerIW };
+    const styleContext = { doc: props.doc, nodeId, markerInlineWidth: markerIW + accessoryIW };
     const widthConstraint = resolveNodeContentWidthConstraint(node, editingDraftRichText.value, image, styleContext);
-    const bodyTextWidth = Math.max(1, activePreview.computedNodeW - NODE_TEXT_INSET_X * 2 - markerIW);
+    const bodyTextWidth = Math.max(1, activePreview.computedNodeW - NODE_TEXT_INSET_X * 2 - markerIW - accessoryIW);
     // Keep image+text editor bounded by widthConstraint.maxWidth instead of blowing up to image.width,
     // and let auto-wrapped nodes align cleanly with the measured text width.
     const resolvedEditorWidth =
@@ -6405,7 +6948,7 @@ function getEditingTextBoxRectForNode(
   if (!ctx) return null;
   const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId });
   const richText = getNodeRichText(node);
-  const styleContext = { doc: props.doc, nodeId, markerInlineWidth: markerIW };
+  const styleContext = { doc: props.doc, nodeId, markerInlineWidth: markerIW + accessoryIW };
   const widthConstraint = resolveNodeContentWidthConstraint(node, richText, image, styleContext);
   const textLayout = measureNodeTextLayout(ctx, richText, editingTextLayoutCache, {
     maxWidth: widthConstraint.maxWidth,
@@ -6413,7 +6956,7 @@ function getEditingTextBoxRectForNode(
     minContentWidth: widthConstraint.minContentWidth,
   });
   const textGeometry = computeNodeTextGeometry(ctx, textLayout, textStyle, image);
-  const bodyTextWidth = Math.max(1, rect.x2 - rect.x1 - NODE_TEXT_INSET_X * 2 - markerIW);
+  const bodyTextWidth = Math.max(1, rect.x2 - rect.x1 - NODE_TEXT_INSET_X * 2 - markerIW - accessoryIW);
   const resolvedEditorWidth =
     image && bodyTextWidth > widthConstraint.maxWidth
       ? widthConstraint.maxWidth
@@ -7135,6 +7678,7 @@ function scheduleEditingLayoutSync() {
       rebuildEdgeCache(props.doc, nextWorldBoxes, {
         previousWorldBoxes,
         affectedParents: Array.from(affectedParents.entries()).map(([parentId, rootId]) => ({ parentId, rootId })),
+        drillRootId: drillDownRootId.value,
       });
       rebuildRelationCache(props.doc, nextWorldBoxes);
     }
@@ -7179,7 +7723,8 @@ function relayoutEditingPreviewNow() {
   const textStyle = getNodeTextStyle(liveStyleNode, { doc: props.doc, nodeId: session?.nodeId ?? null });
   const markerRow = measureNodeMarkerRow(node);
   const relayoutMarkerIW = markerRow.inlineWidth;
-  const styleContext = { doc: props.doc, nodeId: session.nodeId, markerInlineWidth: relayoutMarkerIW };
+  const relayoutAccessoryIW = measureNodeAccessories(node).inlineWidth;
+  const styleContext = { doc: props.doc, nodeId: session.nodeId, markerInlineWidth: relayoutMarkerIW + relayoutAccessoryIW };
   const widthConstraint = resolveNodeContentWidthConstraint(liveStyleNode, liveRichText, image, styleContext);
   const measuredLayout = measureNodeTextLayout(ctx, liveRichText, editingTextLayoutCache, {
     maxWidth: widthConstraint.maxWidth,
@@ -7210,7 +7755,7 @@ function relayoutEditingPreviewNow() {
   const minNodeWidth = getNodeMinimumWidth(liveStyleNode, liveRichText, image, styleContext);
   const previousPreview = editingPreview.value?.nodeId === session.nodeId ? editingPreview.value : null;
   let computedNodeW = clampNodeDimension(
-    Math.max(effectiveTextLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + relayoutMarkerIW,
+    Math.max(effectiveTextLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + relayoutMarkerIW + relayoutAccessoryIW,
     minNodeWidth,
     NODE_W_HARD_MAX
   );
@@ -8976,6 +9521,9 @@ async function copyBranchAsImage(nodeId: string) {
 
 function resetTransientBeforeBoardChange(reason: string) {
   if (editingSession.value) commitEditingSession();
+  drillDownRootId.value = null;
+  closeAccessoryPopover();
+  hoveredAccessory.value = null;
   clearPersistTimer();
   writeViewportToDoc();
   clearImageInteraction(reason);
@@ -9083,6 +9631,9 @@ async function switchMindBoard(boardId: string) {
   if (!boardId || boardId === activeBoardId) return true;
 
   if (editingSession.value) commitEditingSession();
+  drillDownRootId.value = null;
+  closeAccessoryPopover();
+  hoveredAccessory.value = null;
   clearPersistTimer();
   writeViewportToDoc();
   clearImageInteraction('switch-mind-board');
@@ -9458,6 +10009,7 @@ defineExpose({
   fitToCanvas,
   centerOnRoot,
   expandToLevel,
+  toggleShortcutsModal,
   handleMindMcpRequest,
   needsCloseConfirmation: () => shouldConfirmClose.value,
   requestDocumentClose,
@@ -12080,6 +12632,7 @@ function createBatchAddParentSelectionCommand(targetInfosInput: SelectionTargetI
 type ParsedPasteTextLine = {
   text: string;
   level: number;
+  markers?: string[];
 };
 
 function measurePasteLineIndent(rawLine: string) {
@@ -12092,28 +12645,82 @@ function measurePasteLineIndent(rawLine: string) {
   return column;
 }
 
+function parseMarkdownPasteLine(rawLine: string): {
+  text: string;
+  headingLevel: number | null;
+  indentColumn: number;
+  markers?: string[];
+} {
+  const indentColumn = measurePasteLineIndent(rawLine);
+  let trimmed = rawLine.trim();
+  const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+  if (headingMatch) {
+    return {
+      text: headingMatch[2].trim(),
+      headingLevel: headingMatch[1].length,
+      indentColumn,
+    };
+  }
+  let markers: string[] | undefined;
+  const checkboxMatch = /^(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(.*)$/.exec(trimmed);
+  if (checkboxMatch) {
+    if (checkboxMatch[1].toLowerCase() === 'x') {
+      markers = ['task:100'];
+    }
+    trimmed = checkboxMatch[2].trim();
+    return { text: trimmed, headingLevel: null, indentColumn, markers };
+  }
+  const listMatch = /^(?:[-*+]|\d+[.)])\s+(.*)$/.exec(trimmed);
+  if (listMatch) {
+    trimmed = listMatch[1].trim();
+  }
+  return { text: trimmed, headingLevel: null, indentColumn, markers };
+}
+
 function parseIndentedPasteTextLines(plainText: string): ParsedPasteTextLine[] {
   const rawLines = plainText.split(/\r\n|\n|\r/).filter((line) => line.trim().length > 0);
   const indentStack: number[] = [];
-  return rawLines.map((rawLine) => {
-    const indentColumn = measurePasteLineIndent(rawLine);
-    if (!indentStack.length) {
-      indentStack.push(indentColumn);
-    } else if (indentColumn > indentStack[indentStack.length - 1]) {
-      indentStack.push(indentColumn);
-    } else {
-      while (indentStack.length > 1 && indentColumn < indentStack[indentStack.length - 1]) {
-        indentStack.pop();
-      }
-      if (indentColumn !== indentStack[indentStack.length - 1]) {
-        indentStack[indentStack.length - 1] = indentColumn;
-      }
+  let minHeadingLevel = Number.POSITIVE_INFINITY;
+  let currentHeadingDepth = -1;
+  const parsedRaw = rawLines.map((rawLine) => parseMarkdownPasteLine(rawLine));
+  for (const entry of parsedRaw) {
+    if (entry.headingLevel != null && entry.headingLevel < minHeadingLevel) {
+      minHeadingLevel = entry.headingLevel;
     }
-    return {
-      text: rawLine.trim(),
-      level: Math.max(0, indentStack.length - 1),
-    };
-  });
+  }
+  const hasHeadings = Number.isFinite(minHeadingLevel);
+
+  return parsedRaw
+    .filter((entry) => entry.text.length > 0)
+    .map((entry) => {
+      if (entry.headingLevel != null) {
+        currentHeadingDepth = entry.headingLevel - minHeadingLevel;
+        indentStack.length = 0;
+        return {
+          text: entry.text,
+          level: Math.max(0, currentHeadingDepth),
+        };
+      }
+      const indentColumn = entry.indentColumn;
+      if (!indentStack.length) {
+        indentStack.push(indentColumn);
+      } else if (indentColumn > indentStack[indentStack.length - 1]) {
+        indentStack.push(indentColumn);
+      } else {
+        while (indentStack.length > 1 && indentColumn < indentStack[indentStack.length - 1]) {
+          indentStack.pop();
+        }
+        if (indentColumn !== indentStack[indentStack.length - 1]) {
+          indentStack[indentStack.length - 1] = indentColumn;
+        }
+      }
+      const listBaseOffset = hasHeadings && currentHeadingDepth >= 0 ? currentHeadingDepth + 1 : 0;
+      return {
+        text: entry.text,
+        level: Math.max(0, listBaseOffset + indentStack.length - 1),
+        markers: entry.markers,
+      };
+    });
 }
 
 function createPasteTextLinesCommand(targetParentId: string, lines: ParsedPasteTextLine[]): Command | null {
@@ -12122,6 +12729,7 @@ function createPasteTextLinesCommand(targetParentId: string, lines: ParsedPasteT
   const parentChildrenCount = Array.isArray(nodes?.[targetParentId]?.children) ? nodes?.[targetParentId]?.children.length : 0;
   const newNodeIds = lines.map(() => createNodeId());
   const lineByNodeId = Object.fromEntries(newNodeIds.map((nodeId, index) => [nodeId, lines[index]?.text ?? NEW_NODE_TEXT]));
+  const markersByNodeId = Object.fromEntries(newNodeIds.map((nodeId, index) => [nodeId, lines[index]?.markers]));
   const insertContextByNodeId = new Map<string, { parentId: string; insertIndex: number }>();
   const parentIds: string[] = [];
   newNodeIds.forEach((nodeId, index) => {
@@ -12149,13 +12757,19 @@ function createPasteTextLinesCommand(targetParentId: string, lines: ParsedPasteT
       setSelection,
       startEditing: () => undefined,
       applyMutation: applyDocumentMutation,
-      createNodeRecord: (nodeId: string) =>
-        createNodeRecord(
+      createNodeRecord: (nodeId: string) => {
+        const record = createNodeRecord(
           nodeId,
           lineByNodeId[nodeId] ?? NEW_NODE_TEXT,
           resolveNewChildRole(insertContextByNodeId.get(nodeId)?.parentId ?? targetParentId),
           insertContextByNodeId.get(nodeId)
-        ),
+        );
+        const markers = markersByNodeId[nodeId];
+        if (Array.isArray(markers) && markers.length) {
+          (record as any).markers = [...markers];
+        }
+        return record;
+      },
     },
     {
       parentIds,
@@ -12773,7 +13387,7 @@ function rebuildSpatialCaches() {
   descendantCounts.value = buildDescendantCountMap(props.doc);
   parentIndexByNodeId.value = buildParentIndex(getMindNodes());
   spatialIndex.rebuild(worldBoxes.value);
-  rebuildEdgeCache(props.doc, worldBoxes.value);
+  rebuildEdgeCache(props.doc, worldBoxes.value, { drillRootId: drillDownRootId.value });
   rebuildRelationCache(props.doc, worldBoxes.value);
   if (selectedRelationId.value && !findRelationById(selectedRelationId.value)) {
     selectedRelationId.value = null;
@@ -12959,6 +13573,9 @@ async function redrawAllInternal(
   resizeToViewport();
 
   if (props.doc) ensureMindRoots(props.doc);
+  if (drillDownRootId.value && !getMindNodes()?.[drillDownRootId.value]) {
+    drillDownRootId.value = null;
+  }
 
   if (options.invalidateSubtreeHeightNodeIds?.length) {
     invalidateSubtreeHeightCache(options.invalidateSubtreeHeightNodeIds);
@@ -13108,10 +13725,11 @@ async function redrawAllInternal(
       previousWorldBoxes,
       translatedParentOffsets,
       affectedParents: Array.from(affectedParents.entries()).map(([parentId, rootId]) => ({ parentId, rootId })),
+      drillRootId: drillDownRootId.value,
     });
     edgeTranslatedParentCount = edgeCacheResult?.translatedParentCount ?? 0;
   } else {
-    rebuildEdgeCache(props.doc, worldBoxes.value);
+    rebuildEdgeCache(props.doc, worldBoxes.value, { drillRootId: drillDownRootId.value });
   }
   rebuildRelationCache(props.doc, worldBoxes.value);
   if (selectedRelationId.value && !findRelationById(selectedRelationId.value)) {
@@ -13296,15 +13914,50 @@ function updateHoverFromScreenPoint(screenX: number, screenY: number) {
   const prevMarker = hoveredMarker.value;
   const markerChanged = (prevMarker?.nodeId !== nextHoveredMarker?.nodeId) || (prevMarker?.index !== nextHoveredMarker?.index);
 
+  // Detect accessory (note / link) hover within the hovered node
+  let nextHoveredAccessory: {
+    nodeId: string;
+    kind: NodeAccessoryKind;
+    value: string;
+    screenX: number;
+    screenY: number;
+  } | null = null;
+  if (nextHoverId && !nextCollapseTagHoverId && !nextHoveredMarker) {
+    const bodyRect = worldBoxes.value.get(nextHoverId);
+    const node = getMindNodes()?.[nextHoverId];
+    if (bodyRect && node) {
+      const accHit = hitTestNodeAccessory(node, bodyRect, worldPoint.x, worldPoint.y);
+      if (accHit) {
+        nextHoveredAccessory = {
+          nodeId: nextHoverId,
+          kind: accHit.kind,
+          value: accHit.value,
+          screenX,
+          screenY,
+        };
+      }
+    }
+  }
+  const prevAcc = hoveredAccessory.value;
+  const accessoryChanged =
+    prevAcc?.nodeId !== nextHoveredAccessory?.nodeId ||
+    prevAcc?.kind !== nextHoveredAccessory?.kind ||
+    prevAcc?.value !== nextHoveredAccessory?.value;
+  if (nextHoveredAccessory && !accessoryChanged) {
+    hoveredAccessory.value = nextHoveredAccessory;
+  }
+
   if (
     nextHoverId === hoverNodeId.value &&
     nextCollapseTagHoverId === collapseTagHoverNodeId.value &&
     nextHoverRelationId === hoverRelationId.value &&
-    !markerChanged
+    !markerChanged &&
+    !accessoryChanged
   ) return;
   hoverNodeId.value = nextHoverId;
   hoverRelationId.value = nextHoverRelationId;
   hoveredMarker.value = nextHoveredMarker;
+  hoveredAccessory.value = nextHoveredAccessory;
   collapseTagHoverNodeId.value = nextCollapseTagHoverId;
   const nextActiveTagNodeId = nextCollapseTagHoverId ?? nextHoverId;
   if (nextActiveTagNodeId) keepCollapseTagVisible(nextActiveTagNodeId);
@@ -13427,6 +14080,26 @@ function onCanvasPointerDown(event: PointerEvent) {
     editingNodeId.value = null;
     void toggleNodeCollapsed(collapseTagNodeId);
     return;
+  }
+
+  if (!isSecondaryPointerDown && hitId && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    const hitBodyRect = worldBoxes.value.get(hitId);
+    const hitNode = getMindNodes()?.[hitId];
+    if (hitBodyRect && hitNode) {
+      const accHit = hitTestNodeAccessory(hitNode, hitBodyRect, downWorld.x, downWorld.y);
+      if (accHit) {
+        event.preventDefault();
+        event.stopPropagation();
+        editingNodeId.value = null;
+        setSingleSelected(hitId);
+        if (accHit.kind === 'note') {
+          openAccessoryPopoverForNode(hitId, 'note', { x: event.clientX, y: event.clientY });
+        } else if (accHit.kind === 'link') {
+          openNodeExternalLink(accHit.value);
+        }
+        return;
+      }
+    }
   }
 
   capturePointer(event.pointerId, 'pointerdown');
@@ -13833,17 +14506,35 @@ async function pasteFromContextMenu(targetParentIds: string[]) {
 const canvasContextMenuRef = ref<InstanceType<typeof MindContextMenu> | null>(null);
 const isMacPlatform = computed(() => (window as any)?.electronAPI?.platform === 'darwin');
 
-function formatContextShortcut(kind: 'space' | 'tab' | 'enter' | 'add-parent' | 'cut' | 'copy' | 'paste' | 'delete') {
+function formatContextShortcut(
+  kind:
+    | 'space'
+    | 'tab'
+    | 'enter'
+    | 'add-sibling-before'
+    | 'add-parent'
+    | 'cut'
+    | 'copy'
+    | 'paste'
+    | 'delete'
+    | 'link'
+    | 'drill'
+    | 'toggle-collapse'
+) {
   const mac = isMacPlatform.value;
   switch (kind) {
     case 'space': return 'Space';
     case 'tab': return 'Tab';
     case 'enter': return mac ? '↵' : 'Enter';
+    case 'add-sibling-before': return mac ? '⇧↵' : 'Shift+Enter';
     case 'add-parent': return mac ? '⌘↵' : 'Ctrl+Enter';
     case 'cut': return mac ? '⌘X' : 'Ctrl+X';
     case 'copy': return mac ? '⌘C' : 'Ctrl+C';
     case 'paste': return mac ? '⌘V' : 'Ctrl+V';
     case 'delete': return mac ? '⌫' : 'Del';
+    case 'link': return mac ? '⌘K' : 'Ctrl+K';
+    case 'drill': return 'F6';
+    case 'toggle-collapse': return '/';
   }
 }
 
@@ -13913,9 +14604,21 @@ async function onCanvasContextMenu(event: MouseEvent) {
     const action = await openCanvasPopupMenu({
       x: event.clientX,
       y: event.clientY,
-      items: [{ id: 'delete-image', label: '删除图片', icon: 'delete', danger: true }],
+      items: [
+        { id: 'copy-image', label: '复制图片', icon: 'copy', shortcut: formatContextShortcut('copy') },
+        { id: 'save-image-as', label: '另存为图片…', icon: 'download' },
+        { id: 'reset-image-size', label: '重置原始尺寸', icon: 'reset' },
+        { type: 'separator' },
+        { id: 'delete-image', label: '删除图片', icon: 'delete', shortcut: formatContextShortcut('delete'), danger: true },
+      ],
     });
-    if (action === 'delete-image') {
+    if (action === 'copy-image') {
+      await copySelectedImageToClipboard();
+    } else if (action === 'save-image-as') {
+      await saveSelectedImageAs();
+    } else if (action === 'reset-image-size') {
+      resetSelectedImageSize();
+    } else if (action === 'delete-image') {
       deleteSelectedImage();
     }
     return;
@@ -14040,18 +14743,51 @@ async function onCanvasContextMenu(event: MouseEvent) {
     ? { id: 'create-summary', label: '概要', icon: 'summary' }
     : null;
 
+  const isCurrentDrillRoot = drillDownRootId.value === hitId;
+  const canDrillDownHit =
+    !isMultiSelection &&
+    (isCurrentDrillRoot || !isRootHit || (getActiveMind(props.doc)?.roots?.length ?? 0) > 1);
+  const clickedHasNote = !isMultiSelection && hasNodeNote(clickedNode);
+  const clickedHasLink = !isMultiSelection && hasNodeHref(clickedNode);
+
   const menuItems: MindContextMenuItem[] = [
     ...(!isMultiSelection
       ? [{ id: 'edit-text', label: '编辑文本', icon: 'edit' as const, shortcut: formatContextShortcut('space') }]
       : []),
     { id: 'add-child', label: '新增子主题', icon: 'add-child', shortcut: formatContextShortcut('tab') },
     { id: 'add-sibling', label: '新增同级主题', icon: 'add-sibling', shortcut: formatContextShortcut('enter'), enabled: canAddSibling },
+    ...(!isMultiSelection
+      ? [{
+          id: 'add-sibling-before',
+          label: '上方插入同级主题',
+          icon: 'add-sibling-before' as const,
+          shortcut: formatContextShortcut('add-sibling-before'),
+          enabled: canAddSibling,
+        }]
+      : []),
     { id: 'add-parent', label: '插入父主题', icon: 'add-parent', shortcut: formatContextShortcut('add-parent'), enabled: canAddParent },
     { type: 'separator' },
     { id: 'cut-nodes', label: '剪切', icon: 'cut', shortcut: formatContextShortcut('cut'), enabled: canDeleteOrCut },
     { id: 'copy-nodes', label: '复制', icon: 'copy', shortcut: formatContextShortcut('copy') },
     { id: 'paste-nodes', label: '粘贴', icon: 'paste', shortcut: formatContextShortcut('paste'), enabled: canPaste },
     { id: 'copy-branch-image', label: '复制分支为图片', icon: 'image' },
+    ...(!isMultiSelection
+      ? [
+          { type: 'separator' as const },
+          { id: 'insert-local-image', label: '插入本地图片…', icon: 'upload' as const },
+          {
+            id: 'edit-note',
+            label: clickedHasNote ? '编辑备注' : '添加备注',
+            icon: 'note' as const,
+          },
+          {
+            id: 'edit-link',
+            label: clickedHasLink ? '编辑超链接' : '添加超链接',
+            icon: 'external-link' as const,
+            shortcut: formatContextShortcut('link'),
+          },
+        ]
+      : []),
     { type: 'separator' },
     {
       id: 'node-style',
@@ -14069,11 +14805,20 @@ async function onCanvasContextMenu(event: MouseEvent) {
     ...(relationMenuItem ? [relationMenuItem] : []),
     ...(summaryMenuItem ? [summaryMenuItem] : []),
     { type: 'separator' },
+    ...(canDrillDownHit
+      ? [{
+          id: 'toggle-drill-down',
+          label: isCurrentDrillRoot ? '退出下钻（返回全景）' : '仅显示此分支',
+          icon: 'drill' as const,
+          shortcut: formatContextShortcut('drill'),
+        }]
+      : []),
     ...(expandableTargets.length > 0
       ? [{
           id: shouldExpandSingleBranch ? 'expand-branch-single' : 'collapse-branch-single',
           label: shouldExpandSingleBranch ? '展开当前分支' : '收起当前分支',
           icon: shouldExpandSingleBranch ? ('expand-single' as const) : ('collapse-single' as const),
+          shortcut: formatContextShortcut('toggle-collapse'),
         }]
       : []),
     { id: 'expand-all', label: '全部展开', icon: 'expand-all' },
@@ -14118,6 +14863,11 @@ async function onCanvasContextMenu(event: MouseEvent) {
     );
     return;
   }
+  if (action === 'add-sibling-before') {
+    if (!canAddSibling) return;
+    executeCommand(createAddSiblingBeforeCommand(siblingTargetIds[0]));
+    return;
+  }
   if (action === 'add-parent') {
     if (!canAddParent) return;
     executeCommand(createBatchAddParentSelectionCommand(addParentTargets));
@@ -14153,6 +14903,26 @@ async function onCanvasContextMenu(event: MouseEvent) {
   }
   if (action === 'copy-branch-image') {
     await copyBranchAsImage(hitId);
+    return;
+  }
+  if (action === 'insert-local-image') {
+    triggerLocalImagePicker([hitId]);
+    return;
+  }
+  if (action === 'edit-note') {
+    openAccessoryPopoverForNode(hitId, 'note', { x: event.clientX, y: event.clientY });
+    return;
+  }
+  if (action === 'edit-link') {
+    openAccessoryPopoverForNode(hitId, 'link', { x: event.clientX, y: event.clientY });
+    return;
+  }
+  if (action === 'toggle-drill-down') {
+    if (drillDownRootId.value === hitId) {
+      exitDrillDown();
+    } else {
+      enterDrillDown(hitId);
+    }
     return;
   }
   if (action === 'copy-style') {
@@ -14258,7 +15028,7 @@ function onCanvasPointerMove(event: PointerEvent) {
 
   if (interactionState.value.pointerId == null || event.pointerId !== interactionState.value.pointerId) {
     updateHoverFromScreenPoint(screenPoint.x, screenPoint.y);
-    if (collapseTagHoverNodeId.value) setCanvasCursor('pointer');
+    if (collapseTagHoverNodeId.value || hoveredAccessory.value) setCanvasCursor('pointer');
     else if (hoverRelationId.value) setCanvasCursor('pointer');
     else {
       const nodeWidthTarget = getPrimarySelectedNodeWidthTarget(screenPoint.x, screenPoint.y);
@@ -14334,7 +15104,7 @@ function onCanvasPointerMove(event: PointerEvent) {
   }
 
   updateHoverFromScreenPoint(screenPoint.x, screenPoint.y);
-  if (collapseTagHoverNodeId.value) setCanvasCursor('pointer');
+  if (collapseTagHoverNodeId.value || hoveredAccessory.value) setCanvasCursor('pointer');
   else if (hoverRelationId.value) setCanvasCursor('pointer');
   else updateImageHover(screenPoint.x, screenPoint.y);
 }
@@ -14342,6 +15112,8 @@ function onCanvasPointerMove(event: PointerEvent) {
 function onCanvasPointerLeave() {
   let imageHoverChanged = false;
   let nodeWidthHoverChanged = false;
+  const hadHoveredAccessory = hoveredAccessory.value !== null;
+  hoveredAccessory.value = null;
   scheduleCollapseTagHide();
   setCanvasCursor('');
   if (imageInteraction.value?.hovered && !imageInteraction.value.resizing) {
@@ -14360,7 +15132,7 @@ function onCanvasPointerLeave() {
       return;
     }
   }
-  if (hoverNodeId.value) {
+  if (hoverNodeId.value || hadHoveredAccessory) {
     hoverNodeId.value = null;
     hoverRelationId.value = null;
     collapseTagHoverNodeId.value = null;
@@ -14710,6 +15482,18 @@ async function onCloseDialogSave() {
 }
 
 function onWindowKeyDown(event: KeyboardEvent) {
+  if (shortcutsModalVisible.value && event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    shortcutsModalVisible.value = false;
+    return;
+  }
+  if (accessoryPopover.value.visible && event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeAccessoryPopover();
+    return;
+  }
   if (imagePreviewState.value.visible && event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
@@ -14756,10 +15540,16 @@ function onWindowKeyDown(event: KeyboardEvent) {
   const isSaveShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 's';
   const isSaveAsShortcut = isModifierPressed && !event.altKey && event.shiftKey && lowerKey === 's';
   const isToggleSearchPanelShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'f';
-  const isToggleFormatPanelShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'w';
+  const isToggleFormatPanelShortcut =
+    isModifierPressed && !event.altKey && !event.shiftKey && (event.key === '.' || event.code === 'Period');
+  const isToggleShortcutsModShortcut =
+    isModifierPressed && !event.altKey && !event.shiftKey && (event.key === '/' || event.code === 'Slash');
   const isCenterOnRootShortcut = isModifierPressed && !event.altKey && !event.shiftKey && (event.key === '0' || event.code === 'Digit0');
   const isFitToCanvasShortcut = isModifierPressed && !event.altKey && event.shiftKey && (event.key === '0' || event.code === 'Digit0');
   const isBoldShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'b';
+  const isItalicShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'i';
+  const isUnderlineShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'u';
+  const isStrikeShortcut = isModifierPressed && !event.altKey && event.shiftKey && lowerKey === 'x';
   if (isSaveShortcut) {
     event.preventDefault();
     event.stopPropagation();
@@ -14784,6 +15574,18 @@ function onWindowKeyDown(event: KeyboardEvent) {
     emit('toggleFormatPanel');
     return;
   }
+  if (isToggleShortcutsModShortcut) {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleShortcutsModal();
+    return;
+  }
+  if (isStrikeShortcut && editingSession.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    void onTextToggleClick('strike');
+    return;
+  }
   if (isCenterOnRootShortcut) {
     event.preventDefault();
     event.stopPropagation();
@@ -14805,6 +15607,20 @@ function onWindowKeyDown(event: KeyboardEvent) {
   if (event.isComposing || isTextEditingActive(event.target)) {
     return;
   }
+  if (accessoryPopover.value.visible) {
+    return;
+  }
+
+  const isHelpQuestionShortcut = !isModifierPressed && !event.altKey && event.key === '?';
+  if (isHelpQuestionShortcut) {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleShortcutsModal();
+    return;
+  }
+  if (shortcutsModalVisible.value) {
+    return;
+  }
 
   const isUndoShortcut = isModifierPressed && !event.altKey && lowerKey === 'z' && !event.shiftKey;
   const isRedoShortcut =
@@ -14812,7 +15628,9 @@ function onWindowKeyDown(event: KeyboardEvent) {
   const isSelectAllShortcut = isModifierPressed && !event.altKey && lowerKey === 'a';
   const isSelectLeafNodesShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 't';
   const isCopyShortcut = isModifierPressed && !event.altKey && lowerKey === 'c';
-  const isCutShortcut = isModifierPressed && !event.altKey && lowerKey === 'x';
+  const isCutShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'x';
+  const isEditLinkShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'k';
+  const isDrillDownShortcut = !isModifierPressed && !event.altKey && !event.shiftKey && event.key === 'F6';
   const isLevelMarkerShortcut =
     isModifierPressed &&
     !event.altKey &&
@@ -14823,33 +15641,51 @@ function onWindowKeyDown(event: KeyboardEvent) {
   const isDeleteShortcut = event.key === 'Backspace' || event.key === 'Delete';
   const isEnterKey = event.key === 'Enter';
   const isAddParentShortcut = isEnterKey && isModifierPressed && !event.altKey && !event.shiftKey;
+  const isAddSiblingBeforeShortcut = isEnterKey && !isModifierPressed && !event.altKey && event.shiftKey;
   const isEnterShortcut = isEnterKey && !isModifierPressed && !event.altKey && !event.shiftKey;
+  const isReorderSiblingUpShortcut = !isModifierPressed && event.altKey && !event.shiftKey && event.key === 'ArrowUp';
+  const isReorderSiblingDownShortcut = !isModifierPressed && event.altKey && !event.shiftKey && event.key === 'ArrowDown';
   const isArrowNavigationShortcut =
     !isModifierPressed &&
     !event.altKey &&
     ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key);
   const isTabShortcut = event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey;
   const isSpaceShortcut = event.key === ' ' && !isModifierPressed && !event.altKey;
+  const slashCandidateTargets =
+    !isModifierPressed && !event.altKey && !event.shiftKey && event.key === '/'
+      ? getSelectedNodeIds().filter((nodeId) => {
+          const node = getNodeById(nodeId);
+          return Array.isArray(node?.children) && node.children.length > 0;
+        })
+      : [];
+  const isSlashCollapseShortcut = slashCandidateTargets.length > 0;
   const isPrintableCharacter =
     event.key.length === 1 &&
     !isModifierPressed &&
     !event.altKey &&
     event.key !== ' ' &&
+    !isSlashCollapseShortcut &&
     !event.ctrlKey &&
     !event.metaKey;
   const shouldPreventDefault =
     isTabShortcut ||
     isAddParentShortcut ||
+    isAddSiblingBeforeShortcut ||
     isEnterShortcut ||
+    isReorderSiblingUpShortcut ||
+    isReorderSiblingDownShortcut ||
     (isArrowNavigationShortcut && selectedIds.value.size > 0) ||
     isDeleteShortcut ||
     isSelectLeafNodesShortcut ||
     isSelectAllShortcut ||
     isCutShortcut ||
+    isEditLinkShortcut ||
+    isDrillDownShortcut ||
+    isSlashCollapseShortcut ||
     isLevelMarkerShortcut ||
     isErrorMarkerShortcut ||
     isTaskDoneMarkerShortcut ||
-    (isBoldShortcut && selectedIds.value.size > 0) ||
+    ((isBoldShortcut || isItalicShortcut || isUnderlineShortcut || isStrikeShortcut) && selectedIds.value.size > 0) ||
     isUndoShortcut ||
     isRedoShortcut ||
     isSpaceShortcut;
@@ -14908,6 +15744,56 @@ function onWindowKeyDown(event: KeyboardEvent) {
 
   if (isBoldShortcut && selectedCount > 0) {
     void onTextToggleClick('bold');
+    return;
+  }
+
+  if (isItalicShortcut && selectedCount > 0) {
+    void onTextToggleClick('italic');
+    return;
+  }
+
+  if (isUnderlineShortcut && selectedCount > 0) {
+    void onTextToggleClick('underline');
+    return;
+  }
+
+  if (isStrikeShortcut && selectedCount > 0) {
+    void onTextToggleClick('strike');
+    return;
+  }
+
+  if (isDrillDownShortcut) {
+    toggleDrillDownOnSelection();
+    return;
+  }
+
+  if (isEditLinkShortcut && primarySelectedId) {
+    openAccessoryPopoverForNode(primarySelectedId, 'link');
+    return;
+  }
+
+  if (isSlashCollapseShortcut) {
+    const primaryNode = primarySelectedId ? getNodeById(primarySelectedId) : null;
+    const shouldExpand =
+      primaryNode && Array.isArray(primaryNode.children) && primaryNode.children.length > 0
+        ? !!primaryNode.collapsed
+        : slashCandidateTargets.some((nodeId) => !!getNodeById(nodeId)?.collapsed);
+    executeCommand(
+      createCollapsedStateCommand(slashCandidateTargets, !shouldExpand, {
+        name: shouldExpand ? 'ExpandBranchShortcutCommand' : 'CollapseBranchShortcutCommand',
+        recursive: false,
+      })
+    );
+    return;
+  }
+
+  if (isReorderSiblingUpShortcut && selectedCount > 0) {
+    reorderSelectedSiblings(-1);
+    return;
+  }
+
+  if (isReorderSiblingDownShortcut && selectedCount > 0) {
+    reorderSelectedSiblings(1);
     return;
   }
 
@@ -15132,6 +16018,12 @@ function onWindowKeyDown(event: KeyboardEvent) {
     }
     noteMindPerfStep('command-created', { commandName: command.name });
     executeCommand(command);
+    return;
+  }
+
+  if (isAddSiblingBeforeShortcut) {
+    const command = createAddSiblingBeforeCommand(primarySelectedId);
+    if (command) executeCommand(command);
     return;
   }
 
@@ -16349,6 +17241,9 @@ async function activateDocumentRuntime(reason: string) {
 
 function deactivateDocumentRuntime() {
   if (editingSession.value) commitEditingSession();
+  drillDownRootId.value = null;
+  closeAccessoryPopover();
+  hoveredAccessory.value = null;
   cancelMindAiCameraAnimation?.();
   cancelMindAiCameraAnimation = null;
   cancelInteraction('document-deactivated');
@@ -19037,5 +19932,141 @@ onBeforeUnmount(() => {
 .mind-image-preview-fade-leave-to .mind-image-preview-shell {
   opacity: 0;
   transform: translateY(8px) scale(0.985);
+}
+
+.mind-hidden-file-input {
+  position: fixed;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mind-drill-breadcrumb {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 42;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(760px, calc(100% - 48px));
+  padding: 6px 10px 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(14px) saturate(1.5);
+  box-shadow:
+    0 10px 28px rgba(15, 23, 42, 0.1),
+    0 2px 6px rgba(15, 23, 42, 0.04);
+  font-size: 12px;
+  color: #334155;
+}
+
+.mind-drill-crumb-list {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mind-drill-crumb-list::-webkit-scrollbar {
+  display: none;
+}
+
+.mind-drill-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 170px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.mind-drill-crumb:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+}
+
+.mind-drill-crumb--home {
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.mind-drill-crumb.is-current {
+  background: rgba(37, 99, 235, 0.1);
+  color: #1d4ed8;
+  font-weight: 600;
+  cursor: default;
+}
+
+.mind-drill-sep {
+  color: #94a3b8;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.mind-drill-exit-btn {
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 4px 10px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.mind-drill-exit-btn:hover {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.2);
+}
+
+.mind-accessory-tooltip {
+  position: absolute;
+  z-index: 48;
+  max-width: 280px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+  pointer-events: none;
+}
+
+.mind-accessory-tooltip__badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+  margin-bottom: 3px;
+}
+
+.mind-accessory-tooltip__text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #0f172a;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 </style>

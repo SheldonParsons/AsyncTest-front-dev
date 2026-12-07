@@ -17,6 +17,7 @@ import { DEBUG_CANVAS_OVERLAY, DEBUG_SPATIAL, DEBUG_SPATIAL_LOG, DEBUG_SPATIAL_S
 import { formatCamera, formatWorldRect } from '../diagnostics';
 import { getMindNodeDefaultVisualStyle } from '../nodeStyles';
 import { drawRootSecrecyBadge } from '../rootSecrecyBadge';
+import { drawNodeAccessories, type NodeAccessoryKind } from '../nodeAccessories';
 import { getCollapsedNodeRightExtensionPx, type CollapseTagInfo } from '../collapseTags';
 import {
   getNodeBodyWorldRect,
@@ -1002,7 +1003,9 @@ export function useDraw(
     filteredOutDescendantsCount: number;
     rebuildCountInLastCommand: number;
   }>,
-  cameraInteractionPreview?: Ref<{ kind: 'zoom' } | null>
+  cameraInteractionPreview?: Ref<{ kind: 'zoom' } | null>,
+  hoveredAccessory?: Ref<{ nodeId: string; kind: NodeAccessoryKind } | null>,
+  drillRootId?: Ref<string | null>
 ) {
   const drawStats = ref<DrawStats>({
     worldViewportRect: null,
@@ -1574,12 +1577,15 @@ export function useDraw(
 
     const activeMind = getActiveMind(d);
     const nodes = activeMind?.nodes || {};
+    const activeDrillId = drillRootId?.value ?? null;
     const rootNodeIds = new Set(
-      Array.isArray(activeMind?.roots)
-        ? activeMind.roots
-            .map((root: any) => root?.rootId)
-            .filter((rootId: unknown): rootId is string => typeof rootId === 'string' && rootId.length > 0)
-        : []
+      activeDrillId && nodes[activeDrillId]
+        ? [activeDrillId]
+        : Array.isArray(activeMind?.roots)
+          ? activeMind.roots
+              .map((root: any) => root?.rootId)
+              .filter((rootId: unknown): rootId is string => typeof rootId === 'string' && rootId.length > 0)
+          : []
     );
     let edgesDrawnParents = 0;
     let branchesDrawn = 0;
@@ -1878,12 +1884,13 @@ export function useDraw(
       const visualLayout = measureNodeVisualLayout(targetCtx, node, drawTextCache, { doc: props.doc, nodeId: id, collapseEmptyText: true });
       const skipNodeText = !!options?.skipText;
       const markerIW = visualLayout.markerInlineWidth;
+      const accessoryIW = visualLayout.accessoryInlineWidth;
 
       if (visualLayout.image?.src) {
         const loadedImage = getLoadedNodeImage(visualLayout.image.src);
         if (loadedImage) {
-          const contentRect = markerIW > 0
-            ? { x1: bodyRect.x1 + markerIW, y1: bodyRect.y1, x2: bodyRect.x2, y2: bodyRect.y2 }
+          const contentRect = markerIW > 0 || accessoryIW > 0
+            ? { x1: bodyRect.x1 + markerIW, y1: bodyRect.y1, x2: bodyRect.x2 - accessoryIW, y2: bodyRect.y2 }
             : bodyRect;
           const imageRect = getNodeImageWorldRect(contentRect, {
             w: visualLayout.image.width,
@@ -1906,7 +1913,7 @@ export function useDraw(
         }
         targetCtx.textBaseline = 'top';
         let lineY = bodyRect.y1 + visualLayout.textGeometry.textGlyphTop;
-        const textRegionWidth = rectWidth(bodyRect) - NODE_TEXT_INSET_X * 2 - markerIW;
+        const textRegionWidth = rectWidth(bodyRect) - NODE_TEXT_INSET_X * 2 - markerIW - accessoryIW;
         const textLeftX = bodyRect.x1 + NODE_TEXT_INSET_X + markerIW;
         visualLayout.textLayout.richLines.forEach((line) => {
           const snappedLineY = snapWorldToDevicePixel(lineY, cam.scale, cam.ty, dpr);
@@ -1915,7 +1922,7 @@ export function useDraw(
             effectiveAlign === 'center'
               ? textLeftX + Math.max(0, (textRegionWidth - line.width) / 2)
               : effectiveAlign === 'right'
-                ? bodyRect.x2 - NODE_TEXT_INSET_X - line.width
+                ? bodyRect.x2 - NODE_TEXT_INSET_X - accessoryIW - line.width
                 : textLeftX;
           let cursorX = baseX;
           for (const segment of line.segments) {
@@ -1985,6 +1992,8 @@ export function useDraw(
       const hmk = hoveredMarker.value;
       const markerHoverIdx = (hmk && hmk.nodeId === id) ? hmk.index : -1;
       drawNodeMarkers(targetCtx, node, bodyRect, getLoadedNodeImage, markerHoverIdx >= 0 ? markerHoverIdx : undefined);
+      const hAcc = hoveredAccessory?.value;
+      drawNodeAccessories(targetCtx, node, bodyRect, hAcc && hAcc.nodeId === id ? hAcc.kind : null);
       drawRootSecrecyBadgeIfNeeded(targetCtx, rootNodeIds, id, node, bodyRect);
       targetCtx.restore();
     }

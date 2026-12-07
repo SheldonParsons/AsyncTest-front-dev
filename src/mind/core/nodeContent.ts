@@ -55,6 +55,11 @@ export type MindNodeLike = {
   image?: MindNodeImage;
   images?: unknown[];
   markers?: string[];
+  note?: string | null;
+  notes?: string | null;
+  remark?: string | null;
+  href?: string | null;
+  xmindMeta?: { retained?: Record<string, any>; unknownMarkers?: unknown[] } | null;
   secrecy?: MindNodeSecrecy | null;
   nodeKind?: 'summary';
   summaries?: MindSummaryMeta[];
@@ -165,6 +170,66 @@ export function formatNodeSecrecyLabel(secrecy: MindNodeSecrecy | null | undefin
     return '机密▲长期';
   }
   return `绝密▲${normalized.markedAt || ''}`.replace(/▲$/, '');
+}
+
+export function getNodeNote(node: MindNodeLike | null | undefined): string {
+  if (!node) return '';
+  const raw = node.note ?? node.notes ?? node.remark ?? '';
+  return typeof raw === 'string' ? raw : '';
+}
+
+export function hasNodeNote(node: MindNodeLike | null | undefined): boolean {
+  return getNodeNote(node).trim().length > 0;
+}
+
+export function setNodeNote(node: MindNodeLike | null | undefined, note: string | null | undefined) {
+  if (!node) return;
+  const value = typeof note === 'string' ? note.replace(/\r\n?/g, '\n') : '';
+  delete (node as any).notes;
+  delete (node as any).remark;
+  if (!value.trim()) {
+    delete node.note;
+    return;
+  }
+  node.note = value;
+}
+
+export function normalizeNodeHref(raw: string | null | undefined): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^(https?:\/\/|mailto:)/i.test(trimmed)) return trimmed;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return '';
+  return `https://${trimmed}`;
+}
+
+export function getNodeHref(node: MindNodeLike | null | undefined): string {
+  if (!node) return '';
+  const direct = typeof node.href === 'string' ? node.href.trim() : '';
+  if (direct) return direct;
+  const retained = typeof node.xmindMeta?.retained?.href === 'string' ? node.xmindMeta.retained.href.trim() : '';
+  if (retained && /^(https?:\/\/|mailto:)/i.test(retained)) return retained;
+  return '';
+}
+
+export function hasNodeHref(node: MindNodeLike | null | undefined): boolean {
+  return getNodeHref(node).length > 0;
+}
+
+export function setNodeHref(node: MindNodeLike | null | undefined, href: string | null | undefined) {
+  if (!node) return;
+  const normalized = normalizeNodeHref(href);
+  if (!normalized) {
+    delete node.href;
+    if (node.xmindMeta?.retained && 'href' in node.xmindMeta.retained) {
+      delete node.xmindMeta.retained.href;
+    }
+    return;
+  }
+  node.href = normalized;
+  if (node.xmindMeta?.retained && 'href' in node.xmindMeta.retained) {
+    delete node.xmindMeta.retained.href;
+  }
 }
 
 export function getNodeRichText(node: MindNodeLike | null | undefined): RichTextDocument {

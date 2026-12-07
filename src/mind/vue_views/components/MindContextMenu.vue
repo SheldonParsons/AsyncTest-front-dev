@@ -190,6 +190,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, type Component } from 'vue';
 import {
+  ArrowDown,
+  ArrowUp,
   Braces,
   ChevronRight,
   ChevronsDownUp,
@@ -199,7 +201,11 @@ import {
   CornerDownRight,
   CornerLeftUp,
   Crosshair,
+  Download,
   Eraser,
+  ExternalLink,
+  FileText,
+  Focus,
   FoldVertical,
   ImageIcon,
   Link2,
@@ -215,17 +221,26 @@ import {
   Tag,
   Trash2,
   UnfoldVertical,
+  Upload,
 } from '@/components/icons/lucide';
 
 export type MindContextMenuIconName =
   | 'edit'
   | 'add-child'
   | 'add-sibling'
+  | 'add-sibling-before'
   | 'add-parent'
   | 'cut'
   | 'copy'
   | 'paste'
   | 'image'
+  | 'upload'
+  | 'download'
+  | 'note'
+  | 'external-link'
+  | 'drill'
+  | 'arrow-up'
+  | 'arrow-down'
   | 'palette'
   | 'paintbrush'
   | 'reset'
@@ -261,11 +276,19 @@ const ICON_MAP: Record<MindContextMenuIconName, Component> = {
   edit: Pencil,
   'add-child': CornerDownRight,
   'add-sibling': ListPlus,
+  'add-sibling-before': ArrowUp,
   'add-parent': CornerLeftUp,
   cut: Scissors,
   copy: Copy,
   paste: ClipboardPaste,
   image: ImageIcon,
+  upload: Upload,
+  download: Download,
+  note: FileText,
+  'external-link': ExternalLink,
+  drill: Focus,
+  'arrow-up': ArrowUp,
+  'arrow-down': ArrowDown,
   palette: Palette,
   paintbrush: Paintbrush,
   reset: RotateCcw,

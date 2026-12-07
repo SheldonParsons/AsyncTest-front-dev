@@ -8,6 +8,7 @@ import {
     getActiveMind
 } from './useDocUtils';
 import { collectSubtreeNodeIds } from '@/mind/core/commands/subtreeSnapshot';
+import { getNodeHref, getNodeNote } from '@/mind/core/nodeContent';
 import { doSummaryRangesOverlap, getNodeSummaries, getRegularChildIds, getNodeSummaryLaneMap } from '@/mind/core/summaryMeta';
 import { getMindFontLayoutEpoch, measureNodeVisualLayout, type NodeTextLayout } from '../textLayout';
 import { getMindNodeRole } from '../nodeStyles';
@@ -59,7 +60,8 @@ export type LayoutTranslationOp = {
 export function useLayout(
     props: { doc?: any },
     canvasRef: Ref<HTMLCanvasElement | null>,
-    getNodeMeasureOverride?: (nodeId: string) => { w: number; h: number } | null
+    getNodeMeasureOverride?: (nodeId: string) => { w: number; h: number } | null,
+    drillRootIdRef?: Ref<string | null>
 ) {
     /** 当前布局结果：nodeId -> Box（坐标相对于 root.pos 的偏移） */
     const layoutLocal = new Map<string, Box>();
@@ -92,6 +94,8 @@ export function useLayout(
         textStyleRef: unknown;
         imageRef: unknown;
         markersRef: unknown;
+        noteValue: string;
+        hrefValue: string;
         result: { w: number; h: number; bodyH: number; markerBandH: number; subtreeH: number };
     };
     let nodeMeasureCache = new WeakMap<object, CachedNodeMeasure>();
@@ -154,6 +158,8 @@ export function useLayout(
             const textStyleRef = node.style?.text ?? null;
             const role = getMindNodeRole(props.doc, nodeId);
             const colorSchemeKey = resolveMindDocumentColorSchemeKey(props.doc);
+            const noteValue = getNodeNote(node);
+            const hrefValue = getNodeHref(node);
             const cached = nodeMeasureCache.get(node);
             if (
                 trustExistingNodeMeasureCache &&
@@ -161,7 +167,9 @@ export function useLayout(
                 cached.nodeId === (nodeId ?? null) &&
                 cached.fontEpoch === currentFontEpoch &&
                 cached.role === role &&
-                cached.colorSchemeKey === colorSchemeKey
+                cached.colorSchemeKey === colorSchemeKey &&
+                cached.noteValue === noteValue &&
+                cached.hrefValue === hrefValue
             ) {
                 if (perfMetrics) {
                     perfMetrics.measureNodeCacheHits += 1;
@@ -181,7 +189,9 @@ export function useLayout(
                 cached.shapeStyleRef === shapeStyleRef &&
                 cached.textStyleRef === textStyleRef &&
                 cached.imageRef === node.image &&
-                cached.markersRef === node.markers
+                cached.markersRef === node.markers &&
+                cached.noteValue === noteValue &&
+                cached.hrefValue === hrefValue
             ) {
                 if (perfMetrics) {
                     perfMetrics.measureNodeCacheHits += 1;
@@ -210,6 +220,8 @@ export function useLayout(
                 textStyleRef,
                 imageRef: node.image,
                 markersRef: node.markers,
+                noteValue,
+                hrefValue,
                 result,
             });
             if (perfMetrics) perfMetrics.measureNodeMs += performance.now() - startedAt;
@@ -712,7 +724,19 @@ export function useLayout(
             subtreeHeightCache.clear();
             nodeMeasureCache = new WeakMap<object, CachedNodeMeasure>();
         }
-        const roots = Array.isArray(activeMind.roots) ? activeMind.roots : [];
+        const rawRoots = Array.isArray(activeMind.roots) ? activeMind.roots : [];
+        const activeDrillRootId = drillRootIdRef?.value ?? null;
+        const roots =
+            activeDrillRootId && nodes?.[activeDrillRootId]
+                ? [
+                      {
+                          rootId: activeDrillRootId,
+                          pos: { x: 0, y: 0 },
+                          layout: rawRoots[0]?.layout ?? { direction: 'right', hGap: DEFAULT_ROOT_H_GAP, vGap: 10 },
+                          rootKind: 'main',
+                      },
+                  ]
+                : rawRoots;
 
         for (const root of roots) {
             const rootId = root?.rootId;

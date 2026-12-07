@@ -763,7 +763,7 @@ function buildBoardFromSheet(sheet, boardIndex, resourceBytesMap, warnings) {
         applyXmindMarkersToNode(topic, node);
         node.image = createNodeImageFromXmindTopic(topic, resourceBytesMap);
         const retained = {};
-        const mappedKeys = new Set(['id', 'title', 'class', 'children', 'summaries', 'markers', 'markerRefs', 'image', 'branch', 'attributedTitle']);
+        const mappedKeys = new Set(['id', 'title', 'class', 'children', 'summaries', 'markers', 'markerRefs', 'image', 'branch', 'attributedTitle', 'href']);
         for (const [key, value] of Object.entries(topic)) {
             if (!mappedKeys.has(key) && value != null) retained[key] = cloneJson(value);
             if (!mappedKeys.has(key) && !['style', 'labels', 'href', 'numbering', 'boundaries', 'structureClass', 'extensions', 'customWidth', 'notes', 'position'].includes(key)) {
@@ -771,6 +771,14 @@ function buildBoardFromSheet(sheet, boardIndex, resourceBytesMap, warnings) {
             }
         }
         if (typeof topic.href === 'string' && /^(xap:|attachments\/|resources\/)/.test(topic.href)) throw new Error(`Unsupported XMind attachment on node ${node.id}; conversion stopped to avoid losing its resource`);
+        if (typeof topic.href === 'string' && topic.href.trim()) {
+            const trimmedHref = topic.href.trim();
+            if (/^(https?:\/\/|mailto:)/i.test(trimmedHref)) {
+                node.href = trimmedHref;
+            } else {
+                retained.href = trimmedHref;
+            }
+        }
         const extension = topic.extensions?.find((item) => item.provider === AMIND_NODE_EXTENSION)?.content;
         if (extension?.secrecy && formatSecrecyLabel(extension.secrecy)) node.secrecy = cloneJson(extension.secrecy);
         if (extension?.metadata) node.metadata = cloneJson(extension.metadata);
@@ -1147,6 +1155,11 @@ function buildTopicFromNode(nodes, nodeId, fallbackTitle = '主题', resourceEnt
         topic.notes = plainNotes(topic.notes) === note && topic.notes ? topic.notes : { plain: { content: note } };
     } else if (note != null) {
         throw new Error(`Invalid note on node ${nodeId}: expected plain text`);
+    }
+    if (typeof node?.href === 'string' && node.href.trim()) {
+        topic.href = node.href.trim();
+    } else if (topic.href != null && !node?.xmindMeta?.retained?.href) {
+        delete topic.href;
     }
     if (node?.collapsed) topic.branch = 'folded';
     else delete topic.branch;
