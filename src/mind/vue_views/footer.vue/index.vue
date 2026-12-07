@@ -58,6 +58,33 @@
             <span class="footer-divider" aria-hidden="true"></span>
 
             <div class="footer-view-tools">
+                <div class="footer-view-switch" role="tablist" aria-label="视图切换">
+                    <button
+                        class="footer-view-switch-btn"
+                        :class="{ 'is-active': viewMode === 'canvas' }"
+                        type="button"
+                        role="tab"
+                        :aria-selected="viewMode === 'canvas'"
+                        title="思维导图画布 (⇧⌘O)"
+                        @click="emit('setViewMode', 'canvas')"
+                    >
+                        <GitBranch :size="12" :stroke-width="2" />
+                        <span>导图</span>
+                    </button>
+                    <button
+                        class="footer-view-switch-btn"
+                        :class="{ 'is-active': viewMode === 'outliner' }"
+                        type="button"
+                        role="tab"
+                        :aria-selected="viewMode === 'outliner'"
+                        title="大纲视图 (⇧⌘O)"
+                        @click="emit('setViewMode', 'outliner')"
+                    >
+                        <ListTree :size="12" :stroke-width="2" />
+                        <span>大纲</span>
+                    </button>
+                </div>
+
                 <div ref="levelWrapperRef" class="footer-popover-wrapper">
                     <button
                         class="footer-tool-btn"
@@ -207,7 +234,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { Copy, Crosshair, Keyboard, ListTree, MapIcon, Maximize2, Minus, Pencil, Plus, Trash2 } from '@/components/icons/lucide';
+import { Copy, Crosshair, GitBranch, Keyboard, ListTree, MapIcon, Maximize2, Minus, Pencil, Plus, Trash2 } from '@/components/icons/lucide';
 
 const MIN_PERCENT = 10;
 const MAX_PERCENT = 400;
@@ -229,6 +256,7 @@ const props = withDefaults(defineProps<{
     hasLocalFileBinding?: boolean;
     scale?: number;
     showMinimap?: boolean;
+    viewMode?: 'canvas' | 'outliner';
 }>(), {
     totalNodes: 0,
     selectedNodes: 0,
@@ -238,6 +266,7 @@ const props = withDefaults(defineProps<{
     hasLocalFileBinding: false,
     scale: 1,
     showMinimap: false,
+    viewMode: 'canvas',
 });
 
 const emit = defineEmits<{
@@ -252,6 +281,7 @@ const emit = defineEmits<{
     (event: 'expandToLevel', level: number | 'all'): void;
     (event: 'toggleMinimap'): void;
     (event: 'toggleShortcuts'): void;
+    (event: 'setViewMode', mode: 'canvas' | 'outliner'): void;
 }>();
 
 const isMac = computed(() => (window as any)?.electronAPI?.platform === 'darwin');
@@ -585,6 +615,41 @@ function commitRename(board: FooterBoardItem) {
     align-items: center;
     gap: 2px;
     flex: 0 0 auto;
+}
+
+.footer-view-switch {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    margin-right: 4px;
+    border-radius: 7px;
+    background: rgba(15, 23, 42, 0.06);
+    gap: 2px;
+}
+
+.footer-view-switch-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: #475569;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+    &:hover {
+        color: #0f172a;
+    }
+    &.is-active {
+        background: #ffffff;
+        color: #1d4ed8;
+        font-weight: 600;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
 }
 
 .footer-popover-wrapper {

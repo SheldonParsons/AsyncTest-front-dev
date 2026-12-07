@@ -1,6 +1,12 @@
 <template>
   <div class="main-layout">
-    <div class="main-container" ref="viewportRef" tabindex="0">
+    <div
+      class="main-container"
+      :class="{ 'is-dark-canvas': activeCanvasTheme.isDark }"
+      :style="{ backgroundColor: activeCanvasTheme.canvasBg }"
+      ref="viewportRef"
+      tabindex="0"
+    >
       <MindAgentControlBar
         :visible="mindAgentControlVisible"
         :pending="mindAgentControlPending"
@@ -76,6 +82,49 @@
         @open-external="openNodeExternalLink"
       />
       <MindShortcutsModal :visible="shortcutsModalVisible" @close="shortcutsModalVisible = false" />
+      <MindRelationToolbar
+        :visible="viewMode === 'canvas' && selectedRelationToolbarState.visible"
+        :anchor-x="selectedRelationToolbarState.anchorX"
+        :anchor-y="selectedRelationToolbarState.anchorY"
+        :viewport-w="viewportW"
+        :viewport-h="viewportH"
+        :label="selectedRelationToolbarState.label"
+        :line-style="selectedRelationToolbarState.lineStyle"
+        :arrow-mode="selectedRelationToolbarState.arrowMode"
+        :color="selectedRelationToolbarState.color"
+        :has-custom-curve="selectedRelationToolbarState.hasCustomCurve"
+        :focus-label-token="relationFocusLabelToken"
+        @update-label="onSelectedRelationUpdateLabel"
+        @update-style="onSelectedRelationUpdateStyle"
+        @reset-curve="onSelectedRelationResetCurve"
+        @delete="onSelectedRelationDelete"
+        @close="setSelectedRelation(null)"
+      />
+      <MindOutlinerView
+        v-if="viewMode === 'outliner'"
+        :doc="props.doc"
+        :revision="contentRevision"
+        :selected-node-id="primarySelectedNodeId"
+        :is-dark="activeCanvasTheme.isDark"
+        :focus-node-token="outlinerFocusToken"
+        @select-node="onOutlinerSelectNode"
+        @commit-text="onOutlinerCommitText"
+        @add-sibling-after="onOutlinerAddSiblingAfter"
+        @add-child="onOutlinerAddChild"
+        @delete-node="onOutlinerDeleteNode"
+        @indent-node="onOutlinerIndentNode"
+        @outdent-node="onOutlinerOutdentNode"
+        @reorder-node="onOutlinerReorderNode"
+        @move-node="onOutlinerMoveNode"
+        @toggle-collapse="onOutlinerToggleCollapse"
+        @expand-all="expandToLevel('all')"
+        @collapse-all="expandToLevel(0)"
+        @edit-note="onOutlinerEditNote"
+        @edit-link="onOutlinerEditLink"
+        @open-href="openNodeExternalLink"
+        @focus-in-canvas="onOutlinerFocusInCanvas"
+        @switch-to-canvas="setViewMode('canvas')"
+      />
       <canvas ref="canvasRef" class="mind-canvas" :width="canvasPixelW" :height="canvasPixelH" :style="canvasStyle"
         @dblclick="onCanvasDoubleClick" @pointerdown="onCanvasPointerDown" @pointermove="onCanvasPointerMove"
         @pointerleave="onCanvasPointerLeave" @pointerup="onCanvasPointerUp" @pointercancel="onCanvasPointerCancel"
@@ -617,11 +666,16 @@
                     v-for="scheme in allColorSchemes"
                     :key="scheme.key"
                     class="theme-card"
+                    :class="{ 'is-active': activeColorSchemeKey === scheme.key }"
                     type="button"
                     :title="scheme.name"
                     @click="onColorSchemeSelect(scheme.key)"
                   >
-                    <span class="theme-mini-canvas" aria-hidden="true">
+                    <span
+                      class="theme-mini-canvas"
+                      :style="{ backgroundColor: scheme.canvasBg || '#ffffff' }"
+                      aria-hidden="true"
+                    >
                       <span class="theme-mini-root" :style="{
                         backgroundColor: scheme.root.fill,
                         color: scheme.root.textColor,
@@ -678,6 +732,38 @@
                   <Plus :size="14" :stroke-width="2" />
                   <span>自定义配色方案</span>
                 </button>
+              </section>
+
+              <section class="inspector-section inspector-section--edge-style">
+                <div class="inspector-section-header">
+                  <h3 class="inspector-section-title">分支连线形态</h3>
+                </div>
+                <div class="edge-style-grid" role="radiogroup" aria-label="分支连线形态">
+                  <button
+                    v-for="opt in edgeStyleOptions"
+                    :key="opt.key"
+                    type="button"
+                    class="edge-style-card"
+                    :class="{ 'is-active': activeEdgeStyle === opt.key }"
+                    :aria-checked="activeEdgeStyle === opt.key"
+                    role="radio"
+                    @click="onEdgeStyleSelect(opt.key)"
+                  >
+                    <svg class="edge-style-preview" viewBox="0 0 64 30" aria-hidden="true">
+                      <template v-if="opt.key === 'polyline'">
+                        <path d="M 8 15 L 26 15 M 26 6 L 26 24 M 26 10 Q 26 6 30 6 L 56 6 M 26 20 Q 26 24 30 24 L 56 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                      </template>
+                      <template v-else-if="opt.key === 'bezier'">
+                        <path d="M 8 15 C 28 15 30 6 56 6 M 8 15 C 28 15 30 24 56 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                      </template>
+                      <template v-else>
+                        <path d="M 8 12 C 26 12 30 5 56 5 L 56 7 C 30 7 26 16 8 16 Z" fill="currentColor" opacity="0.92" />
+                        <path d="M 8 14 C 26 14 30 23 56 23 L 56 25 C 30 25 26 18 8 18 Z" fill="currentColor" opacity="0.6" />
+                      </template>
+                    </svg>
+                    <span class="edge-style-label">{{ opt.label }}</span>
+                  </button>
+                </div>
               </section>
             </div>
 
@@ -977,6 +1063,7 @@ import {
   getNodeNote,
   getNodePlainText,
   getNodeRichText,
+  setNodeRichText,
   getNodeSecrecy,
   hasNodeHref,
   hasNodeNote,
@@ -999,6 +1086,16 @@ import MindAgentControlBar from './components/MindAgentControlBar.vue';
 import MindContextMenu, { type MindContextMenuItem } from '../components/MindContextMenu.vue';
 import MindNoteLinkPopover from './components/MindNoteLinkPopover.vue';
 import MindShortcutsModal from './components/MindShortcutsModal.vue';
+import MindRelationToolbar, {
+  type MindRelationArrowMode,
+  type MindRelationLineStyle,
+} from './components/MindRelationToolbar.vue';
+import MindOutlinerView from './components/MindOutlinerView.vue';
+import {
+  hitTestSummaryBracketHandle,
+  resolveSummaryRangeIndexForWorldY,
+  type SummaryHandleKind,
+} from './summaryHandles';
 import { ChevronRight, Home } from '@/components/icons/lucide';
 import {
   hitTestNodeAccessory,
@@ -1175,16 +1272,22 @@ import {
   X,
 } from '@/components/icons/lucide';
 import { useSaveFlow } from './indexChild/useSaveFlow';
-import { exportMindPreviewPng } from './exportPreview';
+import { buildBranchSubtreeDoc, exportMindPreviewPng } from './exportPreview';
+import { exportMindSvg } from './exportSvg';
 import mindLogo from '@/mind/core/action_icon/mind.svg';
 import type { MindNodeRole } from './nodeStyles';
 import { clearMindNodeStyleCache, createInitialNodeStyleForInsert, getMindNodeDefaultVisualStyle, getMindNodeRole } from './nodeStyles';
 import {
+  getMindCanvasTheme,
   getMindColorScheme,
   getMindColorSchemeStyleForRole,
   getAllMindColorSchemes,
   loadCustomMindColorSchemes,
+  resolveMindDocumentColorSchemeKey,
+  resolveMindEdgeStyle,
   saveCustomMindColorSchemes,
+  setMindEdgeStyle,
+  type MindBranchEdgeStyle,
   type MindColorScheme,
   type MindColorSchemeKey,
   type MindColorSchemeLayerStyle,
@@ -1238,6 +1341,7 @@ const emit = defineEmits<{
   (event: 'toggleSearchPanel'): void;
   (event: 'toggleFormatPanel'): void;
   (event: 'scaleChange', value: number): void;
+  (event: 'viewModeChange', value: 'canvas' | 'outliner'): void;
 }>();
 
 const viewportRef = ref<HTMLDivElement | null>(null);
@@ -1374,6 +1478,23 @@ const customColorSchemes = ref<MindColorScheme[]>(loadCustomMindColorSchemes());
 const allColorSchemes = computed(() => {
   customColorSchemes.value;
   return getAllMindColorSchemes();
+});
+const edgeStyleOptions: ReadonlyArray<{ key: MindBranchEdgeStyle; label: string }> = [
+  { key: 'polyline', label: '圆角折线' },
+  { key: 'bezier', label: '柔和曲线' },
+  { key: 'tapered', label: '渐细彩虹' },
+];
+const activeColorSchemeKey = computed(() => {
+  contentRevision.value;
+  return resolveMindDocumentColorSchemeKey(props.doc);
+});
+const activeCanvasTheme = computed(() => {
+  contentRevision.value;
+  return getMindCanvasTheme(props.doc);
+});
+const activeEdgeStyle = computed<MindBranchEdgeStyle>(() => {
+  contentRevision.value;
+  return resolveMindEdgeStyle(props.doc);
 });
 const customSchemeDialogOpen = ref(false);
 const customSchemeName = ref('我的配色');
@@ -2530,7 +2651,14 @@ const history = createHistory((nextSnapshot) => {
 
 // layout + draw
 const { edgeStats, rebuildEdgeCache, queryVisibleParentEdgeGeoms } = useEdges();
-const { relationCacheVersion, rebuildRelationCache, queryVisibleRelationGeoms, hitTestRelation } = useRelations();
+const {
+  relationGeoms,
+  relationCacheVersion,
+  rebuildRelationCache,
+  queryVisibleRelationGeoms,
+  hitTestRelation,
+  hitTestRelationControlHandle,
+} = useRelations();
 const { draw } = useDraw(
   props,
   canvasRef,
@@ -5513,6 +5641,28 @@ function onColorSchemeSelect(key: MindColorSchemeKey) {
   focusViewportElementWithoutScroll();
 }
 
+function createEdgeStyleCommand(nextStyle: MindBranchEdgeStyle): Command | null {
+  if (!props.doc) return null;
+  const previousStyle = resolveMindEdgeStyle(props.doc);
+  if (previousStyle === nextStyle) return null;
+  const applyStyle = (style: MindBranchEdgeStyle, reason: string) => {
+    setMindEdgeStyle(props.doc, style);
+    void applyDocumentMutation(reason, { forceFullEdgeRebuild: true });
+  };
+  return {
+    name: 'ChangeEdgeStyleCommand',
+    do: () => applyStyle(nextStyle, 'history:edge-style'),
+    undo: () => applyStyle(previousStyle, 'history:undo-edge-style'),
+    redo: () => applyStyle(nextStyle, 'history:redo-edge-style'),
+  };
+}
+
+function onEdgeStyleSelect(style: MindBranchEdgeStyle) {
+  const command = createEdgeStyleCommand(style);
+  if (command) executeCommand(command);
+  focusViewportElementWithoutScroll();
+}
+
 function normalizeInlineMarks(marks: RichTextMarks | undefined) {
   if (!marks) return undefined;
   const nextMarks = { ...marks };
@@ -6642,6 +6792,505 @@ function toggleDrillDownOnSelection() {
 
 function toggleShortcutsModal() {
   shortcutsModalVisible.value = !shortcutsModalVisible.value;
+}
+
+const viewMode = ref<'canvas' | 'outliner'>('canvas');
+const outlinerFocusToken = ref<{ nodeId: string; seq: number } | null>(null);
+let outlinerFocusSeq = 0;
+
+function requestOutlinerFocus(nodeId: string | null) {
+  if (!nodeId) return;
+  outlinerFocusSeq += 1;
+  outlinerFocusToken.value = { nodeId, seq: outlinerFocusSeq };
+}
+
+function setViewMode(mode: 'canvas' | 'outliner') {
+  if (viewMode.value === mode) return;
+  if (editingSession.value) commitEditingSession();
+  viewMode.value = mode;
+  emit('viewModeChange', mode);
+  if (mode === 'outliner') {
+    const targetId = getPrimarySelectedId() ?? getActiveMind(props.doc)?.roots?.[0]?.rootId ?? null;
+    requestOutlinerFocus(targetId);
+  } else {
+    void nextTick(() => {
+      void redrawAllInternal('outliner-switch-to-canvas', { restoreViewport: false, forceFullEdgeRebuild: true });
+      focusViewportWithoutScroll();
+    });
+  }
+}
+
+function toggleViewMode() {
+  setViewMode(viewMode.value === 'canvas' ? 'outliner' : 'canvas');
+}
+
+function onOutlinerSelectNode(nodeId: string) {
+  setSingleSelected(nodeId, { suppressRender: true, suppressFocus: true });
+}
+
+function onOutlinerCommitText(payload: { nodeId: string; text: string }) {
+  const node = getNodeById(payload.nodeId);
+  if (!node) return;
+  const beforeRichText = cloneRichText(getNodeRichText(node));
+  const beforePlain = getNodePlainText(node);
+  if (payload.text === beforePlain) return;
+  const afterRichText = cloneRichText(richTextFromPlain(payload.text));
+  const apply = (nextRichText: RichTextDocument, reason: string) => {
+    const current = getNodeById(payload.nodeId);
+    if (!current) return;
+    setNodeRichText(current, nextRichText);
+    void applyDocumentMutation(reason, {
+      invalidateSubtreeHeightNodeIds: [payload.nodeId, ...collectAncestorNodeIds(payload.nodeId)],
+    });
+  };
+  executeCommand({
+    name: 'OutlinerEditTextCommand',
+    do: () => apply(afterRichText, 'history:outliner-edit'),
+    undo: () => apply(beforeRichText, 'history:undo-outliner-edit'),
+    redo: () => apply(afterRichText, 'history:redo-outliner-edit'),
+  });
+}
+
+function onOutlinerAddSiblingAfter(nodeId: string) {
+  const cmd = createAddSiblingCommand(nodeId);
+  if (!cmd) return;
+  executeCommand(cmd);
+  requestOutlinerFocus(getPrimarySelectedId());
+}
+
+function onOutlinerAddChild(nodeId: string) {
+  const cmd = createAddChildCommand(nodeId);
+  if (!cmd) return;
+  executeCommand(cmd);
+  requestOutlinerFocus(getPrimarySelectedId());
+}
+
+function onOutlinerDeleteNode(payload: { nodeId: string; fallbackFocusId: string | null }) {
+  const cmd = createDeleteCommand(payload.nodeId);
+  if (!cmd) return;
+  executeCommand(cmd);
+  requestOutlinerFocus(payload.fallbackFocusId ?? getPrimarySelectedId());
+}
+
+function isDescendantOfNode(ancestorId: string, candidateId: string): boolean {
+  const nodes = getMindNodes();
+  if (!nodes) return false;
+  const stack = [ancestorId];
+  const visited = new Set<string>();
+  while (stack.length) {
+    const cur = stack.pop()!;
+    if (cur === candidateId) return true;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    const ch = nodes[cur]?.children;
+    if (Array.isArray(ch)) stack.push(...ch);
+  }
+  return false;
+}
+
+function createOutlinerReparentCommand(
+  sourceNodeId: string,
+  targetParentId: string,
+  insertIndex: number
+): Command | null {
+  const nodes = getMindNodes();
+  if (!nodes || !nodes[sourceNodeId] || !nodes[targetParentId]) return null;
+  if (sourceNodeId === targetParentId || isDescendantOfNode(sourceNodeId, targetParentId)) return null;
+  const oldInfo = findParentAndIndex(sourceNodeId);
+  if (!oldInfo) return null;
+  const oldParentId = oldInfo.parentId;
+  const oldParentNode = nodes[oldParentId];
+  const newParentNode = nodes[targetParentId];
+  if (!oldParentNode || !newParentNode) return null;
+  const beforeOldChildren = Array.isArray(oldParentNode.children) ? [...oldParentNode.children] : [];
+  const beforeNewChildren = Array.isArray(newParentNode.children) ? [...newParentNode.children] : [];
+  const beforeNewCollapsed = !!newParentNode.collapsed;
+
+  const afterOldChildren = beforeOldChildren.filter((id) => id !== sourceNodeId);
+  const afterNewChildren =
+    oldParentId === targetParentId
+      ? (() => {
+          const list = [...afterOldChildren];
+          const clamped = Math.max(0, Math.min(insertIndex, list.length));
+          list.splice(clamped, 0, sourceNodeId);
+          return list;
+        })()
+      : (() => {
+          const list = [...beforeNewChildren];
+          const clamped = Math.max(0, Math.min(insertIndex, list.length));
+          list.splice(clamped, 0, sourceNodeId);
+          return list;
+        })();
+
+  if (
+    oldParentId === targetParentId &&
+    beforeOldChildren.length === afterNewChildren.length &&
+    beforeOldChildren.every((id, idx) => id === afterNewChildren[idx])
+  ) {
+    return null;
+  }
+
+  const apply = (isUndo: boolean, reason: string) => {
+    const currentNodes = getMindNodes();
+    if (!currentNodes) return;
+    const oldP = currentNodes[oldParentId];
+    const newP = currentNodes[targetParentId];
+    if (!oldP || !newP) return;
+    if (isUndo) {
+      oldP.children = [...beforeOldChildren];
+      if (oldParentId !== targetParentId) {
+        newP.children = [...beforeNewChildren];
+        newP.collapsed = beforeNewCollapsed;
+      }
+    } else {
+      if (oldParentId === targetParentId) {
+        oldP.children = [...afterNewChildren];
+      } else {
+        oldP.children = [...afterOldChildren];
+        newP.children = [...afterNewChildren];
+        newP.collapsed = false;
+      }
+    }
+    setSingleSelected(sourceNodeId, { suppressRender: true, suppressFocus: true });
+    void applyDocumentMutation(reason, { forceFullEdgeRebuild: true });
+    requestOutlinerFocus(sourceNodeId);
+  };
+
+  return {
+    name: 'OutlinerReparentNodeCommand',
+    do: () => apply(false, 'history:outliner-reparent'),
+    undo: () => apply(true, 'history:undo-outliner-reparent'),
+    redo: () => apply(false, 'history:redo-outliner-reparent'),
+  };
+}
+
+function onOutlinerIndentNode(nodeId: string) {
+  const nodes = getMindNodes();
+  const info = findParentAndIndex(nodeId);
+  if (!nodes || !info || info.index <= 0) return;
+  const parentChildren = Array.isArray(nodes[info.parentId]?.children) ? nodes[info.parentId].children : [];
+  const prevSiblingId = parentChildren[info.index - 1];
+  if (!prevSiblingId || !nodes[prevSiblingId]) return;
+  const targetLen = Array.isArray(nodes[prevSiblingId].children) ? nodes[prevSiblingId].children.length : 0;
+  const cmd = createOutlinerReparentCommand(nodeId, prevSiblingId, targetLen);
+  if (cmd) executeCommand(cmd);
+}
+
+function onOutlinerOutdentNode(nodeId: string) {
+  const info = findParentAndIndex(nodeId);
+  if (!info) return;
+  const grandParentInfo = findParentAndIndex(info.parentId);
+  if (!grandParentInfo) return;
+  const cmd = createOutlinerReparentCommand(nodeId, grandParentInfo.parentId, grandParentInfo.index + 1);
+  if (cmd) executeCommand(cmd);
+}
+
+function onOutlinerReorderNode(payload: { nodeId: string; direction: -1 | 1 }) {
+  setSingleSelected(payload.nodeId, { suppressRender: true, suppressFocus: true });
+  reorderSelectedSiblings(payload.direction);
+  requestOutlinerFocus(payload.nodeId);
+}
+
+function onOutlinerMoveNode(payload: {
+  sourceNodeId: string;
+  targetNodeId: string;
+  position: 'before' | 'inside' | 'after';
+}) {
+  const nodes = getMindNodes();
+  if (!nodes) return;
+  if (payload.position === 'inside') {
+    const targetLen = Array.isArray(nodes[payload.targetNodeId]?.children)
+      ? nodes[payload.targetNodeId].children.length
+      : 0;
+    const cmd = createOutlinerReparentCommand(payload.sourceNodeId, payload.targetNodeId, targetLen);
+    if (cmd) executeCommand(cmd);
+    return;
+  }
+  const targetInfo = findParentAndIndex(payload.targetNodeId);
+  if (!targetInfo) return;
+  const sourceInfo = findParentAndIndex(payload.sourceNodeId);
+  let insertIndex = payload.position === 'before' ? targetInfo.index : targetInfo.index + 1;
+  if (sourceInfo && sourceInfo.parentId === targetInfo.parentId && sourceInfo.index < insertIndex) {
+    insertIndex -= 1;
+  }
+  const cmd = createOutlinerReparentCommand(payload.sourceNodeId, targetInfo.parentId, insertIndex);
+  if (cmd) executeCommand(cmd);
+}
+
+function onOutlinerToggleCollapse(nodeId: string) {
+  void toggleNodeCollapsed(nodeId);
+}
+
+function onOutlinerEditNote(payload: { nodeId: string; x: number; y: number }) {
+  openAccessoryPopoverForNode(payload.nodeId, 'note', { x: payload.x, y: payload.y });
+}
+
+function onOutlinerEditLink(payload: { nodeId: string; x: number; y: number }) {
+  openAccessoryPopoverForNode(payload.nodeId, 'link', { x: payload.x, y: payload.y });
+}
+
+function onOutlinerFocusInCanvas(nodeId: string) {
+  setViewMode('canvas');
+  void nextTick(() => {
+    setSingleSelected(nodeId);
+    centerNodeInViewport(nodeId);
+  });
+}
+
+const relationFocusLabelToken = ref(0);
+const relationHandleDrag = ref<{
+  relationId: string;
+  handle: 'cp1' | 'cp2';
+  pointerId: number;
+  beforeCp1: { dx: number; dy: number } | null;
+  beforeCp2: { dx: number; dy: number } | null;
+  startPoint: { x: number; y: number };
+  endPoint: { x: number; y: number };
+} | null>(null);
+
+const summaryHandleDrag = ref<{
+  parentId: string;
+  summaryId: string;
+  summaryNodeId: string;
+  handle: SummaryHandleKind;
+  pointerId: number;
+  beforeStart: number;
+  beforeEnd: number;
+  currentStart: number;
+  currentEnd: number;
+} | null>(null);
+
+const selectedRelationToolbarState = computed(() => {
+  relationCacheVersion.value;
+  camera.value;
+  const relId = selectedRelationId.value;
+  if (!relId || allRelationsSelected.value || editingSession.value || relationHandleDrag.value) {
+    return {
+      visible: false,
+      anchorX: 0,
+      anchorY: 0,
+      label: '',
+      lineStyle: 'dashed' as MindRelationLineStyle,
+      arrowMode: 'end' as MindRelationArrowMode,
+      color: '#4f46e5',
+      hasCustomCurve: false,
+    };
+  }
+  const geom = relationGeoms.value.get(relId);
+  if (!geom) {
+    return {
+      visible: false,
+      anchorX: 0,
+      anchorY: 0,
+      label: '',
+      lineStyle: 'dashed' as MindRelationLineStyle,
+      arrowMode: 'end' as MindRelationArrowMode,
+      color: '#4f46e5',
+      hasCustomCurve: false,
+    };
+  }
+  const screen = worldToScreen(camera.value, geom.midPoint.x, geom.midPoint.y);
+  return {
+    visible: true,
+    anchorX: screen.x,
+    anchorY: screen.y,
+    label: geom.label,
+    lineStyle: geom.lineStyle,
+    arrowMode: geom.arrowMode,
+    color: geom.color,
+    hasCustomCurve: geom.hasCustomCurve,
+  };
+});
+
+type RelationPropPatch = {
+  label?: string;
+  lineStyle?: MindRelationLineStyle;
+  arrowMode?: MindRelationArrowMode;
+  color?: string;
+  cp1Offset?: { dx: number; dy: number } | null;
+  cp2Offset?: { dx: number; dy: number } | null;
+};
+
+function snapshotRelationEditableProps(rel: any): RelationPropPatch {
+  return {
+    label: typeof rel?.label === 'string' ? rel.label : '',
+    lineStyle: rel?.lineStyle === 'solid' || rel?.lineStyle === 'dotted' ? rel.lineStyle : 'dashed',
+    arrowMode: rel?.arrowMode === 'both' || rel?.arrowMode === 'none' ? rel.arrowMode : 'end',
+    color: typeof rel?.color === 'string' && rel.color.trim() ? rel.color.trim() : '#4f46e5',
+    cp1Offset:
+      rel?.cp1Offset && Number.isFinite(rel.cp1Offset.dx) && Number.isFinite(rel.cp1Offset.dy)
+        ? { dx: rel.cp1Offset.dx, dy: rel.cp1Offset.dy }
+        : null,
+    cp2Offset:
+      rel?.cp2Offset && Number.isFinite(rel.cp2Offset.dx) && Number.isFinite(rel.cp2Offset.dy)
+        ? { dx: rel.cp2Offset.dx, dy: rel.cp2Offset.dy }
+        : null,
+  };
+}
+
+function applyRelationEditableProps(rel: any, patch: RelationPropPatch) {
+  if (!rel) return;
+  if ('label' in patch) {
+    const val = (patch.label ?? '').trim();
+    if (val) rel.label = val;
+    else delete rel.label;
+  }
+  if ('lineStyle' in patch && patch.lineStyle) {
+    rel.lineStyle = patch.lineStyle;
+  }
+  if ('arrowMode' in patch && patch.arrowMode) {
+    rel.arrowMode = patch.arrowMode;
+  }
+  if ('color' in patch && patch.color) {
+    rel.color = patch.color;
+  }
+  if ('cp1Offset' in patch) {
+    if (patch.cp1Offset) rel.cp1Offset = { dx: patch.cp1Offset.dx, dy: patch.cp1Offset.dy };
+    else delete rel.cp1Offset;
+  }
+  if ('cp2Offset' in patch) {
+    if (patch.cp2Offset) rel.cp2Offset = { dx: patch.cp2Offset.dx, dy: patch.cp2Offset.dy };
+    else delete rel.cp2Offset;
+  }
+}
+
+function createUpdateRelationPropsCommand(relationId: string, patch: RelationPropPatch): Command | null {
+  const rel = findRelationById(relationId);
+  if (!rel) return null;
+  const before = snapshotRelationEditableProps(rel);
+  const after: RelationPropPatch = {
+    ...before,
+    ...patch,
+  };
+  if (JSON.stringify(before) === JSON.stringify(after)) return null;
+  const apply = (state: RelationPropPatch, reason: string) => {
+    const current = findRelationById(relationId);
+    if (!current) return;
+    applyRelationEditableProps(current, state);
+    setSelectedRelation(relationId, { suppressRender: true });
+    void applyDocumentMutation(reason);
+  };
+  return {
+    name: 'UpdateRelationPropsCommand',
+    do: () => apply(after, 'history:update-relation'),
+    undo: () => apply(before, 'history:undo-update-relation'),
+    redo: () => apply(after, 'history:redo-update-relation'),
+  };
+}
+
+function onSelectedRelationUpdateLabel(label: string) {
+  if (!selectedRelationId.value) return;
+  const cmd = createUpdateRelationPropsCommand(selectedRelationId.value, { label });
+  if (cmd) executeCommand(cmd);
+}
+
+function onSelectedRelationUpdateStyle(patch: {
+  lineStyle?: MindRelationLineStyle;
+  arrowMode?: MindRelationArrowMode;
+  color?: string;
+}) {
+  if (!selectedRelationId.value) return;
+  const cmd = createUpdateRelationPropsCommand(selectedRelationId.value, patch);
+  if (cmd) executeCommand(cmd);
+}
+
+function onSelectedRelationResetCurve() {
+  if (!selectedRelationId.value) return;
+  const cmd = createUpdateRelationPropsCommand(selectedRelationId.value, { cp1Offset: null, cp2Offset: null });
+  if (cmd) executeCommand(cmd);
+}
+
+function onSelectedRelationDelete() {
+  if (!selectedRelationId.value) return;
+  executeCommand(createDeleteRelationCommand(selectedRelationId.value));
+}
+
+function finishRelationHandleDrag(commit: boolean) {
+  const drag = relationHandleDrag.value;
+  if (!drag) return;
+  relationHandleDrag.value = null;
+  releasePointer(drag.pointerId, 'relation-handle-end');
+  const rel = findRelationById(drag.relationId);
+  if (!rel) return;
+  const nextCp1 =
+    rel.cp1Offset && Number.isFinite(rel.cp1Offset.dx) && Number.isFinite(rel.cp1Offset.dy)
+      ? { dx: rel.cp1Offset.dx, dy: rel.cp1Offset.dy }
+      : null;
+  const nextCp2 =
+    rel.cp2Offset && Number.isFinite(rel.cp2Offset.dx) && Number.isFinite(rel.cp2Offset.dy)
+      ? { dx: rel.cp2Offset.dx, dy: rel.cp2Offset.dy }
+      : null;
+  applyRelationEditableProps(rel, { cp1Offset: drag.beforeCp1, cp2Offset: drag.beforeCp2 });
+  if (!commit) {
+    rebuildRelationCache(props.doc, worldBoxes.value);
+    requestRender();
+    return;
+  }
+  const cmd = createUpdateRelationPropsCommand(drag.relationId, { cp1Offset: nextCp1, cp2Offset: nextCp2 });
+  if (cmd) {
+    executeCommand(cmd);
+  } else {
+    rebuildRelationCache(props.doc, worldBoxes.value);
+    requestRender();
+  }
+}
+
+function createUpdateSummaryRangeCommand(
+  parentId: string,
+  summaryId: string,
+  summaryNodeId: string,
+  beforeStart: number,
+  beforeEnd: number,
+  afterStart: number,
+  afterEnd: number
+): Command | null {
+  if (beforeStart === afterStart && beforeEnd === afterEnd) return null;
+  const apply = (startIndex: number, endIndex: number, reason: string) => {
+    const parentNode = getMindNodes()?.[parentId];
+    if (!parentNode) return;
+    const summaries = getNodeSummaries(parentNode).map((item) =>
+      item.id === summaryId ? { ...item, startIndex, endIndex } : item
+    );
+    setNodeSummaries(parentNode, summaries);
+    setSingleSelected(summaryNodeId, { suppressRender: true });
+    void applyDocumentMutation(reason, { forceFullEdgeRebuild: true });
+  };
+  return {
+    name: 'UpdateSummaryRangeCommand',
+    do: () => apply(afterStart, afterEnd, 'history:update-summary-range'),
+    undo: () => apply(beforeStart, beforeEnd, 'history:undo-update-summary-range'),
+    redo: () => apply(afterStart, afterEnd, 'history:redo-update-summary-range'),
+  };
+}
+
+function finishSummaryHandleDrag(commit: boolean) {
+  const drag = summaryHandleDrag.value;
+  if (!drag) return;
+  summaryHandleDrag.value = null;
+  releasePointer(drag.pointerId, 'summary-handle-end');
+  const parentNode = getMindNodes()?.[drag.parentId];
+  if (!parentNode) return;
+  const restore = () => {
+    const restored = getNodeSummaries(parentNode).map((item) =>
+      item.id === drag.summaryId ? { ...item, startIndex: drag.beforeStart, endIndex: drag.beforeEnd } : item
+    );
+    setNodeSummaries(parentNode, restored);
+  };
+  restore();
+  if (!commit || (drag.currentStart === drag.beforeStart && drag.currentEnd === drag.beforeEnd)) {
+    void redrawAllInternal('summary-range-drag-cancel', { restoreViewport: false, forceFullEdgeRebuild: true });
+    return;
+  }
+  const cmd = createUpdateSummaryRangeCommand(
+    drag.parentId,
+    drag.summaryId,
+    drag.summaryNodeId,
+    drag.beforeStart,
+    drag.beforeEnd,
+    drag.currentStart,
+    drag.currentEnd
+  );
+  if (cmd) executeCommand(cmd);
 }
 
 function reorderSelectedSiblings(direction: -1 | 1) {
@@ -9469,6 +10118,134 @@ async function exportPng() {
   }
 }
 
+async function exportSvg(rootNodeId?: string | null) {
+  if (!props.doc) return false;
+  try {
+    clearPersistTimer();
+    if (editingSession.value) commitEditingSession();
+    await flushPendingDocumentMutation();
+    ensureMindRoots(props.doc);
+    const rendered = await exportMindSvg(props.doc, { rootNodeId: rootNodeId ?? undefined });
+    if (!rendered?.svg) {
+      window.$toast?.({ title: '生成 SVG 矢量图失败', type: 'error' });
+      return false;
+    }
+    const branchTitle = rootNodeId ? (getNodePlainText(getNodeById(rootNodeId)) || '分支').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) : null;
+    const defaultPath = `${branchTitle || getExportXmindBaseName(props.doc, props.filePath)}.svg`;
+    if (typeof window.electronAPI?.amind?.exportSvgDialog === 'function') {
+      const result = await window.electronAPI.amind.exportSvgDialog({
+        defaultPath,
+        svg: rendered.svg,
+      });
+      if (result?.filePath) {
+        window.$toast?.({ title: '已导出 SVG 矢量图', type: 'success' });
+        return true;
+      }
+      return false;
+    }
+    const blob = new Blob([rendered.svg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = defaultPath;
+    a.click();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch (error) {
+    console.error('[mind-export-svg]', error);
+    window.$toast?.({ title: error instanceof Error ? error.message : '导出 SVG 失败', type: 'error' });
+    return false;
+  }
+}
+
+async function exportPdf(rootNodeId?: string | null) {
+  if (!props.doc) return false;
+  try {
+    clearPersistTimer();
+    if (editingSession.value) commitEditingSession();
+    await flushPendingDocumentMutation();
+    ensureMindRoots(props.doc);
+    const rendered = await exportMindSvg(props.doc, { rootNodeId: rootNodeId ?? undefined });
+    if (!rendered?.svg) {
+      window.$toast?.({ title: '生成 PDF 文档失败', type: 'error' });
+      return false;
+    }
+    const branchTitle = rootNodeId ? (getNodePlainText(getNodeById(rootNodeId)) || '分支').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) : null;
+    const defaultPath = `${branchTitle || getExportXmindBaseName(props.doc, props.filePath)}.pdf`;
+    if (typeof window.electronAPI?.amind?.exportPdfDialog === 'function') {
+      const result = await window.electronAPI.amind.exportPdfDialog({
+        defaultPath,
+        svg: rendered.svg,
+        width: rendered.width,
+        height: rendered.height,
+      });
+      if (result?.filePath) {
+        window.$toast?.({ title: '已导出 PDF 文档', type: 'success' });
+        return true;
+      }
+      return false;
+    }
+    window.$toast?.({ title: '当前环境不支持直接导出 PDF', type: 'error' });
+    return false;
+  } catch (error) {
+    console.error('[mind-export-pdf]', error);
+    window.$toast?.({ title: error instanceof Error ? error.message : '导出 PDF 失败', type: 'error' });
+    return false;
+  }
+}
+
+async function exportBranchAs(nodeId: string, format: 'png' | 'svg' | 'pdf' | 'xmind' | 'markdown') {
+  if (!props.doc || !nodeId) return false;
+  const safeBase = (getNodePlainText(getNodeById(nodeId)) || '分支')
+    .replace(/[\\/:*?"<>|\s]+/g, '_')
+    .slice(0, 40) || '分支';
+  if (format === 'svg') return exportSvg(nodeId);
+  if (format === 'pdf') return exportPdf(nodeId);
+  try {
+    if (editingSession.value) commitEditingSession();
+    await flushPendingDocumentMutation();
+    if (format === 'png') {
+      const rendered = await exportMindHighResPng(props.doc, { rootNodeId: nodeId, dpr: 2 });
+      if (!rendered?.bytes?.length) {
+        window.$toast?.({ title: '生成分支 PNG 失败', type: 'error' });
+        return false;
+      }
+      const result = await window.electronAPI.amind.exportPngDialog({
+        defaultPath: `${safeBase}.png`,
+        bytes: rendered.bytes,
+      });
+      if (result?.filePath) {
+        window.$toast?.({ title: '已导出分支 PNG 图片', type: 'success' });
+        return true;
+      }
+      return false;
+    }
+    const branchDoc = buildBranchSubtreeDoc(props.doc, nodeId);
+    if (!branchDoc) return false;
+    if (format === 'xmind') {
+      const exported = await exportPlainDocAsXmind(branchDoc, `${safeBase}.xmind`);
+      if (exported) window.$toast?.({ title: '已导出分支 XMind', type: 'success' });
+      return exported;
+    }
+    if (format === 'markdown') {
+      const result = await window.electronAPI.amind.exportMarkdownDocDialog({
+        doc: branchDoc,
+        defaultPath: `${safeBase}.md`,
+      });
+      if (result?.filePath) {
+        window.$toast?.({ title: '已导出分支 Markdown', type: 'success' });
+        return true;
+      }
+      return false;
+    }
+    return false;
+  } catch (error) {
+    console.error('[mind-export-branch]', error);
+    window.$toast?.({ title: error instanceof Error ? error.message : '导出分支失败', type: 'error' });
+    return false;
+  }
+}
+
 async function writePngViaWebClipboard(bytes: Uint8Array) {
   if (typeof navigator === 'undefined' || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
     return false;
@@ -10000,6 +10777,8 @@ defineExpose({
   exportMarkdown,
   exportJson,
   exportPng,
+  exportSvg,
+  exportPdf,
   copyBranchAsImage,
   switchMindBoard,
   renameMindBoard,
@@ -10018,6 +10797,8 @@ defineExpose({
   centerOnRoot,
   expandToLevel,
   toggleShortcutsModal,
+  setViewMode,
+  toggleViewMode,
   handleMindMcpRequest,
   needsCloseConfirmation: () => shouldConfirmClose.value,
   requestDocumentClose,
@@ -14082,6 +14863,60 @@ function onCanvasPointerDown(event: PointerEvent) {
     pointerDownNeedsRender = true;
   }
 
+  if (!isSecondaryPointerDown && selectedRelationId.value && !allRelationsSelected.value) {
+    const relHandle = hitTestRelationControlHandle(screenPoint.x, screenPoint.y, camera.value, selectedRelationId.value);
+    if (relHandle) {
+      const rel = findRelationById(selectedRelationId.value);
+      const geom = relationGeoms.value.get(selectedRelationId.value);
+      if (rel && geom) {
+        event.preventDefault();
+        event.stopPropagation();
+        editingNodeId.value = null;
+        capturePointer(event.pointerId, 'relation-handle-drag');
+        const snap = snapshotRelationEditableProps(rel);
+        relationHandleDrag.value = {
+          relationId: selectedRelationId.value,
+          handle: relHandle,
+          pointerId: event.pointerId,
+          beforeCp1: snap.cp1Offset ?? null,
+          beforeCp2: snap.cp2Offset ?? null,
+          startPoint: { ...geom.startPoint },
+          endPoint: { ...geom.endPoint },
+        };
+        setCanvasCursor('grabbing');
+        return;
+      }
+    }
+  }
+
+  if (!isSecondaryPointerDown && selectedIds.value.size === 1) {
+    const singleSelectedId = getPrimarySelectedId();
+    const nodes = getMindNodes();
+    if (singleSelectedId && nodes && isSummaryNode(nodes[singleSelectedId])) {
+      const tolWorld = 10 / Math.max(camera.value.scale, 0.0001);
+      const summaryHit = hitTestSummaryBracketHandle(nodes, worldBoxes.value, singleSelectedId, downWorld.x, downWorld.y, tolWorld);
+      if (summaryHit) {
+        event.preventDefault();
+        event.stopPropagation();
+        editingNodeId.value = null;
+        capturePointer(event.pointerId, 'summary-handle-drag');
+        summaryHandleDrag.value = {
+          parentId: summaryHit.geom.parentId,
+          summaryId: summaryHit.geom.summaryId,
+          summaryNodeId: summaryHit.geom.summaryNodeId,
+          handle: summaryHit.kind,
+          pointerId: event.pointerId,
+          beforeStart: summaryHit.geom.startIndex,
+          beforeEnd: summaryHit.geom.endIndex,
+          currentStart: summaryHit.geom.startIndex,
+          currentEnd: summaryHit.geom.endIndex,
+        };
+        setCanvasCursor('ns-resize');
+        return;
+      }
+    }
+  }
+
   if (!isSecondaryPointerDown && collapseTagNodeId) {
     event.preventDefault();
     event.stopPropagation();
@@ -14271,6 +15106,15 @@ async function onCanvasDoubleClick(event: MouseEvent) {
   if (collapseTagNodeId) return;
   const hitId = hitTest(screenX, screenY);
   if (!hitId) {
+    const hitRelId = hitTestRelation(screenX, screenY, camera.value);
+    if (hitRelId) {
+      event.preventDefault();
+      event.stopPropagation();
+      setSelection([], null, { suppressRender: true });
+      setSelectedRelation(hitRelId);
+      relationFocusLabelToken.value += 1;
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     const worldPoint = screenToWorld(camera.value, screenX, screenY);
@@ -14781,6 +15625,19 @@ async function onCanvasContextMenu(event: MouseEvent) {
     { id: 'copy-branch-image', label: '复制分支为图片', icon: 'image' },
     ...(!isMultiSelection
       ? [
+          {
+            id: 'export-branch-menu',
+            label: '导出此分支…',
+            icon: 'download' as const,
+            submenu: [
+              { id: 'export-branch-png', label: '导出为 PNG 图片', icon: 'image' as const },
+              { id: 'export-branch-svg', label: '导出为 SVG 矢量图', icon: 'download' as const },
+              { id: 'export-branch-pdf', label: '导出为 PDF 文档', icon: 'download' as const },
+              { type: 'separator' as const },
+              { id: 'export-branch-xmind', label: '导出为 XMind', icon: 'download' as const },
+              { id: 'export-branch-markdown', label: '导出为 Markdown', icon: 'note' as const },
+            ],
+          },
           { type: 'separator' as const },
           { id: 'insert-local-image', label: '插入本地图片…', icon: 'upload' as const },
           {
@@ -14913,6 +15770,26 @@ async function onCanvasContextMenu(event: MouseEvent) {
     await copyBranchAsImage(hitId);
     return;
   }
+  if (action === 'export-branch-png') {
+    await exportBranchAs(hitId, 'png');
+    return;
+  }
+  if (action === 'export-branch-svg') {
+    await exportBranchAs(hitId, 'svg');
+    return;
+  }
+  if (action === 'export-branch-pdf') {
+    await exportBranchAs(hitId, 'pdf');
+    return;
+  }
+  if (action === 'export-branch-xmind') {
+    await exportBranchAs(hitId, 'xmind');
+    return;
+  }
+  if (action === 'export-branch-markdown') {
+    await exportBranchAs(hitId, 'markdown');
+    return;
+  }
   if (action === 'insert-local-image') {
     triggerLocalImagePicker([hitId]);
     return;
@@ -15022,6 +15899,52 @@ function onCanvasPointerMove(event: PointerEvent) {
     return;
   }
 
+  if (relationHandleDrag.value && relationHandleDrag.value.pointerId === event.pointerId) {
+    const drag = relationHandleDrag.value;
+    const rel = findRelationById(drag.relationId);
+    if (rel) {
+      const worldPt = screenToWorld(camera.value, screenPoint.x, screenPoint.y);
+      if (drag.handle === 'cp1') {
+        rel.cp1Offset = {
+          dx: Math.round((worldPt.x - drag.startPoint.x) * 10) / 10,
+          dy: Math.round((worldPt.y - drag.startPoint.y) * 10) / 10,
+        };
+      } else {
+        rel.cp2Offset = {
+          dx: Math.round((worldPt.x - drag.endPoint.x) * 10) / 10,
+          dy: Math.round((worldPt.y - drag.endPoint.y) * 10) / 10,
+        };
+      }
+      rebuildRelationCache(props.doc, worldBoxes.value);
+      requestRender();
+    }
+    return;
+  }
+
+  if (summaryHandleDrag.value && summaryHandleDrag.value.pointerId === event.pointerId) {
+    const drag = summaryHandleDrag.value;
+    const nodes = getMindNodes();
+    if (nodes) {
+      const worldPt = screenToWorld(camera.value, screenPoint.x, screenPoint.y);
+      const targetIndex = resolveSummaryRangeIndexForWorldY(nodes, worldBoxes.value, drag.parentId, worldPt.y);
+      const parentNode = nodes[drag.parentId];
+      if (targetIndex != null && parentNode) {
+        const nextStart = drag.handle === 'start' ? Math.min(targetIndex, drag.currentEnd) : drag.currentStart;
+        const nextEnd = drag.handle === 'end' ? Math.max(targetIndex, drag.currentStart) : drag.currentEnd;
+        if (nextStart !== drag.currentStart || nextEnd !== drag.currentEnd) {
+          drag.currentStart = nextStart;
+          drag.currentEnd = nextEnd;
+          const updated = getNodeSummaries(parentNode).map((item) =>
+            item.id === drag.summaryId ? { ...item, startIndex: nextStart, endIndex: nextEnd } : item
+          );
+          setNodeSummaries(parentNode, updated);
+          void redrawAllInternal('summary-range-drag-preview', { restoreViewport: false, forceFullEdgeRebuild: true });
+        }
+      }
+    }
+    return;
+  }
+
   if (nodeWidthInteraction.value?.resizing && nodeWidthInteraction.value.pointerId === event.pointerId) {
     updateNodeWidthCursor(screenPoint.x, screenPoint.y);
     updateNodeWidthResizePreview(screenPoint.x, screenPoint.y);
@@ -15035,6 +15958,24 @@ function onCanvasPointerMove(event: PointerEvent) {
   }
 
   if (interactionState.value.pointerId == null || event.pointerId !== interactionState.value.pointerId) {
+    if (selectedRelationId.value && !allRelationsSelected.value) {
+      if (hitTestRelationControlHandle(screenPoint.x, screenPoint.y, camera.value, selectedRelationId.value)) {
+        setCanvasCursor('grab');
+        return;
+      }
+    }
+    if (selectedIds.value.size === 1) {
+      const singleSelectedId = getPrimarySelectedId();
+      const nodes = getMindNodes();
+      if (singleSelectedId && nodes && isSummaryNode(nodes[singleSelectedId])) {
+        const worldPt = screenToWorld(camera.value, screenPoint.x, screenPoint.y);
+        const tolWorld = 10 / Math.max(camera.value.scale, 0.0001);
+        if (hitTestSummaryBracketHandle(nodes, worldBoxes.value, singleSelectedId, worldPt.x, worldPt.y, tolWorld)) {
+          setCanvasCursor('ns-resize');
+          return;
+        }
+      }
+    }
     updateHoverFromScreenPoint(screenPoint.x, screenPoint.y);
     if (collapseTagHoverNodeId.value || hoveredAccessory.value) setCanvasCursor('pointer');
     else if (hoverRelationId.value) setCanvasCursor('pointer');
@@ -15161,6 +16102,14 @@ function onCanvasPointerLeave() {
 }
 
 function onCanvasPointerUp(event: PointerEvent) {
+  if (relationHandleDrag.value && relationHandleDrag.value.pointerId === event.pointerId) {
+    finishRelationHandleDrag(true);
+    return;
+  }
+  if (summaryHandleDrag.value && summaryHandleDrag.value.pointerId === event.pointerId) {
+    finishSummaryHandleDrag(true);
+    return;
+  }
   if (nodeWidthInteraction.value?.resizing && nodeWidthInteraction.value.pointerId === event.pointerId) {
     finishNodeWidthResize(true, 'node-width-pointerup');
     return;
@@ -15181,6 +16130,14 @@ function onCanvasPointerUp(event: PointerEvent) {
 }
 
 function onCanvasPointerCancel(event: PointerEvent) {
+  if (relationHandleDrag.value && relationHandleDrag.value.pointerId === event.pointerId) {
+    finishRelationHandleDrag(false);
+    return;
+  }
+  if (summaryHandleDrag.value && summaryHandleDrag.value.pointerId === event.pointerId) {
+    finishSummaryHandleDrag(false);
+    return;
+  }
   if (nodeWidthInteraction.value?.resizing && nodeWidthInteraction.value.pointerId === event.pointerId) {
     finishNodeWidthResize(false, 'node-width-pointercancel');
     return;
@@ -15195,6 +16152,14 @@ function onCanvasPointerCancel(event: PointerEvent) {
 }
 
 function onCanvasLostPointerCapture(event: PointerEvent) {
+  if (relationHandleDrag.value && relationHandleDrag.value.pointerId === event.pointerId) {
+    finishRelationHandleDrag(false);
+    return;
+  }
+  if (summaryHandleDrag.value && summaryHandleDrag.value.pointerId === event.pointerId) {
+    finishSummaryHandleDrag(false);
+    return;
+  }
   if (nodeWidthInteraction.value?.resizing && nodeWidthInteraction.value.pointerId === event.pointerId) {
     finishNodeWidthResize(false, 'node-width-lostpointercapture');
     return;
@@ -15550,6 +16515,8 @@ function onWindowKeyDown(event: KeyboardEvent) {
   const isToggleSearchPanelShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'f';
   const isToggleFormatPanelShortcut =
     isModifierPressed && !event.altKey && !event.shiftKey && (event.key === '.' || event.code === 'Period');
+  const isToggleOutlinerShortcut =
+    isModifierPressed && !event.altKey && event.shiftKey && lowerKey === 'o';
   const isToggleShortcutsModShortcut =
     isModifierPressed && !event.altKey && !event.shiftKey && (event.key === '/' || event.code === 'Slash');
   const isCenterOnRootShortcut = isModifierPressed && !event.altKey && !event.shiftKey && (event.key === '0' || event.code === 'Digit0');
@@ -15580,6 +16547,12 @@ function onWindowKeyDown(event: KeyboardEvent) {
     event.preventDefault();
     event.stopPropagation();
     emit('toggleFormatPanel');
+    return;
+  }
+  if (isToggleOutlinerShortcut) {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleViewMode();
     return;
   }
   if (isToggleShortcutsModShortcut) {
@@ -20076,5 +21049,52 @@ onBeforeUnmount(() => {
   -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.theme-card.is-active {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
+}
+
+.edge-style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.edge-style-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 6px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #f8fafc;
+  color: #475569;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.edge-style-card:hover {
+  border-color: rgba(37, 99, 235, 0.45);
+  background: #ffffff;
+  color: #1e293b;
+}
+
+.edge-style-card.is-active {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.08);
+  color: #1d4ed8;
+}
+
+.edge-style-preview {
+  width: 54px;
+  height: 26px;
+}
+
+.edge-style-label {
+  font-size: 11.5px;
+  font-weight: 500;
 }
 </style>

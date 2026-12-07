@@ -14,6 +14,7 @@ import {
   NODE_MARKER_STEP_PX,
 } from './nodeMarkers';
 import { getMindNodeDefaultVisualStyle } from './nodeStyles';
+import { getMindCanvasTheme } from './colorSchemes';
 import { drawRootSecrecyBadge, getRootSecrecyBadgeWorldRect } from './rootSecrecyBadge';
 import { drawNodeAccessories } from './nodeAccessories';
 import {
@@ -218,9 +219,10 @@ export async function exportMindPreviewPng(doc: any) {
   const imageMap = await loadPreviewImages(doc);
   const { scale, tx, ty } = computePreviewCamera(bounds);
 
+  const previewTheme = getMindCanvasTheme(doc);
   ctx.setTransform(PREVIEW_DPR, 0, 0, PREVIEW_DPR, 0, 0);
   ctx.clearRect(0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT);
-  ctx.fillStyle = PREVIEW_BACKGROUND;
+  ctx.fillStyle = previewTheme.canvasBg;
   ctx.fillRect(0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT);
 
   ctx.save();
@@ -230,17 +232,27 @@ export async function exportMindPreviewPng(doc: any) {
   ctx.lineJoin = 'round';
 
   for (const geom of parentEdgeGeoms.value) {
-    const trunkStroke = '#111111';
-    const branchStroke = '#111111';
+    const childIds = Array.from(geom.childBranchPaths.keys());
+    const firstChildVisual = childIds[0] ? getMindNodeDefaultVisualStyle(doc, childIds[0]) : null;
+    const parentVisual = getMindNodeDefaultVisualStyle(doc, geom.parentId);
+    const trunkStroke = firstChildVisual?.stroke || parentVisual?.stroke || previewTheme.edgeDefaultColor;
     if (geom.trunkPath) {
       ctx.strokeStyle = trunkStroke;
       ctx.lineWidth = 1.4 / Math.max(scale, 0.0001);
       ctx.stroke(geom.trunkPath);
     }
-    for (const branchPath of geom.childBranchPaths.values()) {
-      ctx.strokeStyle = branchStroke;
-      ctx.lineWidth = 1.4 / Math.max(scale, 0.0001);
-      ctx.stroke(branchPath);
+    for (const [childId, branchPath] of geom.childBranchPaths.entries()) {
+      const childVisual = getMindNodeDefaultVisualStyle(doc, childId);
+      const strokeColor = childVisual?.stroke || trunkStroke;
+      const taperedPath = geom.taperedBranchPaths?.get(childId);
+      if (taperedPath) {
+        ctx.fillStyle = strokeColor;
+        ctx.fill(taperedPath);
+      } else {
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.4 / Math.max(scale, 0.0001);
+        ctx.stroke(branchPath);
+      }
     }
   }
 
@@ -340,7 +352,7 @@ export async function exportMindPreviewPng(doc: any) {
   return await exportCanvasToPngBytes(canvas);
 }
 
-function buildBranchSubtreeDoc(sourceDoc: any, rootNodeId: string) {
+export function buildBranchSubtreeDoc(sourceDoc: any, rootNodeId: string) {
   const plain = toPlainDoc(sourceDoc);
   const activeBoardId = plain?.mind?.activeMindId;
   const activeBoard = activeBoardId ? plain?.mind?.minds?.[activeBoardId] : null;
@@ -472,9 +484,10 @@ export async function exportMindHighResPng(
 
   const imageMap = await loadPreviewImages(targetDoc);
 
+  const hdTheme = getMindCanvasTheme(targetDoc);
   ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
   ctx.clearRect(0, 0, cssWidth, cssHeight);
-  ctx.fillStyle = options.background ?? PREVIEW_BACKGROUND;
+  ctx.fillStyle = options.background ?? hdTheme.canvasBg;
   ctx.fillRect(0, 0, cssWidth, cssHeight);
 
   const tx = padding - bounds.minX;
@@ -490,7 +503,7 @@ export async function exportMindHighResPng(
     const childIds = Array.from(geom.childBranchPaths.keys());
     const firstChildVisual = childIds[0] ? getMindNodeDefaultVisualStyle(targetDoc, childIds[0]) : null;
     const parentVisual = getMindNodeDefaultVisualStyle(targetDoc, geom.parentId);
-    const trunkStroke = firstChildVisual?.stroke || parentVisual?.stroke || '#111111';
+    const trunkStroke = firstChildVisual?.stroke || parentVisual?.stroke || hdTheme.edgeDefaultColor;
     if (geom.trunkPath) {
       ctx.strokeStyle = trunkStroke;
       ctx.lineWidth = 1.6;
@@ -498,9 +511,16 @@ export async function exportMindHighResPng(
     }
     for (const [childId, branchPath] of geom.childBranchPaths.entries()) {
       const childVisual = getMindNodeDefaultVisualStyle(targetDoc, childId);
-      ctx.strokeStyle = childVisual?.stroke || trunkStroke;
-      ctx.lineWidth = 1.6;
-      ctx.stroke(branchPath);
+      const strokeColor = childVisual?.stroke || trunkStroke;
+      const taperedPath = geom.taperedBranchPaths?.get(childId);
+      if (taperedPath) {
+        ctx.fillStyle = strokeColor;
+        ctx.fill(taperedPath);
+      } else {
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.6;
+        ctx.stroke(branchPath);
+      }
     }
   }
 

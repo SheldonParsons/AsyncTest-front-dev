@@ -16,6 +16,7 @@ import type { BranchMeta, ParentEdgeCacheStats, ParentEdgeGeom } from './useEdge
 import { DEBUG_CANVAS_OVERLAY, DEBUG_SPATIAL, DEBUG_SPATIAL_LOG, DEBUG_SPATIAL_SHOW_CELL_COUNTS, ROUGH_STYLE } from '../constants';
 import { formatCamera, formatWorldRect } from '../diagnostics';
 import { getMindNodeDefaultVisualStyle } from '../nodeStyles';
+import { getMindCanvasTheme } from '../colorSchemes';
 import { drawRootSecrecyBadge } from '../rootSecrecyBadge';
 import { drawNodeAccessories, type NodeAccessoryKind } from '../nodeAccessories';
 import { getCollapsedNodeRightExtensionPx, type CollapseTagInfo } from '../collapseTags';
@@ -1238,7 +1239,8 @@ export function useDraw(
 
     applyScreenTransform(ctx, dpr);
     ctx.clearRect(0, 0, viewportW, viewportH);
-    ctx.fillStyle = roughStyle.colors.background;
+    const canvasTheme = getMindCanvasTheme(props.doc);
+    ctx.fillStyle = canvasTheme.canvasBg;
     ctx.fillRect(0, 0, viewportW, viewportH);
 
     const cam = camera.value;
@@ -1685,13 +1687,22 @@ export function useDraw(
           drawRoundedSeamCap(targetCtx, meta, branchStroke, edgeLineWidth, overlapWorld);
           targetCtx.restore();
         } else {
-          const branchPath = geom.childBranchPaths.get(childId);
-          if (!branchPath) continue;
-          targetCtx.save();
-          if (branchGhostAlpha !== 1) targetCtx.globalAlpha *= branchGhostAlpha;
-          targetCtx.strokeStyle = branchStroke;
-          targetCtx.stroke(branchPath);
-          targetCtx.restore();
+          const taperedPath = geom.taperedBranchPaths?.get(childId);
+          if (taperedPath) {
+            targetCtx.save();
+            if (branchGhostAlpha !== 1) targetCtx.globalAlpha *= branchGhostAlpha;
+            targetCtx.fillStyle = branchStroke;
+            targetCtx.fill(taperedPath);
+            targetCtx.restore();
+          } else {
+            const branchPath = geom.childBranchPaths.get(childId);
+            if (!branchPath) continue;
+            targetCtx.save();
+            if (branchGhostAlpha !== 1) targetCtx.globalAlpha *= branchGhostAlpha;
+            targetCtx.strokeStyle = branchStroke;
+            targetCtx.stroke(branchPath);
+            targetCtx.restore();
+          }
         }
         parentBranchCount += 1;
         if (collectStats) {
@@ -1710,6 +1721,65 @@ export function useDraw(
       }
     }
 
+    function drawRelationArrowHead(
+      targetCtx: CanvasRenderingContext2D,
+      tip: { x: number; y: number },
+      from: { x: number; y: number },
+      fillStyle: string
+    ) {
+      const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
+      const arrowLength = 10;
+      const arrowSpread = Math.PI / 7;
+      targetCtx.fillStyle = fillStyle;
+      targetCtx.beginPath();
+      targetCtx.moveTo(tip.x, tip.y);
+      targetCtx.lineTo(
+        tip.x - Math.cos(angle - arrowSpread) * arrowLength,
+        tip.y - Math.sin(angle - arrowSpread) * arrowLength
+      );
+      targetCtx.lineTo(
+        tip.x - Math.cos(angle + arrowSpread) * arrowLength,
+        tip.y - Math.sin(angle + arrowSpread) * arrowLength
+      );
+      targetCtx.closePath();
+      targetCtx.fill();
+    }
+
+    function drawRelationLabelPill(
+      targetCtx: CanvasRenderingContext2D,
+      relationGeom: MindRelationGeom,
+      accentColor: string
+    ) {
+      const label = relationGeom.label?.trim();
+      if (!label) return;
+      targetCtx.save();
+      targetCtx.font = '500 12px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
+      const textWidth = Math.ceil(targetCtx.measureText(label).width);
+      const padX = 9;
+      const pillW = Math.max(28, textWidth + padX * 2);
+      const pillH = 22;
+      const rx = relationGeom.midPoint.x - pillW / 2;
+      const ry = relationGeom.midPoint.y - pillH / 2;
+      const r = pillH / 2;
+      targetCtx.beginPath();
+      targetCtx.moveTo(rx + r, ry);
+      targetCtx.arcTo(rx + pillW, ry, rx + pillW, ry + pillH, r);
+      targetCtx.arcTo(rx + pillW, ry + pillH, rx, ry + pillH, r);
+      targetCtx.arcTo(rx, ry + pillH, rx, ry, r);
+      targetCtx.arcTo(rx, ry, rx + pillW, ry, r);
+      targetCtx.closePath();
+      targetCtx.fillStyle = canvasTheme.isDark ? 'rgba(30, 41, 59, 0.94)' : 'rgba(255, 255, 255, 0.95)';
+      targetCtx.fill();
+      targetCtx.strokeStyle = accentColor;
+      targetCtx.lineWidth = 1.1;
+      targetCtx.stroke();
+      targetCtx.fillStyle = canvasTheme.isDark ? '#f1f5f9' : '#1e293b';
+      targetCtx.textAlign = 'center';
+      targetCtx.textBaseline = 'middle';
+      targetCtx.fillText(label, relationGeom.midPoint.x, relationGeom.midPoint.y + 0.5);
+      targetCtx.restore();
+    }
+
     function drawRelationPath(
       targetCtx: CanvasRenderingContext2D,
       relationGeom: MindRelationGeom,
@@ -1721,60 +1791,83 @@ export function useDraw(
         arrow?: boolean;
       }
     ) {
+      const resolvedStroke = options?.strokeStyle ?? relationGeom.color ?? 'rgba(79, 70, 229, 0.82)';
+      const lineStyle = relationGeom.lineStyle ?? (options?.dashed === false ? 'solid' : 'dashed');
+      const arrowMode = options?.arrow === false ? 'none' : (relationGeom.arrowMode ?? 'end');
       targetCtx.save();
       if (options?.alpha != null) targetCtx.globalAlpha *= options.alpha;
-      targetCtx.strokeStyle = options?.strokeStyle ?? 'rgba(79, 70, 229, 0.72)';
-      targetCtx.lineWidth = options?.lineWidth ?? 1.4;
+      targetCtx.strokeStyle = resolvedStroke;
+      targetCtx.lineWidth = options?.lineWidth ?? 1.7;
       targetCtx.lineCap = 'round';
       targetCtx.lineJoin = 'round';
-      targetCtx.setLineDash(options?.dashed ? [8, 6] : []);
+      if (lineStyle === 'solid') targetCtx.setLineDash([]);
+      else if (lineStyle === 'dotted') targetCtx.setLineDash([2.5, 5.5]);
+      else targetCtx.setLineDash([8, 6]);
       targetCtx.stroke(relationGeom.path);
-      if (options?.arrow !== false && relationGeom.samplePoints.length >= 2) {
+      if (arrowMode !== 'none' && relationGeom.samplePoints.length >= 2) {
         const endPoint = relationGeom.endPoint;
         const previousPoint = relationGeom.samplePoints[relationGeom.samplePoints.length - 2];
-        const angle = Math.atan2(endPoint.y - previousPoint.y, endPoint.x - previousPoint.x);
-        const arrowLength = 10;
-        const arrowSpread = Math.PI / 7;
-        targetCtx.fillStyle = options?.strokeStyle ?? 'rgba(79, 70, 229, 0.72)';
-        targetCtx.beginPath();
-        targetCtx.moveTo(endPoint.x, endPoint.y);
-        targetCtx.lineTo(
-          endPoint.x - Math.cos(angle - arrowSpread) * arrowLength,
-          endPoint.y - Math.sin(angle - arrowSpread) * arrowLength
-        );
-        targetCtx.lineTo(
-          endPoint.x - Math.cos(angle + arrowSpread) * arrowLength,
-          endPoint.y - Math.sin(angle + arrowSpread) * arrowLength
-        );
-        targetCtx.closePath();
-        targetCtx.fill();
+        drawRelationArrowHead(targetCtx, endPoint, previousPoint, resolvedStroke);
+        if (arrowMode === 'both') {
+          const startPoint = relationGeom.startPoint;
+          const nextPoint = relationGeom.samplePoints[1];
+          drawRelationArrowHead(targetCtx, startPoint, nextPoint, resolvedStroke);
+        }
       }
       targetCtx.restore();
+      drawRelationLabelPill(targetCtx, relationGeom, resolvedStroke);
     }
 
     function drawVisibleRelations(targetCtx: CanvasRenderingContext2D, relationGeoms: MindRelationGeom[]) {
       if (!relationGeoms.length) return;
-      const baseStroke = multiplyColorAlpha('rgba(79, 70, 229, 0.82)', Math.max(0.45, strokeAlphaFactor));
       const baseLineWidth = 1.7;
       relationGeoms.forEach((relationGeom) => {
+        const strokeColor = multiplyColorAlpha(
+          relationGeom.color || 'rgba(79, 70, 229, 0.82)',
+          Math.max(0.55, strokeAlphaFactor)
+        );
         drawRelationPath(targetCtx, relationGeom, {
-          strokeStyle: baseStroke,
+          strokeStyle: strokeColor,
           lineWidth: baseLineWidth,
-          dashed: true,
-          arrow: true,
         });
       });
     }
 
     function drawRelationHandles(targetCtx: CanvasRenderingContext2D, relationGeom: MindRelationGeom, strokeStyle: string) {
-      const radius = 4.5 / Math.max(cam.scale, 0.0001);
+      const invScale = 1 / Math.max(cam.scale, 0.0001);
+      const endRadius = 4.2 * invScale;
+      const cpRadius = 5.5 * invScale;
       targetCtx.save();
+      // Dashed tangent guide lines from anchors to Bézier control points
+      targetCtx.strokeStyle = multiplyColorAlpha(strokeStyle, 0.45);
+      targetCtx.lineWidth = 1.2 * invScale;
+      targetCtx.setLineDash([4 * invScale, 4 * invScale]);
+      targetCtx.beginPath();
+      targetCtx.moveTo(relationGeom.startPoint.x, relationGeom.startPoint.y);
+      targetCtx.lineTo(relationGeom.controlPoint1.x, relationGeom.controlPoint1.y);
+      targetCtx.moveTo(relationGeom.endPoint.x, relationGeom.endPoint.y);
+      targetCtx.lineTo(relationGeom.controlPoint2.x, relationGeom.controlPoint2.y);
+      targetCtx.stroke();
+      targetCtx.setLineDash([]);
+
+      // Endpoint anchor dots
       targetCtx.fillStyle = '#ffffff';
       targetCtx.strokeStyle = strokeStyle;
-      targetCtx.lineWidth = 1.8 / Math.max(cam.scale, 0.0001);
+      targetCtx.lineWidth = 1.8 * invScale;
       [relationGeom.startPoint, relationGeom.endPoint].forEach((point) => {
         targetCtx.beginPath();
-        targetCtx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+        targetCtx.arc(point.x, point.y, endRadius, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+      });
+
+      // Draggable Bézier control point handles
+      targetCtx.fillStyle = '#f59e0b';
+      targetCtx.strokeStyle = '#ffffff';
+      targetCtx.lineWidth = 2 * invScale;
+      [relationGeom.controlPoint1, relationGeom.controlPoint2].forEach((point) => {
+        targetCtx.beginPath();
+        targetCtx.arc(point.x, point.y, cpRadius, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
       });
@@ -1791,7 +1884,7 @@ export function useDraw(
       if (!node) return;
       const bodyRect = getNodeBodyWorldRect(node, rect);
       if (options?.clearRect) {
-        targetCtx.fillStyle = roughStyle.colors.background;
+        targetCtx.fillStyle = canvasTheme.canvasBg;
         targetCtx.fillRect(
           options.clearRect.x1,
           options.clearRect.y1,
@@ -2041,7 +2134,10 @@ export function useDraw(
 
     function drawVisibleSummaries(targetCtx: CanvasRenderingContext2D, viewRect: WorldRect) {
       targetCtx.save();
-      const braceStroke = multiplyColorAlpha(SUMMARY_BRACE_STROKE, strokeAlphaFactor);
+      const braceStroke = multiplyColorAlpha(
+        canvasTheme.isDark ? canvasTheme.summaryBracketColor : SUMMARY_BRACE_STROKE,
+        strokeAlphaFactor
+      );
       const braceLineWidth = getStrokeScreenWidthPx(cam.scale, 2) / Math.max(cam.scale, 0.0001);
       targetCtx.strokeStyle = braceStroke;
       targetCtx.fillStyle = multiplyColorAlpha(SUMMARY_BRACE_TEXT, strokeAlphaFactor);
@@ -2113,6 +2209,22 @@ export function useDraw(
           targetCtx.moveTo(braceStemX, midY);
           targetCtx.lineTo(targetX, midY);
           targetCtx.stroke();
+
+          if (selectedIds.value.size === 1 && selectedIds.value.has(summary.summaryNodeId)) {
+            const handleR = 4.8 / Math.max(cam.scale, 0.0001);
+            targetCtx.fillStyle = '#2563eb';
+            targetCtx.strokeStyle = '#ffffff';
+            targetCtx.lineWidth = 1.8 / Math.max(cam.scale, 0.0001);
+            [
+              { x: braceNearX, y: topY },
+              { x: braceNearX, y: bottomY },
+            ].forEach((pt) => {
+              targetCtx.beginPath();
+              targetCtx.arc(pt.x, pt.y, handleR, 0, Math.PI * 2);
+              targetCtx.fill();
+              targetCtx.stroke();
+            });
+          }
           targetCtx.restore();
         }
       }
@@ -2168,7 +2280,7 @@ export function useDraw(
     ) {
       applyScreenTransform(targetCtx, dpr);
       targetCtx.clearRect(0, 0, targetCtx.canvas.width / dpr, targetCtx.canvas.height / dpr);
-      targetCtx.fillStyle = roughStyle.colors.background;
+      targetCtx.fillStyle = canvasTheme.canvasBg;
       targetCtx.fillRect(0, 0, targetCtx.canvas.width / dpr, targetCtx.canvas.height / dpr);
 
       targetCtx.save();
@@ -2207,7 +2319,7 @@ export function useDraw(
       const translateY = (toCamera.ty - (fromCamera.ty + fromPaddingY) * scaleRatio) * dpr;
       targetCtx.setTransform(1, 0, 0, 1, 0, 0);
       targetCtx.clearRect(0, 0, c.width, c.height);
-      targetCtx.fillStyle = roughStyle.colors.background;
+      targetCtx.fillStyle = canvasTheme.canvasBg;
       targetCtx.fillRect(0, 0, c.width, c.height);
       targetCtx.imageSmoothingEnabled = true;
       targetCtx.setTransform(scaleRatio, 0, 0, scaleRatio, translateX, translateY);
@@ -2339,7 +2451,7 @@ export function useDraw(
           y2: edgeGroup.geom.bbox.y2,
         };
         const clearRect = expandRect(mergeRects(edgeGroup.geom.bbox, translatedBBox), previewPadding);
-        ctx.fillStyle = roughStyle.colors.background;
+        ctx.fillStyle = canvasTheme.canvasBg;
         ctx.fillRect(clearRect.x1, clearRect.y1, rectWidth(clearRect), rectHeight(clearRect));
         drawVisibleEdgeGroup(ctx, edgeGroup, { translateX: activePreviewDeltaX, collectStats: false });
       }
@@ -2351,11 +2463,11 @@ export function useDraw(
       const strokeStyle = isSelected ? roughStyle.colors.selection.stroke : roughStyle.colors.hover.stroke;
       drawRelationPath(ctx, relationGeom, {
         strokeStyle,
-        lineWidth: isSelected ? 3 : 2.4,
-        dashed: true,
-        arrow: true,
+        lineWidth: isSelected ? 2.8 : 2.3,
       });
-      if (isSelected) drawRelationHandles(ctx, relationGeom, strokeStyle);
+      if (isSelected && !allRelationsSelected?.value) {
+        drawRelationHandles(ctx, relationGeom, strokeStyle);
+      }
     }
     if (relationDraft?.value?.active && relationDraft.value.fromNodeId) {
       const draftPreview = buildRelationDraftPreview(

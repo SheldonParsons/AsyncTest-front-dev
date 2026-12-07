@@ -6,6 +6,7 @@ import { UniformGridSpatialIndex } from '../grid/spatialIndex';
 import { getNodeBodyWorldRect } from '../nodeMarkers';
 import { DEFAULT_ROOT_H_GAP, getActiveMind, resolveRootHorizontalGap } from './useDocUtils';
 import { getStructuralChildIds } from '@/mind/core/summaryMeta';
+import { resolveMindEdgeStyle, type MindBranchEdgeStyle } from '../colorSchemes';
 
 export type ParentEdgeKey = `parent:${string}`;
 export type EdgePoint = { x: number; y: number };
@@ -32,6 +33,9 @@ export type ParentEdgeGeom = {
   trunkPathData: string | null;
   childBranchPaths: Map<string, Path2D>;
   childBranchPathData: Map<string, string>;
+  taperedBranchPaths?: Map<string, Path2D>;
+  taperedBranchPathData?: Map<string, string>;
+  edgeStyle?: MindBranchEdgeStyle;
   branchBBoxes: Map<string, WorldRect>;
   bbox: WorldRect;
   trunkX: number;
@@ -266,6 +270,18 @@ function translateParentGeom(geom: ParentEdgeGeom, dx: number, dy: number): Pare
     childBranchPathData.set(childId, translatedPathData);
     childBranchPaths.set(childId, new Path2D(translatedPathData));
   });
+  let taperedBranchPathData: Map<string, string> | undefined;
+  let taperedBranchPaths: Map<string, Path2D> | undefined;
+  if (geom.taperedBranchPathData?.size) {
+    taperedBranchPathData = new Map<string, string>();
+    taperedBranchPaths = new Map<string, Path2D>();
+    geom.taperedBranchPathData.forEach((pathData, childId) => {
+      const translatedPathData = translatePathData(pathData, dx, dy);
+      if (!translatedPathData) return;
+      taperedBranchPathData!.set(childId, translatedPathData);
+      taperedBranchPaths!.set(childId, new Path2D(translatedPathData));
+    });
+  }
   const branchBBoxes = new Map<string, WorldRect>();
   geom.branchBBoxes.forEach((bbox, childId) => {
     branchBBoxes.set(childId, translateRect(bbox, dx, dy));
@@ -285,6 +301,8 @@ function translateParentGeom(geom: ParentEdgeGeom, dx: number, dy: number): Pare
     trunkPathData,
     childBranchPaths,
     childBranchPathData,
+    taperedBranchPaths,
+    taperedBranchPathData,
     branchBBoxes,
     bbox: translateRect(geom.bbox, dx, dy),
     trunkX: geom.trunkX + dx,
@@ -338,13 +356,51 @@ function resolveParentGeomTranslation(
   return { dx, dy };
 }
 
+function createBezierBranchPath(startPoint: EdgePoint, endPoint: EdgePoint) {
+  const dx = Math.max(12, endPoint.x - startPoint.x);
+  const cp1 = { x: startPoint.x + dx * 0.48, y: startPoint.y };
+  const cp2 = { x: endPoint.x - dx * 0.48, y: endPoint.y };
+  const pathData =
+    `M ${fmt(startPoint.x)} ${fmt(startPoint.y)} ` +
+    `C ${fmt(cp1.x)} ${fmt(cp1.y)} ${fmt(cp2.x)} ${fmt(cp2.y)} ${fmt(endPoint.x)} ${fmt(endPoint.y)}`;
+  return {
+    path: new Path2D(pathData),
+    pathData,
+  };
+}
+
+function createTaperedBranchPath(
+  startPoint: EdgePoint,
+  endPoint: EdgePoint,
+  startHalfW: number,
+  endHalfW: number
+) {
+  const dx = Math.max(12, endPoint.x - startPoint.x);
+  const cp1x = startPoint.x + dx * 0.45;
+  const cp2x = endPoint.x - dx * 0.45;
+  const topStartY = startPoint.y - startHalfW;
+  const botStartY = startPoint.y + startHalfW;
+  const topEndY = endPoint.y - endHalfW;
+  const botEndY = endPoint.y + endHalfW;
+  const pathData =
+    `M ${fmt(startPoint.x)} ${fmt(topStartY)} ` +
+    `C ${fmt(cp1x)} ${fmt(topStartY)} ${fmt(cp2x)} ${fmt(topEndY)} ${fmt(endPoint.x)} ${fmt(topEndY)} ` +
+    `L ${fmt(endPoint.x)} ${fmt(botEndY)} ` +
+    `C ${fmt(cp2x)} ${fmt(botEndY)} ${fmt(cp1x)} ${fmt(botStartY)} ${fmt(startPoint.x)} ${fmt(botStartY)} Z`;
+  return {
+    path: new Path2D(pathData),
+    pathData,
+  };
+}
+
 export function buildParentGeom(
   rootId: string,
   parentId: string,
   childIds: string[],
   nodes: Record<string, any>,
   worldBoxes: WorldBoxes,
-  hGap: number
+  hGap: number,
+  edgeStyle: MindBranchEdgeStyle = 'polyline'
 ): ParentEdgeGeom | null {
   const parentWorldRect = worldBoxes.get(parentId);
   const parentRect = parentWorldRect ? getNodeBodyWorldRect(nodes[parentId], parentWorldRect) : null;
@@ -378,6 +434,74 @@ export function buildParentGeom(
   const branchBBoxes = new Map<string, WorldRect>();
   const branchMeta = new Map<string, BranchMeta>();
   const parentY = parentAnchor.y;
+
+  if (edgeStyle === 'bezier' || edgeStyle === 'tapered') {
+    const trunkStub = getTrunkStub(hGap);
+    const radius = getRoundRadius(trunkStub);
+    const isRootParent = parentId === rootId;
+    const taperedBranchPaths = edgeStyle === 'tapered' && isRootParent ? new Map<string, Path2D>() : undefined;
+    const taperedBranchPathData = edgeStyle === 'tapered' && isRootParent ? new Map<string, string>() : undefined;
+    const allPoints: EdgePoint[] = [parentAnchor];
+    let yMin = Number.POSITIVE_INFINITY;
+    let yMax = Number.NEGATIVE_INFINITY;
+
+    for (const entry of childAnchors) {
+      const endPoint = { x: entry.point.x + CHILD_INSET, y: entry.point.y };
+      const bez = createBezierBranchPath(parentAnchor, endPoint);
+      childBranchPaths.set(entry.childId, bez.path);
+      childBranchPathData.set(entry.childId, bez.pathData);
+      if (taperedBranchPaths && taperedBranchPathData) {
+        const tapered = createTaperedBranchPath(parentAnchor, endPoint, 3.2, 0.95);
+        taperedBranchPaths.set(entry.childId, tapered.path);
+        taperedBranchPathData.set(entry.childId, tapered.pathData);
+      }
+      const deltaY = endPoint.y - parentAnchor.y;
+      const direction: -1 | 0 | 1 = Math.abs(deltaY) <= STRAIGHT_ALIGNMENT_EPSILON ? 0 : deltaY < 0 ? -1 : 1;
+      branchMeta.set(entry.childId, {
+        pathStartPoint: parentAnchor,
+        startPoint: parentAnchor,
+        endPoint,
+        branchLen: endPoint.x - parentAnchor.x,
+        branchType: direction === 0 ? 'straight' : 'rounded',
+        rounded: direction !== 0,
+        degenerated: false,
+        direction,
+        position: childAnchors.length === 1 ? 'single' : direction === 0 ? 'aligned' : direction < 0 ? 'up' : 'down',
+        effectiveRadius: 0,
+      });
+      branchBBoxes.set(entry.childId, bboxFromPoints([parentAnchor, endPoint], Math.max(BBOX_MARGIN + 4, CHILD_INSET)));
+      allPoints.push(endPoint);
+      yMin = Math.min(yMin, endPoint.y);
+      yMax = Math.max(yMax, endPoint.y);
+    }
+
+    return {
+      key: `parent:${parentId}`,
+      parentId,
+      rootId,
+      trunkPath: null,
+      trunkPathData: null,
+      childBranchPaths,
+      childBranchPathData,
+      taperedBranchPaths,
+      taperedBranchPathData,
+      edgeStyle,
+      branchBBoxes,
+      bbox: bboxFromPoints(allPoints, Math.max(BBOX_MARGIN + 4, CHILD_INSET)),
+      trunkX: parentAnchor.x + trunkStub,
+      trunkStub,
+      roundRadius: radius,
+      childInset: CHILD_INSET,
+      parentAnchor,
+      trunkJoin: null,
+      trunkTop: null,
+      trunkBottom: null,
+      yMin: Number.isFinite(yMin) ? yMin : null,
+      yMax: Number.isFinite(yMax) ? yMax : null,
+      branchMeta,
+      totalChildren: childAnchors.length,
+    };
+  }
 
   if (
     childAnchors.length === 1 &&
@@ -517,6 +641,7 @@ export function buildParentGeom(
     trunkPathData: trunk.pathData,
     childBranchPaths,
     childBranchPathData,
+    edgeStyle: 'polyline',
     branchBBoxes,
     bbox: bboxFromPoints(bboxPoints, bboxMargin),
     trunkX,
@@ -723,6 +848,7 @@ export function useEdges() {
     const rebuildStart = performance.now();
     const activeMind = getActiveMind(doc);
     const nodes = activeMind?.nodes || {};
+    const edgeStyle = resolveMindEdgeStyle(doc);
     const rawRoots = Array.isArray(activeMind?.roots) ? activeMind.roots : [];
     const activeDrillRootId = options?.drillRootId ?? null;
     const roots =
@@ -765,7 +891,7 @@ export function useEdges() {
           }
           if (!childIds.length) continue;
 
-          const geom = buildParentGeom(rootId, parentId, childIds, nodes, worldBoxes, hGap);
+          const geom = buildParentGeom(rootId, parentId, childIds, nodes, worldBoxes, hGap, edgeStyle);
           if (geom) parentEdgeGeomByKey.set(geom.key, geom);
         }
       }
@@ -804,6 +930,7 @@ export function useEdges() {
           verifiedTranslation &&
           verifiedTranslation.dx === translatedOffset.dx &&
           verifiedTranslation.dy === translatedOffset.dy &&
+          (previousGeom.edgeStyle ?? 'polyline') === edgeStyle &&
           previousGeom.totalChildren === childIds.length &&
           childIds.every((childId) => previousGeom.childBranchPaths.has(childId))
         ) {
@@ -821,7 +948,8 @@ export function useEdges() {
         childIds,
         nodes,
         worldBoxes,
-        hGapByRootId.get(rootId) ?? DEFAULT_ROOT_H_GAP
+        hGapByRootId.get(rootId) ?? DEFAULT_ROOT_H_GAP,
+        edgeStyle
       );
       if (geom) parentEdgeGeomByKey.set(geom.key, geom);
     });

@@ -4,6 +4,9 @@ import type { WorldBoxes } from '../geom/worldBoxes';
 import { getActiveMind } from './useDocUtils';
 import type { Camera } from './useCamera';
 
+export type MindRelationLineStyle = 'dashed' | 'solid' | 'dotted';
+export type MindRelationArrowMode = 'end' | 'both' | 'none';
+
 export type MindRelationGeom = {
   relationId: string;
   fromNodeId: string;
@@ -14,6 +17,14 @@ export type MindRelationGeom = {
   samplePoints: Array<{ x: number; y: number }>;
   startPoint: { x: number; y: number };
   endPoint: { x: number; y: number };
+  controlPoint1: { x: number; y: number };
+  controlPoint2: { x: number; y: number };
+  midPoint: { x: number; y: number };
+  label: string;
+  lineStyle: MindRelationLineStyle;
+  arrowMode: MindRelationArrowMode;
+  color: string;
+  hasCustomCurve: boolean;
 };
 
 type Point = { x: number; y: number };
@@ -365,6 +376,34 @@ export function buildRelationDraftPreview(
   };
 }
 
+function buildCustomRelationCurve(
+  startPoint: Point,
+  endPoint: Point,
+  cp1: Point,
+  cp2: Point
+) {
+  const path = new Path2D();
+  path.moveTo(startPoint.x, startPoint.y);
+  path.bezierCurveTo(cp1.x, cp1.y, cp2.x, cp2.y, endPoint.x, endPoint.y);
+  const pathData =
+    `M ${fmt(startPoint.x)} ${fmt(startPoint.y)} ` +
+    `C ${fmt(cp1.x)} ${fmt(cp1.y)} ${fmt(cp2.x)} ${fmt(cp2.y)} ${fmt(endPoint.x)} ${fmt(endPoint.y)}`;
+  return {
+    path,
+    pathData,
+    controlPoint1: cp1,
+    controlPoint2: cp2,
+    samplePoints: sampleBezierPoints(startPoint, cp1, cp2, endPoint),
+  };
+}
+
+function resolveRelationMidPoint(startPoint: Point, cp1: Point, cp2: Point, endPoint: Point): Point {
+  return {
+    x: cubicAt(startPoint.x, cp1.x, cp2.x, endPoint.x, 0.5),
+    y: cubicAt(startPoint.y, cp1.y, cp2.y, endPoint.y, 0.5),
+  };
+}
+
 export function useRelations() {
   const relationGeoms = ref<Map<string, MindRelationGeom>>(new Map());
   const relationCacheVersion = ref(0);
@@ -394,12 +433,44 @@ export function useRelations() {
       const toBodyRect = toRect;
       const startPoint = resolveAnchorPoint(fromBodyRect, toBodyRect);
       const endPoint = resolveAnchorPoint(toBodyRect, fromBodyRect);
-      const curve = buildAvoidedRelationCurve(
+      const hasCp1 =
+        relation?.cp1Offset &&
+        Number.isFinite(relation.cp1Offset.dx) &&
+        Number.isFinite(relation.cp1Offset.dy);
+      const hasCp2 =
+        relation?.cp2Offset &&
+        Number.isFinite(relation.cp2Offset.dx) &&
+        Number.isFinite(relation.cp2Offset.dy);
+      const hasCustomCurve = !!(hasCp1 || hasCp2);
+      const autoCurve = buildAvoidedRelationCurve(
         startPoint,
         endPoint,
         obstacles.filter((item) => item.nodeId !== fromNodeId && item.nodeId !== toNodeId)
       );
-      const bbox = bboxFromPoints([startPoint, curve.controlPoint1, curve.controlPoint2, endPoint, ...curve.samplePoints]);
+      const curve = hasCustomCurve
+        ? buildCustomRelationCurve(
+            startPoint,
+            endPoint,
+            hasCp1
+              ? { x: startPoint.x + relation.cp1Offset.dx, y: startPoint.y + relation.cp1Offset.dy }
+              : autoCurve.controlPoint1,
+            hasCp2
+              ? { x: endPoint.x + relation.cp2Offset.dx, y: endPoint.y + relation.cp2Offset.dy }
+              : autoCurve.controlPoint2
+          )
+        : autoCurve;
+      const midPoint = resolveRelationMidPoint(startPoint, curve.controlPoint1, curve.controlPoint2, endPoint);
+      const label = typeof relation?.label === 'string' ? relation.label.trim() : '';
+      const lineStyle: MindRelationLineStyle =
+        relation?.lineStyle === 'solid' || relation?.lineStyle === 'dotted' ? relation.lineStyle : 'dashed';
+      const arrowMode: MindRelationArrowMode =
+        relation?.arrowMode === 'both' || relation?.arrowMode === 'none' ? relation.arrowMode : 'end';
+      const color =
+        typeof relation?.color === 'string' && relation.color.trim() ? relation.color.trim() : '#4f46e5';
+      const bbox = bboxFromPoints(
+        [startPoint, curve.controlPoint1, curve.controlPoint2, endPoint, midPoint, ...curve.samplePoints],
+        label ? 40 : 12
+      );
       nextGeoms.set(relationId, {
         relationId,
         fromNodeId,
@@ -410,8 +481,16 @@ export function useRelations() {
         samplePoints: curve.samplePoints,
         startPoint,
         endPoint,
+        controlPoint1: curve.controlPoint1,
+        controlPoint2: curve.controlPoint2,
+        midPoint,
+        label,
+        lineStyle,
+        arrowMode,
+        color,
+        hasCustomCurve,
       });
-      signatureParts.push(`${relationId}|${fromNodeId}|${toNodeId}|${curve.pathData}`);
+      signatureParts.push(`${relationId}|${fromNodeId}|${toNodeId}|${curve.pathData}|${label}|${lineStyle}|${arrowMode}|${color}`);
     });
     const nextSignature = signatureParts.join('||');
     if (nextSignature === lastRelationGeomSignature && nextGeoms.size === relationGeoms.value.size) return;
@@ -447,6 +526,16 @@ export function useRelations() {
         );
         if (minDistance <= toleranceWorld) break;
       }
+      if (geom.label) {
+        const halfW = Math.max(24, geom.label.length * 6.5 + 14);
+        const halfH = 14;
+        if (
+          Math.abs(worldPoint.x - geom.midPoint.x) <= halfW &&
+          Math.abs(worldPoint.y - geom.midPoint.y) <= halfH
+        ) {
+          minDistance = 0;
+        }
+      }
       if (minDistance > toleranceWorld) continue;
       if (!bestHit || minDistance < bestHit.distance) {
         bestHit = { relationId: geom.relationId, distance: minDistance };
@@ -455,11 +544,33 @@ export function useRelations() {
     return bestHit?.relationId ?? null;
   }
 
+  function hitTestRelationControlHandle(
+    screenX: number,
+    screenY: number,
+    camera: Camera,
+    relationId: string | null | undefined,
+    tolerancePx = 10
+  ): 'cp1' | 'cp2' | null {
+    if (!relationId) return null;
+    const geom = relationGeoms.value.get(relationId);
+    if (!geom) return null;
+    const worldPoint = screenToWorld(camera, screenX, screenY);
+    const tol = tolerancePx / Math.max(camera.scale, 0.0001);
+    if (Math.hypot(worldPoint.x - geom.controlPoint1.x, worldPoint.y - geom.controlPoint1.y) <= tol) {
+      return 'cp1';
+    }
+    if (Math.hypot(worldPoint.x - geom.controlPoint2.x, worldPoint.y - geom.controlPoint2.y) <= tol) {
+      return 'cp2';
+    }
+    return null;
+  }
+
   return {
     relationGeoms,
     relationCacheVersion,
     rebuildRelationCache,
     queryVisibleRelationGeoms,
     hitTestRelation,
+    hitTestRelationControlHandle,
   };
 }

@@ -102,6 +102,7 @@ const shortcutGroups = computed(() => [
   {
     title: '视图、搜索与文件',
     items: [
+      { label: '切换导图 / 大纲视图', keys: [mod.value, shift.value, 'O'] },
       { label: '搜索与筛选面板', keys: [mod.value, 'F'] },
       { label: '展开 / 收起右侧格式面板', keys: [mod.value, '.'] },
       { label: '居中根节点 / 适应画布', keys: [mod.value, '0', '/', mod.value, shift.value, '0'] },

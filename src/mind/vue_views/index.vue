@@ -30,10 +30,13 @@
                         :can-export-markdown="!!docId && !saveState.isSaving"
                         :can-export-json="!!docId && !saveState.isSaving"
                         :can-export-png="!!docId && !saveState.isSaving"
+                        :can-export-svg="!!docId && !saveState.isSaving"
+                        :can-export-pdf="!!docId && !saveState.isSaving"
                         :recent-paths="recentPaths" @save="onSaveClick" @saveAs="onSaveAsClick"
                         @openFolder="onOpenFolderClick" @quickNew="onQuickNewClick" @openLocal="onOpenLocalClick"
                         @exportXmind="onExportXmindClick" @exportMarkdown="onExportMarkdownClick"
                         @exportJson="onExportJsonClick" @exportPng="onExportPngClick"
+                        @exportSvg="onExportSvgClick" @exportPdf="onExportPdfClick"
                         @openRecent="onOpenRecentClick" @menuOpen="loadRecentPaths" />
                     <span v-if="saveState.isSaving" class="mind-header-saving-indicator">保存中...</span>
                 </div>
@@ -109,7 +112,8 @@
                 @nodeCountChange="(value) => updateNodeCountState(session.docId, value)"
                 @toggleSearchPanel="toggleSearchPanelFor(session.docId)"
                 @toggleFormatPanel="toggleFormatPanelFor(session.docId)"
-                @scaleChange="(value) => onScaleChange(session.docId, value)">
+                @scaleChange="(value) => onScaleChange(session.docId, value)"
+                @viewModeChange="(value) => onViewModeChange(session.docId, value)">
             </MindMain>
             <div v-if="activeExternalChangeNotice || visibleRecoveryDrafts.length" class="mind-floating-notices">
                 <div v-if="activeExternalChangeNotice" class="mind-status-banner mind-status-banner--warning" role="status">
@@ -207,11 +211,12 @@
             :selected-nodes="nodeCountState.selectedNodes" :boards="mindBoards" :active-board-id="activeBoardId"
             :max-boards="MAX_MIND_BOARDS"
             :has-local-file-binding="!!filePath" :scale="currentScale" :show-minimap="showMinimap"
+            :view-mode="activeViewMode"
             @switch-board="onSwitchBoard" @rename-board="onRenameBoard" @add-board="onAddBoard"
             @duplicate-board="onDuplicateBoard" @delete-board="onDeleteBoard"
             @zoom-to="onZoomTo" @fit-to-canvas="onFitToCanvas" @center-on-root="onCenterOnRoot"
             @expand-to-level="onExpandToLevel" @toggle-minimap="toggleMinimap"
-            @toggle-shortcuts="onToggleShortcuts"></MindFooter>
+            @toggle-shortcuts="onToggleShortcuts" @set-view-mode="onSetViewMode"></MindFooter>
         <div v-else class="mind-empty-footer"></div>
         <UserProfileDialog ref="userProfileDialogRef" />
         <DialogAnimation ref="loginDialogRef" title="登录" bgtype="white" :showCancel="false" :showComfirm="false">
@@ -271,6 +276,8 @@ type MindMainExpose = {
     exportMarkdown: () => Promise<boolean>;
     exportJson: () => Promise<boolean>;
     exportPng?: () => Promise<boolean>;
+    exportSvg?: () => Promise<boolean>;
+    exportPdf?: () => Promise<boolean>;
     copyBranchAsImage?: (nodeId: string) => Promise<boolean>;
     switchMindBoard: (boardId: string) => Promise<boolean>;
     renameMindBoard: (boardId: string, title: string) => Promise<boolean>;
@@ -289,6 +296,8 @@ type MindMainExpose = {
     centerOnRoot?: () => void;
     expandToLevel?: (level: number | 'all') => boolean;
     toggleShortcutsModal?: () => void;
+    setViewMode?: (mode: 'canvas' | 'outliner') => void;
+    toggleViewMode?: () => void;
     handleMindMcpRequest: (method: string, params?: any) => Promise<any>;
     needsCloseConfirmation: () => boolean;
     requestDocumentClose: () => Promise<boolean>;
@@ -1191,6 +1200,14 @@ function onExportPngClick() {
     void mindMainRef.value?.exportPng?.();
 }
 
+function onExportSvgClick() {
+    void mindMainRef.value?.exportSvg?.();
+}
+
+function onExportPdfClick() {
+    void mindMainRef.value?.exportPdf?.();
+}
+
 async function loadRecentPaths() {
     try {
         const recents = await window.electronAPI.amind.recents();
@@ -1431,6 +1448,23 @@ function toggleMinimap() {
 
 function onToggleShortcuts() {
     mindMainRef.value?.toggleShortcutsModal?.();
+}
+
+const viewModeByDocId = ref<Record<string, 'canvas' | 'outliner'>>({});
+const activeViewMode = computed<'canvas' | 'outliner'>(() => {
+    const id = activeDocumentId.value;
+    return (id && viewModeByDocId.value[id]) || 'canvas';
+});
+
+function onViewModeChange(targetDocId: string, mode: 'canvas' | 'outliner') {
+    viewModeByDocId.value[targetDocId] = mode;
+}
+
+function onSetViewMode(mode: 'canvas' | 'outliner') {
+    if (activeDocumentId.value) {
+        viewModeByDocId.value[activeDocumentId.value] = mode;
+    }
+    mindMainRef.value?.setViewMode?.(mode);
 }
 </script>
 

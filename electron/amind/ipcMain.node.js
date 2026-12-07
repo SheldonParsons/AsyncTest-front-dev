@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { AMIND_EXT } from './constants.js';
 import { buildAmindBuffer, createEmptyDoc, readAmindAsset, readAmindBuffer, readAmindFile, writeAmindFile } from './amindFileService.node.js';
 import { inspectAmindReachability, readXmindAsAmindDoc, writeXmindFile } from './xmindFileService.node.js';
@@ -1144,6 +1144,70 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
         : Buffer.from(bytes);
     await fs.promises.writeFile(abs, buffer);
     return { filePath: abs };
+  });
+
+  ipcMain.handle('amind:exportSvgDialog', async (event, { defaultPath, svg } = {}) => {
+    if (typeof svg !== 'string' || !svg.trim()) throw new Error('exportSvgDialog requires SVG markup');
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      defaultPath: defaultPath || '思维导图.svg',
+      filters: [{ name: 'SVG 矢量图', extensions: ['svg'] }],
+    });
+    if (canceled || !filePath) return null;
+    const abs = path.resolve(filePath.toLowerCase().endsWith('.svg') ? filePath : `${filePath}.svg`);
+    await fs.promises.writeFile(abs, svg, 'utf8');
+    return { filePath: abs };
+  });
+
+  ipcMain.handle('amind:exportPdfDialog', async (event, { defaultPath, svg, width, height } = {}) => {
+    if (typeof svg !== 'string' || !svg.trim()) throw new Error('exportPdfDialog requires SVG markup');
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      defaultPath: defaultPath || '思维导图.pdf',
+      filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+    });
+    if (canceled || !filePath) return null;
+    const abs = path.resolve(filePath.toLowerCase().endsWith('.pdf') ? filePath : `${filePath}.pdf`);
+    const safeW = Math.max(200, Math.min(12000, Number(width) || 1200));
+    const safeH = Math.max(150, Math.min(12000, Number(height) || 800));
+    const pageWidthIn = Math.max(3, safeW / 96);
+    const pageHeightIn = Math.max(2, safeH / 96);
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>@page{margin:0;size:${safeW}px ${safeH}px;}html,body{margin:0;padding:0;width:${safeW}px;height:${safeH}px;overflow:hidden;}svg{display:block;width:${safeW}px;height:${safeH}px;}</style></head><body>${svg}</body></html>`;
+    const printWin = new BrowserWindow({
+      show: false,
+      width: Math.min(1600, Math.ceil(safeW)),
+      height: Math.min(1200, Math.ceil(safeH)),
+      webPreferences: {
+        javascript: false,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    try {
+      await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      const pdfBuffer = await printWin.webContents.printToPDF({
+        printBackground: true,
+        margins: { marginType: 'none' },
+        pageSize: {
+          width: pageWidthIn,
+          height: pageHeightIn,
+        },
+      });
+      await fs.promises.writeFile(abs, pdfBuffer);
+      return { filePath: abs };
+    } finally {
+      if (!printWin.isDestroyed()) printWin.destroy();
+    }
+  });
+
+  ipcMain.handle('amind:exportMarkdownDocDialog', async (event, { doc, defaultPath } = {}) => {
+    if (!doc) throw new Error('exportMarkdownDocDialog requires doc');
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      defaultPath: defaultPath || '分支.md',
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (canceled || !filePath) return null;
+    const mdContent = docToMarkdown(doc);
+    const result = await writeMarkdownFile(filePath, mdContent);
+    return { filePath: result.path };
   });
 
   ipcMain.handle('amind:buildUploadPayload', async (event, { docId, fallbackFileName } = {}) => {
