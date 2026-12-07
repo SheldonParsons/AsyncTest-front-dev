@@ -1960,8 +1960,10 @@ export function useDraw(
                 targetCtx.lineCap = 'butt';
                 targetCtx.lineJoin = 'miter';
                 targetCtx.lineWidth = Math.max(1.1, segment.fontSize * 0.065);
+                // Anchor strikethrough to baselineY (matching Chromium DOM `text-decoration: line-through`
+                // optical center across all font sizes/families) instead of glyph top + topLeadingPx.
                 const strikeY = snapWorldToDevicePixel(
-                  snappedLineY + verticalMetrics.topLeadingPx + decorationOffsets.strikeFromContentTop,
+                  baselineY - segment.fontSize * 0.33,
                   cam.scale,
                   cam.ty,
                   dpr

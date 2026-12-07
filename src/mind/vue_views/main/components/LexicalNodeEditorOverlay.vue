@@ -358,6 +358,7 @@ onBeforeUnmount(() => {
 .lexical-editor-root :deep(.lexical-text-underline) {
   text-decoration: underline;
   text-underline-offset: 2px;
+  text-decoration-skip-ink: none;
 }
 
 .lexical-editor-root :deep(.lexical-text-strikethrough) {
@@ -367,5 +368,6 @@ onBeforeUnmount(() => {
 .lexical-editor-root :deep(.lexical-text-underline-strikethrough) {
   text-decoration: underline line-through;
   text-underline-offset: 2px;
+  text-decoration-skip-ink: none;
 }
 </style>
