@@ -8955,7 +8955,7 @@ function scheduleEditingLayoutSync() {
     }
     if (changedNodeIds.length) {
       editingLayoutMutatedSinceStart = true;
-      spatialIndex.updateMany(nextWorldBoxes, changedNodeIds);
+      spatialIndex.syncWithWorldBoxes(previousWorldBoxes, nextWorldBoxes);
       const nodes = getMindNodes();
       const affectedParents = new Map<string, string>();
       changedNodeIds.forEach((changedNodeId) => {
@@ -9208,21 +9208,22 @@ function startEditing(
       measuredTextW: initialVisualLayout.textLayout.contentWidth,
       measuredTextH: initialVisualLayout.textLayout.contentHeight,
       computedNodeW: initialVisualLayout.width,
-      computedNodeH: initialVisualLayout.height,
+      computedNodeH: initialVisualLayout.bodyHeight,
       lineCount: initialVisualLayout.textLayout.lineCount,
       textLineBoxTop: initialVisualLayout.textGeometry.textLineBoxTop,
       textLineBoxHeight: initialVisualLayout.textGeometry.textLineBoxHeight,
     };
   } else if (currentRect) {
+    const currentBodyH = Math.max(NODE_LINE_HEIGHT, currentRect.y2 - currentRect.y1 - getNodeLabelBandHeight(node));
     editingPreview.value = {
       nodeId,
       measuredTextW: Math.max(1, currentRect.x2 - currentRect.x1 - NODE_PADDING_X - editingMarkerIW),
-      measuredTextH: Math.max(NODE_LINE_HEIGHT, currentRect.y2 - currentRect.y1 - NODE_TEXT_INSET_Y * 2),
+      measuredTextH: Math.max(NODE_LINE_HEIGHT, currentBodyH - NODE_TEXT_INSET_Y * 2),
       computedNodeW: currentRect.x2 - currentRect.x1,
-      computedNodeH: currentRect.y2 - currentRect.y1,
+      computedNodeH: currentBodyH,
       lineCount: 1,
       textLineBoxTop: NODE_TEXT_INSET_Y,
-      textLineBoxHeight: Math.max(NODE_LINE_HEIGHT, currentRect.y2 - currentRect.y1 - NODE_TEXT_INSET_Y * 2),
+      textLineBoxHeight: Math.max(NODE_LINE_HEIGHT, currentBodyH - NODE_TEXT_INSET_Y * 2),
     };
   } else {
     editingPreview.value = null;
@@ -15133,11 +15134,9 @@ async function redrawAllInternal(
   const descendantCountsMs = performance.now() - descendantCountsStartedAt;
   parentIndexByNodeId.value = nextParentIndex;
   const spatialIndexStartedAt = performance.now();
-  if (changedNodeIds.length) {
-    spatialIndex.updateMany(worldBoxes.value, changedNodeIds);
-  } else {
-    spatialIndex.rebuild(worldBoxes.value);
-  }
+  // Always synchronize spatialIndex directly against previousWorldBoxes -> worldBoxes.value
+  // so collapse/delete/anchor-pass/coalesced mutations can NEVER leave shifted nodes in stale grid cells.
+  spatialIndex.syncWithWorldBoxes(previousWorldBoxes, worldBoxes.value);
   const spatialIndexMs = performance.now() - spatialIndexStartedAt;
   const edgeCacheStartedAt = performance.now();
   let edgeAffectedParentCount = 0;

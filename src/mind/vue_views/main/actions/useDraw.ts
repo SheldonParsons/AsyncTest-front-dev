@@ -1170,6 +1170,10 @@ export function useDraw(
     visibleRelationGeoms: [] as MindRelationGeom[],
     visibleEdgeShapeCount: 0,
   };
+  const boundaryCache = {
+    worldBoxesRef: null as WorldBoxes | null,
+    items: [] as ReturnType<typeof collectMindBoundaryRects>,
+  };
   let lastRoughStyleSignature = '';
   let cleanupRoughUi: (() => void) | null = null;
 
@@ -1428,6 +1432,7 @@ export function useDraw(
       cam.ty.toFixed(2),
       interactiveViewportExpansionX.toFixed(2),
       String(relationCacheVersion?.value ?? 0),
+      String(spatialIndex.version),
     ].join('|');
     const canReuseViewportQuery =
       viewportQueryCache.signature === viewportSignature &&
@@ -2326,14 +2331,24 @@ export function useDraw(
 
       targetCtx.save();
       targetCtx.setTransform(cam.scale * dpr, 0, 0, cam.scale * dpr, (cam.tx + offsetX) * dpr, (cam.ty + offsetY) * dpr);
-      const resolvedBoundaries = collectMindBoundaryRects(nodes, nodeWorldBoxes);
-      if (resolvedBoundaries.length) {
-        drawMindBoundaries(targetCtx, resolvedBoundaries, {
-          isDark: canvasTheme.isDark,
-          selectedBoundaryId: selectedBoundaryId?.value ?? null,
-          hoverBoundaryId: hoverBoundaryId?.value ?? null,
-          scale: cam.scale,
-        });
+      if (boundaryCache.worldBoxesRef !== nodeWorldBoxes) {
+        boundaryCache.worldBoxesRef = nodeWorldBoxes;
+        boundaryCache.items = collectMindBoundaryRects(nodes, nodeWorldBoxes);
+      }
+      if (boundaryCache.items.length) {
+        const visibleBoundaries = boundaryCache.items.filter(
+          (item) =>
+            rectIntersects(item.rect, baseWorldViewportRect) ||
+            (item.titlePillRect ? rectIntersects(item.titlePillRect, baseWorldViewportRect) : false)
+        );
+        if (visibleBoundaries.length) {
+          drawMindBoundaries(targetCtx, visibleBoundaries, {
+            isDark: canvasTheme.isDark,
+            selectedBoundaryId: selectedBoundaryId?.value ?? null,
+            hoverBoundaryId: hoverBoundaryId?.value ?? null,
+            scale: cam.scale,
+          });
+        }
       }
       for (const { geom, branchEntries, colorSourceChildId } of renderVisibleEdgeGroups) {
         drawVisibleEdgeGroup(targetCtx, { geom, branchEntries, colorSourceChildId });
@@ -2395,6 +2410,7 @@ export function useDraw(
         cam.ty.toFixed(2),
         editingNodeId?.value ?? '',
         String(relationCacheVersion?.value ?? 0),
+        String(spatialIndex.version),
         canvasTheme.canvasBg,
         resolveMindEdgeStyle(props.doc),
         drillRootId?.value ?? '',
