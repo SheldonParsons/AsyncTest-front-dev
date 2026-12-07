@@ -168,6 +168,9 @@ async function exportCanvasToPngBytes(canvas: HTMLCanvasElement) {
 
 export async function exportMindPreviewPng(doc: any) {
   if (typeof document === 'undefined' || !getActiveMind(doc)?.nodes) return null;
+  if (document.fonts?.ready) {
+    await document.fonts.ready.catch(() => {});
+  }
   ensureMindRoots(doc);
 
   const canvas = document.createElement('canvas');
@@ -319,7 +322,7 @@ export async function exportMindPreviewPng(doc: any) {
             textStyle.fontStyle
           );
         ctx.fillStyle = segment.color || textStyle.color;
-        ctx.fillText(segment.text, cursorX, lineY);
+        ctx.fillText(segment.text.includes('\t') ? segment.text.replace(/\t/g, '    ') : segment.text, cursorX, lineY);
         cursorX += segment.width;
       }
       lineY += line.height;
@@ -399,6 +402,9 @@ export async function exportMindHighResPng(
   } = {}
 ): Promise<{ bytes: Uint8Array; width: number; height: number; dpr: number } | null> {
   if (typeof document === 'undefined' || !getActiveMind(sourceDoc)?.nodes) return null;
+  if (document.fonts?.ready) {
+    await document.fonts.ready.catch(() => {});
+  }
 
   const targetDoc = options.rootNodeId
     ? buildBranchSubtreeDoc(sourceDoc, options.rootNodeId)
@@ -572,7 +578,7 @@ export async function exportMindHighResPng(
             textStyle.fontStyle
           );
         ctx.fillStyle = segment.color || textStyle.color;
-        ctx.fillText(segment.text, cursorX, lineY);
+        ctx.fillText(segment.text.includes('\t') ? segment.text.replace(/\t/g, '    ') : segment.text, cursorX, lineY);
         cursorX += segment.width;
       }
       lineY += line.height;

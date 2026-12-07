@@ -24,7 +24,8 @@
         :expected-baseline-px="editingExpectedBaselinePx"
         :node-id="editingSession?.nodeId ?? ''"
         :initial-state="editingDisplayLexicalState" :mode="editingSession?.mode ?? 'append'"
-        :caret-placement="editingSession?.caretPlacement ?? 'end'" @change="onLexicalEditorChange" @commit="commitEditingSession"
+        :caret-placement="editingSession?.caretPlacement ?? 'end'" @change="onLexicalEditorChange"
+        @dom-metrics="onLexicalDomMetrics" @commit="commitEditingSession"
         @cancel="cancelEditingSession"></LexicalNodeEditorOverlay>
       <div
         v-if="isMindAiInteractionLocked"
@@ -1026,8 +1027,10 @@ import {
   type RichTextMarks,
 } from '@/mind/core/richText';
 import {
+  bumpMindFontLayoutEpoch,
   computeNodeTextGeometry,
   getNodeMinimumWidth,
+  subscribeMindFontLayoutEpoch,
   isRichTextFullyEmpty,
   measureNodeVisualLayout,
   resolveNodeContentWidthConstraint,
@@ -1461,12 +1464,20 @@ async function registerMindFontEntry(entry: MindFontCatalogEntry) {
 async function applyMindFontCatalog(payload: MindFontCatalogPayload | null | undefined) {
   const entries = Array.isArray(payload?.fonts) ? payload.fonts : [];
   const nextEntries: Record<string, MindFontCatalogEntry> = {};
+  let registeredAny = false;
   for (const entry of entries) {
     if (!entry?.key) continue;
     nextEntries[entry.key] = entry;
+    const prevState = mindFontRegistrationState.value[entry.key];
     await registerMindFontEntry(entry);
+    if (mindFontRegistrationState.value[entry.key] === 'ready' && prevState !== 'ready') {
+      registeredAny = true;
+    }
   }
   mindFontCatalogEntries.value = nextEntries;
+  if (registeredAny) {
+    bumpMindFontLayoutEpoch();
+  }
 }
 
 async function bootstrapMindFonts() {
@@ -2174,6 +2185,48 @@ const editingBaseFontSizePx = computed(() => {
   if (!session || !node) return 14;
   return Math.max(1, getNodeTextStyle(node, { doc: props.doc, nodeId: session.nodeId }).fontSizePx);
 });
+const editingDomMetrics = ref<null | { nodeId: string; width: number; height: number }>(null);
+let removeFontEpochListener: (() => void) | null = null;
+let fontReloadRelayoutRafId: number | null = null;
+
+function scheduleFontReloadRelayout() {
+  if (!isDocumentActive.value || !props.doc) return;
+  if (fontReloadRelayoutRafId != null) return;
+  fontReloadRelayoutRafId = requestAnimationFrame(() => {
+    fontReloadRelayoutRafId = null;
+    editingTextLayoutCache = new Map();
+    if (!isDocumentActive.value || !props.doc) return;
+    void redrawAllInternal('fonts-loaded', { restoreViewport: false, forceFullEdgeRebuild: true });
+    if (editingSession.value) {
+      scheduleEditingPreviewRelayout();
+    }
+  });
+}
+
+function onLexicalDomMetrics(metrics: { nodeId: string; width: number; height: number }) {
+  const session = editingSession.value;
+  if (!session || session.nodeId !== metrics.nodeId) return;
+  const prev = editingDomMetrics.value;
+  const preview = editingPreview.value?.nodeId === metrics.nodeId ? editingPreview.value : null;
+  if (
+    prev &&
+    prev.nodeId === metrics.nodeId &&
+    Math.abs(prev.height - metrics.height) <= 1 &&
+    Math.abs(prev.width - metrics.width) <= 1
+  ) {
+    return;
+  }
+  editingDomMetrics.value = metrics;
+  // Plan A: only re-sync when DOM actually overflows the predicted text box height/width
+  // (e.g. Windows DirectWrite / custom font advance drift or mixed inline fontSize).
+  if (
+    preview &&
+    (metrics.height > preview.textLineBoxHeight + 1 || metrics.width > preview.measuredTextW + 1)
+  ) {
+    scheduleEditingPreviewRelayout();
+  }
+}
+
 const editingPreview = ref<null | {
   nodeId: string;
   measuredTextW: number;
@@ -6328,10 +6381,19 @@ function getEditingTextBoxRectForNode(
       x2: rect.x1 + activePreview.computedNodeW,
       y2: rect.y1 + activePreview.computedNodeH,
     };
+    const styleContext = { doc: props.doc, nodeId, markerInlineWidth: markerIW };
+    const widthConstraint = resolveNodeContentWidthConstraint(node, editingDraftRichText.value, image, styleContext);
+    const bodyTextWidth = Math.max(1, activePreview.computedNodeW - NODE_TEXT_INSET_X * 2 - markerIW);
+    // Keep image+text editor bounded by widthConstraint.maxWidth instead of blowing up to image.width,
+    // and let auto-wrapped nodes align cleanly with the measured text width.
+    const resolvedEditorWidth =
+      image && bodyTextWidth > widthConstraint.maxWidth
+        ? widthConstraint.maxWidth
+        : bodyTextWidth;
     return {
       x: previewBodyRect.x1 + NODE_TEXT_INSET_X + markerIW,
       y: previewBodyRect.y1 + activePreview.textLineBoxTop,
-      width: Math.max(1, activePreview.computedNodeW - NODE_TEXT_INSET_X * 2 - markerIW),
+      width: Math.max(1, resolvedEditorWidth),
       height: activePreview.textLineBoxHeight,
     };
   }
@@ -6565,28 +6627,33 @@ const editingEditorShellStyle = computed<CSSProperties>(() => {
   if (!session || !node || !screenRect || !worldRect) {
     return { display: 'none' };
   }
-  const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId: session?.nodeId ?? null });
+  const liveStyleNode = { ...node, richText: editingDraftRichText.value };
+  const textStyle = getNodeTextStyle(liveStyleNode, { doc: props.doc, nodeId: session?.nodeId ?? null });
   const scale = Math.max(camera.value.scale, 0.0001);
   // 布局尺寸一律用世界（基准）px，视觉尺寸由 transform: scale 放大。
   // 世界坐标模型：shell 铺满整个节点文本区（不做视口高度钳制），
   // 超长内容的导航由相机平移（caret follow）负责，容器原生滚动被 scroll guard 禁止。
   const layoutWidthPx = Math.max(1, worldRect.width);
   const layoutHeightPx = Math.max(1, worldRect.height);
+  // Preserve numeric non-bold weights (500/600); 700 bold is applied via Lexical `.lexical-text-bold`
+  // so unbolding inside bold-default nodes still renders at 400.
+  const shellFontWeight = textStyle.fontWeight >= 700 ? '400' : String(textStyle.fontWeight);
 
   return {
     position: 'absolute',
     left: `${screenRect.x}px`,
     top: `${screenRect.y}px`,
-    width: `${layoutWidthPx + 2}px`,
+    width: `${layoutWidthPx}px`,
     height: `${layoutHeightPx}px`,
     transform: `scale(${scale})`,
     transformOrigin: '0 0',
     fontFamily: textStyle.fontFamily,
     fontSize: `${textStyle.fontSizePx}px`,
-    fontWeight: '400',
+    fontWeight: shellFontWeight,
     fontStyle: 'normal',
     lineHeight: `${textStyle.lineHeightPx}px`,
     letterSpacing: `${textStyle.letterSpacingPx}px`,
+    tabSize: '4',
     padding: '0',
     margin: '0',
     border: '0',
@@ -6597,7 +6664,8 @@ const editingEditorShellStyle = computed<CSSProperties>(() => {
     background: 'transparent',
     color: textStyle.color,
     whiteSpace: 'pre-wrap',
-    wordBreak: 'break-word',
+    wordBreak: 'break-all',
+    overflowWrap: 'anywhere',
     textAlign: textStyle.textAlign,
     zIndex: '6',
     boxShadow: 'none',
@@ -6612,7 +6680,8 @@ const editingCalibrationStyle = computed(() => {
   const session = editingSession.value;
   const node = getNodeById(session?.nodeId);
   if (!session || !node) return null;
-  const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId: session?.nodeId ?? null });
+  const liveStyleNode = { ...node, richText: editingDraftRichText.value };
+  const textStyle = getNodeTextStyle(liveStyleNode, { doc: props.doc, nodeId: session?.nodeId ?? null });
   return {
     fontFamily: textStyle.fontFamily,
     fontSizePx: textStyle.fontSizePx,
@@ -7097,21 +7166,43 @@ function relayoutEditingPreviewNow() {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const image = getNodeImage(node);
-  const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId: session?.nodeId ?? null });
   const liveRichText = editingDraftRichText.value;
-  const widthConstraint = resolveNodeContentWidthConstraint(node, liveRichText, image);
+  const liveStyleNode = { ...node, richText: liveRichText };
+  const textStyle = getNodeTextStyle(liveStyleNode, { doc: props.doc, nodeId: session?.nodeId ?? null });
+  const markerRow = measureNodeMarkerRow(node);
+  const relayoutMarkerIW = markerRow.inlineWidth;
+  const styleContext = { doc: props.doc, nodeId: session.nodeId, markerInlineWidth: relayoutMarkerIW };
+  const widthConstraint = resolveNodeContentWidthConstraint(liveStyleNode, liveRichText, image, styleContext);
   const measuredLayout = measureNodeTextLayout(ctx, liveRichText, editingTextLayoutCache, {
     maxWidth: widthConstraint.maxWidth,
     baseStyle: textStyle,
     minContentWidth: widthConstraint.minContentWidth,
   });
-  const textGeometry = computeNodeTextGeometry(ctx, measuredLayout, textStyle, image);
-  const markerRow = measureNodeMarkerRow(node);
-  const relayoutMarkerIW = markerRow.inlineWidth;
-  const minNodeWidth = getNodeMinimumWidth(node, liveRichText, image);
+  // Plan A: When live DOM metrics (e.g. Windows DirectWrite / custom fonts / mixed fontSize)
+  // exceed Canvas's predicted text box, expand the editing preview box to hug the DOM text
+  // so text never overflows or early-wraps outside the visible node boundary.
+  const domMetrics = editingDomMetrics.value?.nodeId === session.nodeId ? editingDomMetrics.value : null;
+  const effectiveContentWidth =
+    domMetrics && widthConstraint.preferredContentWidth == null && domMetrics.width > measuredLayout.contentWidth + 1
+      ? Math.min(widthConstraint.maxWidth, Math.ceil(domMetrics.width))
+      : measuredLayout.contentWidth;
+  const effectiveContentHeight =
+    domMetrics && domMetrics.height > measuredLayout.contentHeight + 1
+      ? Math.min(NODE_H_HARD_MAX, Math.ceil(domMetrics.height))
+      : measuredLayout.contentHeight;
+  const effectiveTextLayout =
+    effectiveContentWidth !== measuredLayout.contentWidth || effectiveContentHeight !== measuredLayout.contentHeight
+      ? {
+          ...measuredLayout,
+          contentWidth: effectiveContentWidth,
+          contentHeight: effectiveContentHeight,
+        }
+      : measuredLayout;
+  const textGeometry = computeNodeTextGeometry(ctx, effectiveTextLayout, textStyle, image);
+  const minNodeWidth = getNodeMinimumWidth(liveStyleNode, liveRichText, image, styleContext);
   const previousPreview = editingPreview.value?.nodeId === session.nodeId ? editingPreview.value : null;
   let computedNodeW = clampNodeDimension(
-    Math.max(measuredLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + relayoutMarkerIW,
+    Math.max(effectiveTextLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + relayoutMarkerIW,
     minNodeWidth,
     NODE_W_HARD_MAX
   );
@@ -7124,8 +7215,8 @@ function relayoutEditingPreviewNow() {
 
   editingPreview.value = {
     nodeId: session.nodeId,
-    measuredTextW: measuredLayout.contentWidth,
-    measuredTextH: measuredLayout.contentHeight,
+    measuredTextW: effectiveTextLayout.contentWidth,
+    measuredTextH: effectiveTextLayout.contentHeight,
     computedNodeW,
     computedNodeH,
     lineCount: measuredLayout.lineCount,
@@ -7185,6 +7276,7 @@ function clearEditingPreviewLayout() {
   if (editingLayoutSyncRafId != null) cancelAnimationFrame(editingLayoutSyncRafId);
   editingLayoutSyncRafId = null;
   clearEditingCaretFollow();
+  editingDomMetrics.value = null;
   editingTextLayoutCache = new Map();
   if (!editingPreview.value) return;
   editingPreview.value = null;
@@ -7229,18 +7321,18 @@ function startEditing(
     nextLexicalState,
     Math.max(1, getNodeTextStyle(node, { doc: props.doc, nodeId }).fontSizePx)
   );
+  editingDomMetrics.value = null;
+  editingLayoutMutatedSinceStart = false;
   const currentRect = worldBoxes.value.get(nodeId);
   const editingMarkerIW = measureNodeMarkerRow(node).inlineWidth;
-  const initialTextBoxRect = currentRect
-    ? (() => {
-      const bodyRect = getNodeBodyWorldRect(node, currentRect);
-      return {
-        x: bodyRect.x1 + NODE_TEXT_INSET_X + editingMarkerIW,
-        y: bodyRect.y1 + NODE_TEXT_INSET_Y,
-        width: Math.max(1, bodyRect.x2 - bodyRect.x1 - NODE_TEXT_INSET_X * 2 - editingMarkerIW),
-        height: Math.max(1, bodyRect.y2 - bodyRect.y1 - NODE_TEXT_INSET_Y * 2),
-      };
-    })()
+  const measureCtx = canvasRef.value?.getContext('2d') ?? null;
+  const initialVisualLayout = measureCtx
+    ? measureNodeVisualLayout(measureCtx, { ...node, richText: nextRichText }, editingTextLayoutCache, {
+        doc: props.doc,
+        nodeId,
+        richText: nextRichText,
+        collapseEmptyText: false,
+      })
     : null;
   if (currentRect) ensureNodeVisible(nodeId);
   dumpCanvasTextDiagnostics(nodeId, 'start-editing-before-dom');
@@ -7258,31 +7350,36 @@ function startEditing(
   startLexicalEditingSession(nodeId, displayLexicalState, mode, caretPlacement, shouldFocusEditor, { selectAllText });
   const nodes = getMindNodes();
   const editingSubtreeNodeIds = nodes ? collectSubtreeNodeIds(nodes, nodeId) : [];
-  editingPreview.value = currentRect
-    ? {
+  if (initialVisualLayout) {
+    editingPreview.value = {
+      nodeId,
+      measuredTextW: initialVisualLayout.textLayout.contentWidth,
+      measuredTextH: initialVisualLayout.textLayout.contentHeight,
+      computedNodeW: initialVisualLayout.width,
+      computedNodeH: initialVisualLayout.height,
+      lineCount: initialVisualLayout.textLayout.lineCount,
+      textLineBoxTop: initialVisualLayout.textGeometry.textLineBoxTop,
+      textLineBoxHeight: initialVisualLayout.textGeometry.textLineBoxHeight,
+    };
+  } else if (currentRect) {
+    editingPreview.value = {
       nodeId,
       measuredTextW: Math.max(1, currentRect.x2 - currentRect.x1 - NODE_PADDING_X - editingMarkerIW),
       measuredTextH: Math.max(NODE_LINE_HEIGHT, currentRect.y2 - currentRect.y1 - NODE_TEXT_INSET_Y * 2),
-      computedNodeW: Math.ceil(currentRect.x2 - currentRect.x1),
-      computedNodeH: Math.ceil(currentRect.y2 - currentRect.y1),
+      computedNodeW: currentRect.x2 - currentRect.x1,
+      computedNodeH: currentRect.y2 - currentRect.y1,
       lineCount: 1,
-      textLineBoxTop: initialTextBoxRect
-        ? Math.max(0, initialTextBoxRect.y - getNodeBodyWorldRect(node, currentRect).y1)
-        : NODE_TEXT_INSET_Y,
-      textLineBoxHeight: initialTextBoxRect?.height ?? Math.max(NODE_LINE_HEIGHT, currentRect.y2 - currentRect.y1 - NODE_TEXT_INSET_Y * 2),
-    }
-    : null;
-  // 对于仅含图片无文字的折叠节点，进入编辑时展开文字区域以便输入
-  if (editingPreview.value && currentRect && isRichTextFullyEmpty(nextRichText) && getNodeImage(node)) {
-    const ctx = canvasRef.value?.getContext('2d');
-    if (ctx) {
-      const expandedLayout = measureNodeVisualLayout(ctx, node, editingTextLayoutCache, { doc: props.doc, nodeId });
-      editingPreview.value = {
-        ...editingPreview.value,
-        computedNodeH: Math.ceil(expandedLayout.height),
-        textLineBoxTop: expandedLayout.textGeometry.textLineBoxTop,
-        textLineBoxHeight: expandedLayout.textGeometry.textLineBoxHeight,
-      };
+      textLineBoxTop: NODE_TEXT_INSET_Y,
+      textLineBoxHeight: Math.max(NODE_LINE_HEIGHT, currentRect.y2 - currentRect.y1 - NODE_TEXT_INSET_Y * 2),
+    };
+  } else {
+    editingPreview.value = null;
+  }
+  if (mode === 'replace' && initialVisualLayout && currentRect) {
+    const prevW = currentRect.x2 - currentRect.x1;
+    const prevH = currentRect.y2 - currentRect.y1;
+    if (Math.abs(prevW - initialVisualLayout.width) > 0.5 || Math.abs(prevH - initialVisualLayout.height) > 0.5) {
+      scheduleEditingLayoutSync();
     }
   }
   editingWidthPreview.value = currentRect && nodes
@@ -16256,6 +16353,9 @@ function deactivateDocumentRuntime() {
 
 onMounted(() => {
   logRendererDebugInstructions();
+  removeFontEpochListener = subscribeMindFontLayoutEpoch(() => {
+    scheduleFontReloadRelayout();
+  });
   removeMindFontUpdateListener = window.electronAPI.on('amind:mind-fonts-updated', async (_event: any, payload: MindFontCatalogPayload) => {
     await applyMindFontCatalog(payload);
   });
@@ -16479,6 +16579,10 @@ onBeforeUnmount(() => {
   detachDocumentRuntimeListeners();
   pendingDocumentCloseResolver?.(false);
   pendingDocumentCloseResolver = null;
+  removeFontEpochListener?.();
+  removeFontEpochListener = null;
+  if (fontReloadRelayoutRafId != null) cancelAnimationFrame(fontReloadRelayoutRafId);
+  fontReloadRelayoutRafId = null;
   removeMindFontUpdateListener?.();
   removeMindFontUpdateListener = null;
   clearNodeWidthInteraction('beforeUnmount');

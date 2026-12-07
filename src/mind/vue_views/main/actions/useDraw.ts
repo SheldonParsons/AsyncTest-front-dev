@@ -47,6 +47,7 @@ import type { UniformGridSpatialIndex } from '../grid/spatialIndex';
 import type { ScreenRect } from './useMarquee';
 import {
   getNodeTextStyle,
+  getMindFontLayoutEpoch,
   measureTextVerticalMetrics,
   NODE_DEFAULT_FONT_FAMILY,
   NODE_DEFAULT_FONT_SIZE,
@@ -1081,6 +1082,7 @@ export function useDraw(
   let fpsFrameCount = 0;
   let currentFps = 0;
   const drawTextCache = new Map<string, ReturnType<typeof measureNodeTextLayout>>();
+  let drawTextCacheFontEpoch = getMindFontLayoutEpoch();
   const imageRuntime: ImageRuntime = {
     loadedImages: new Map(),
     pendingSources: new Set(),
@@ -1867,6 +1869,12 @@ export function useDraw(
         drawRoundedRectShape(targetCtx, bodyRect, nodeCornerRadius, 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 0);
       }
 
+      const currentFontEpoch = getMindFontLayoutEpoch();
+      if (currentFontEpoch !== drawTextCacheFontEpoch) {
+        drawTextCacheFontEpoch = currentFontEpoch;
+        drawTextCache.clear();
+        baseCache.dirty = true;
+      }
       const visualLayout = measureNodeVisualLayout(targetCtx, node, drawTextCache, { doc: props.doc, nodeId: id, collapseEmptyText: true });
       const skipNodeText = !!options?.skipText;
       const markerIW = visualLayout.markerInlineWidth;
@@ -1889,6 +1897,13 @@ export function useDraw(
 
       if (!skipNodeText) {
         const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId: id });
+        const needsClip = visualLayout.textGeometry.contentBoxTop + visualLayout.textGeometry.contentBoxHeight > rectHeight(bodyRect) + 1;
+        if (needsClip) {
+          targetCtx.save();
+          targetCtx.beginPath();
+          targetCtx.rect(bodyRect.x1, bodyRect.y1, rectWidth(bodyRect), rectHeight(bodyRect));
+          targetCtx.clip();
+        }
         targetCtx.textBaseline = 'top';
         let lineY = bodyRect.y1 + visualLayout.textGeometry.textGlyphTop;
         const textRegionWidth = rectWidth(bodyRect) - NODE_TEXT_INSET_X * 2 - markerIW;
@@ -1914,7 +1929,8 @@ export function useDraw(
                 textStyle.fontStyle
               );
             targetCtx.fillStyle = segment.color ?? textStyle.color;
-            targetCtx.fillText(segment.text, cursorX, snappedLineY);
+            const drawableText = segment.text.includes('\t') ? segment.text.replace(/\t/g, '    ') : segment.text;
+            targetCtx.fillText(drawableText, cursorX, snappedLineY);
             if (segment.marks?.underline || segment.marks?.strike) {
               const width = segment.width;
               const verticalMetrics = measureTextVerticalMetrics(targetCtx, {
@@ -1960,6 +1976,9 @@ export function useDraw(
           }
           lineY += line.height;
         });
+        if (needsClip) {
+          targetCtx.restore();
+        }
       }
       const hmk = hoveredMarker.value;
       const markerHoverIdx = (hmk && hmk.nodeId === id) ? hmk.index : -1;

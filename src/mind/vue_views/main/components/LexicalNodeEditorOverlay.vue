@@ -40,6 +40,7 @@ const emit = defineEmits<{
   change: [state: SerializedLexicalEditorState];
   commit: [];
   cancel: [];
+  domMetrics: [metrics: { nodeId: string; width: number; height: number }];
 }>();
 
 const editorShellRef = ref<HTMLDivElement | null>(null);
@@ -101,24 +102,43 @@ function findFirstTextNode(root: Node): Text | null {
  * 若探针与活体布局一致，残差为 0；只在出现滚动、边框、亚像素累积等
  * 预测模型覆盖不到的情况时产生非零修正。一步收敛（测量值已包含当前修正量）。
  */
+function emitLiveDomMetrics() {
+  const root = editorRootRef.value;
+  if (!props.visible || !root || !props.nodeId) return;
+  const height = Math.ceil(Math.max(root.scrollHeight, root.offsetHeight));
+  const width = Math.ceil(Math.max(root.scrollWidth, root.offsetWidth));
+  if (height > 0 && width > 0) {
+    emit('domMetrics', { nodeId: props.nodeId, width, height });
+  }
+}
+
 function measureLiveBaselineCorrection() {
   const shell = editorShellRef.value;
   const root = editorRootRef.value;
   const style = props.calibrationStyle;
   if (!props.visible || !shell || !root || !style) return;
+  emitLiveDomMetrics();
   const textNode = findFirstTextNode(root);
   if (!textNode) return;
+  const firstChar = textNode.textContent?.[0] ?? '';
+  // Probe uses Latin 'H' at base fontSize. Only apply live correction when the first glyph is
+  // ASCII Latin/digit at the exact base fontSize — comparing Latin 'H' against CJK, Emoji
+  // (or surrogate pairs), or mixed-size spans injects 1-7px vertical jitter.
+  if (!/^[A-Za-z0-9]$/.test(firstChar)) return;
+  const parentEl = textNode.parentElement;
+  if (parentEl && typeof window !== 'undefined') {
+    const computedSize = Number.parseFloat(window.getComputedStyle(parentEl).fontSize || '');
+    if (Number.isFinite(computedSize) && Math.abs(computedSize - style.fontSizePx) > 0.5) return;
+  }
   const range = document.createRange();
   range.setStart(textNode, 0);
-  range.setEnd(textNode, Math.min(1, textNode.length));
+  range.setEnd(textNode, 1);
   const rangeRect = range.getBoundingClientRect();
   if (!Number.isFinite(rangeRect.top) || (rangeRect.width === 0 && rangeRect.height === 0)) return;
   const shellRect = shell.getBoundingClientRect();
   if (!Number.isFinite(shellRect.top)) return;
   const scale = resolveShellScale();
   const probe = getDomTextBaselineMetrics(style);
-  // 同一字体样式下「Range rect 顶 → 基线」为常量，用探针值换算活体基线。
-  // ClientRect 是缩放后的视觉坐标，除回 scale 转成布局坐标；scrollTop 本身是布局坐标。
   const rangeTopToBaseline = probe.baselineOffsetPx - probe.firstGlyphRangeTopPx;
   const actualBaselinePx = (rangeRect.top - shellRect.top) / scale + shell.scrollTop + rangeTopToBaseline;
   const delta = props.expectedBaselinePx - actualBaselinePx;
@@ -267,6 +287,7 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
   word-break: break-all;
   line-break: anywhere;
+  tab-size: 4;
   hyphens: none;
   color: inherit;
   font-family: inherit;
@@ -302,6 +323,7 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
   word-break: break-all;
   line-break: anywhere;
+  tab-size: 4;
   hyphens: none;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
@@ -315,9 +337,14 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
   word-break: break-all;
   line-break: anywhere;
+  tab-size: 4;
   hyphens: none;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
+}
+
+.lexical-editor-root :deep(span[style*="font-size"]) {
+  line-height: 1.3;
 }
 
 .lexical-editor-root :deep(.lexical-text-bold) {

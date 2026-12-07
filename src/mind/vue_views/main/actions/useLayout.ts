@@ -9,7 +9,7 @@ import {
 } from './useDocUtils';
 import { collectSubtreeNodeIds } from '@/mind/core/commands/subtreeSnapshot';
 import { doSummaryRangesOverlap, getNodeSummaries, getRegularChildIds, getNodeSummaryLaneMap } from '@/mind/core/summaryMeta';
-import { measureNodeVisualLayout, type NodeTextLayout } from '../textLayout';
+import { getMindFontLayoutEpoch, measureNodeVisualLayout, type NodeTextLayout } from '../textLayout';
 import { getMindNodeRole } from '../nodeStyles';
 import { resolveMindDocumentColorSchemeKey } from '../colorSchemes';
 import { getCollapsedNodeRightExtensionPx } from '../collapseTags';
@@ -79,8 +79,10 @@ export function useLayout(
     let lastLayoutChangedNodeIds: string[] = [];
     let currentLayoutChangedNodeIds = new Set<string>();
     const nodeGapById = new Map<string, { hGap: number; vGap: number }>();
+    let lastMeasureFontEpoch = getMindFontLayoutEpoch();
     type CachedNodeMeasure = {
         nodeId: string | null;
+        fontEpoch: number;
         role: string;
         colorSchemeKey: string;
         richTextRef: unknown;
@@ -130,6 +132,13 @@ export function useLayout(
             if (perfMetrics) perfMetrics.measureNodeMs += performance.now() - startedAt;
             return result;
         }
+        const currentFontEpoch = getMindFontLayoutEpoch();
+        if (currentFontEpoch !== lastMeasureFontEpoch) {
+            lastMeasureFontEpoch = currentFontEpoch;
+            measureCache.clear();
+            nodeMeasureCache = new WeakMap<object, CachedNodeMeasure>();
+            subtreeHeightCache.clear();
+        }
         if (node && typeof node === 'object') {
             const rawText =
                 typeof node.text === 'string'
@@ -150,6 +159,7 @@ export function useLayout(
                 trustExistingNodeMeasureCache &&
                 cached &&
                 cached.nodeId === (nodeId ?? null) &&
+                cached.fontEpoch === currentFontEpoch &&
                 cached.role === role &&
                 cached.colorSchemeKey === colorSchemeKey
             ) {
@@ -162,6 +172,7 @@ export function useLayout(
             if (
                 cached &&
                 cached.nodeId === (nodeId ?? null) &&
+                cached.fontEpoch === currentFontEpoch &&
                 cached.role === role &&
                 cached.colorSchemeKey === colorSchemeKey &&
                 cached.richTextRef === node.richText &&
@@ -189,6 +200,7 @@ export function useLayout(
             };
             nodeMeasureCache.set(node, {
                 nodeId: nodeId ?? null,
+                fontEpoch: currentFontEpoch,
                 role,
                 colorSchemeKey,
                 richTextRef: node.richText,

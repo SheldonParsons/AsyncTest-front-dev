@@ -41,7 +41,7 @@ function parseStyleString(style: string | undefined): Partial<RichTextMarks> {
   const isBold =
     fontWeightValue === 'bold' ||
     fontWeightValue === 'bolder' ||
-    (Number.isFinite(parsedFontWeight) && parsedFontWeight >= 600);
+    (Number.isFinite(parsedFontWeight) && parsedFontWeight >= 700);
   const fontStyleValue = entries['font-style']?.toLowerCase();
   return {
     color: entries.color,
@@ -256,18 +256,29 @@ export function lexicalStateFromRichText(richText: RichTextDocument): Serialized
       direction: 'ltr',
       format: '',
       indent: 0,
-      children: normalized.blocks.map((block) => ({
-        type: 'paragraph',
-        version: 1,
-        format: block.align,
-        direction: 'ltr',
-        indent: 0,
-        textFormat: 0,
-        textStyle: '',
-        children: shouldSerializeAsEmptyParagraph(block)
-          ? []
-          : block.inlines.flatMap((inline) => inlineToLexicalChildren(inline)),
-      })),
+      children: normalized.blocks.map((block) => {
+        const isEmptyBlock = shouldSerializeAsEmptyParagraph(block);
+        let defaultTextFormat = 0;
+        if (block.inlines.length === 1 && String(block.inlines[0]?.text ?? '') === '') {
+          const marks = block.inlines[0]?.marks;
+          if (marks?.bold) defaultTextFormat |= TEXT_FORMAT.bold;
+          if (marks?.italic) defaultTextFormat |= TEXT_FORMAT.italic;
+          if (marks?.strike) defaultTextFormat |= TEXT_FORMAT.strikethrough;
+          if (marks?.underline) defaultTextFormat |= TEXT_FORMAT.underline;
+        }
+        return {
+          type: 'paragraph',
+          version: 1,
+          format: block.align,
+          direction: 'ltr',
+          indent: 0,
+          textFormat: defaultTextFormat,
+          textStyle: '',
+          children: isEmptyBlock
+            ? []
+            : block.inlines.flatMap((inline) => inlineToLexicalChildren(inline)),
+        };
+      }),
     },
   };
 }
@@ -311,7 +322,12 @@ export function convertLexicalStateRelativeEmToPx(
   const visit = (node: SerializedLexicalNode) => {
     if (typeof node.style === 'string' && node.style) {
       node.style = updateStyleStringFontSize(node.style, (size, unit) => {
-        if (unit === 'em') return { size: Math.max(1, size * baseFontSizePx), unit: 'px' };
+        if (unit === 'em') {
+          const rawPx = Math.max(1, size * baseFontSizePx);
+          const nearestInt = Math.round(rawPx);
+          const snappedPx = Math.abs(rawPx - nearestInt) <= 0.02 ? nearestInt : Number(rawPx.toFixed(2));
+          return { size: snappedPx, unit: 'px' };
+        }
         return { size, unit: 'px' };
       });
     }
