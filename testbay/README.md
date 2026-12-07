@@ -43,15 +43,16 @@ testbay/
 3. `electron/main.js` — 两行 import/init
 4. `electron/preload.js` — 暴露 `electronAPI.testbay`
 
-## 当前进度（批 B 已交付）
+## 当前进度（批 C1 已交付）
 
 | 批次 | 内容 | 状态 |
 |---|---|---|
 | A | 地基与接线、`env_check` / `device_list` / `sdk_dir` | 已完成 |
 | B | 设备启停 `device_start/stop`、`show_emulator`、就绪等待、归属记录、阶段推送 | 已完成 |
-| C | APK、文件、SDK 安装 | 待做 |
+| C1 | `apk_inspect` / `apk_install` / `app_launch` / `file_push` / `file_pull` | 已完成 |
+| C2 | SDK 安装 `sdk_plan` / `sdk_install` / `ime_install`（下载/校验/进度/取消） | 待做 |
 | D | 工具区（控件树/点击/滑动/输入/截图/logcat） | 待做 |
-| E | 六步引导、交付文档定稿、打包验收 | 待做 |
+| E | 六步引导、SettingsPanel、交付文档定稿、打包验收 | 待做 |
 
 启动类长任务会通过 `testbay:stage` 通道把阶段推给渲染进程（`launching → booting → bootanim → package → unlock → ui → ready`），UI 的进度文案直接用这个序列。
 

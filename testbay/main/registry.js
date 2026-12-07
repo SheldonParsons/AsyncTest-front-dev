@@ -14,8 +14,11 @@
 
 import { loadConfig } from './core/config.js';
 import { toErrorPayload } from './core/errors.js';
+import { apkInstall, apkInspect } from './tools/apk.js';
+import { appLaunch } from './tools/app.js';
 import { deviceList, deviceStart, deviceStop, showEmulator } from './tools/device.js';
 import { envCheck } from './tools/env.js';
+import { filePull, filePush } from './tools/file.js';
 import { sdkDir } from './tools/sdk.js';
 
 /**
@@ -112,13 +115,100 @@ register({
   },
 });
 
+register({
+  name: 'cwz_apk_inspect',
+  description: '读取 APK 包名、版本、ABI、minSdk、启动 Activity',
+  inputSchema: {
+    type: 'object',
+    properties: { apk: { type: 'string', description: 'APK 绝对路径' } },
+    required: ['apk'],
+    additionalProperties: false,
+  },
+  handler: async (args) => apkInspect(loadConfig(), args?.apk),
+});
+
+register({
+  name: 'cwz_apk_install',
+  description: '预检后安装 APK（minSdk/ABI 不匹配只告警，不拦安装）',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      apk: { type: 'string', description: 'APK 绝对路径' },
+      replace: { type: 'boolean', description: '覆盖安装' },
+      serial: { type: 'string', description: '设备序列号' },
+    },
+    required: ['apk'],
+    additionalProperties: false,
+  },
+  handler: async (args) => apkInstall(loadConfig(), {
+    apk: args?.apk,
+    replace: Boolean(args?.replace),
+    serial: args?.serial ?? null,
+  }),
+});
+
+register({
+  name: 'cwz_app_launch',
+  description: '启动应用；activity 省略时按 LAUNCHER intent 拉起',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      package: { type: 'string', description: '应用包名' },
+      activity: { type: 'string', description: 'Activity 全名，可省略' },
+      serial: { type: 'string', description: '设备序列号' },
+    },
+    required: ['package'],
+    additionalProperties: false,
+  },
+  handler: async (args) => appLaunch(loadConfig(), {
+    package: args?.package,
+    activity: args?.activity ?? null,
+    serial: args?.serial ?? null,
+  }),
+});
+
+register({
+  name: 'cwz_file_push',
+  description: '本地文件上传到设备，返回本地/远程路径与字节数',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      local: { type: 'string', description: '本地文件绝对路径' },
+      remote: { type: 'string', description: '设备目标路径' },
+      serial: { type: 'string', description: '设备序列号' },
+    },
+    required: ['local', 'remote'],
+    additionalProperties: false,
+  },
+  handler: async (args) => filePush(loadConfig(), {
+    local: args?.local,
+    remote: args?.remote,
+    serial: args?.serial ?? null,
+  }),
+});
+
+register({
+  name: 'cwz_file_pull',
+  description: '从设备下载文件到本地，返回本地/远程路径与字节数',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      remote: { type: 'string', description: '设备文件路径' },
+      local: { type: 'string', description: '本地保存路径' },
+      serial: { type: 'string', description: '设备序列号' },
+    },
+    required: ['remote', 'local'],
+    additionalProperties: false,
+  },
+  handler: async (args) => filePull(loadConfig(), {
+    remote: args?.remote,
+    local: args?.local,
+    serial: args?.serial ?? null,
+  }),
+});
+
 /** 尚未接入的工具 → 所属批次 */
 export const PENDING_TOOLS = {
-  cwz_apk_inspect: 'C',
-  cwz_apk_install: 'C',
-  cwz_app_launch: 'C',
-  cwz_file_push: 'C',
-  cwz_file_pull: 'C',
   cwz_sdk_plan: 'C',
   cwz_sdk_install: 'C',
   cwz_ime_install: 'C',

@@ -1,7 +1,7 @@
 # 掌测舱 JS 化迁移 · 实施计划
 
-> 状态：**批 A、批 B 已实施（2026-12-07）**，D1~D4 按建议拍板；批 C~E 待做
-> 基线：Gitee 暂存仓 `main` @ `1c3ae3e`（批 A 已提交）
+> 状态：**批 A、批 B 已实施，批 C1 已实施（2026-12-07）**，D1~D4 按建议拍板；批 C2、D、E 待做
+> 基线：Gitee 暂存仓 `main` @ `e9f3e9a`（批 B 已提交）
 > 目标：把掌测舱从「独立 Python 子进程服务」改造为「AsyncTest Electron 主进程内的 JS 模块」
 > 本文只管工程批次、迁移映射、文件改动与交付清单。UI 视觉以《掌测舱接入AsyncTest-界面设计方案》+ 视觉稿 v2 为准。
 
@@ -360,11 +360,18 @@ testbay/
 
 自测：`node --test` **31 项全绿**（新增 8 项设备用例，含幂等、阶段顺序、归属记录、三种 stop 短路、就绪超时）；`vue-tsc` 213 条历史报错持平、testbay 相关 0；`vite build` 通过。**真机启停需智爷手验**（本机无 SDK/AVD，只能验证报错链路）。
 
-### 批 C · 应用与文件
+### 批 C · 应用与文件 · ✅ C1 已实施，C2 待做
 
 - `apk_inspect` / `apk_install` / `app_launch` / `file_push` / `file_pull` / `sdk_dir`
 - SDK 安装能力 `sdk_plan` / `sdk_install` / `ime_install`（含下载/校验/进度/取消）
 - **验收**：选 APK 能解析并安装；push/pull 走系统对话框；设置 SDK 目录后环境项刷新；装组件时进度实时可见且可取消
+
+**实施记录（2026-12-07）**：按体量拆成两段实施，C1 先交付。
+
+- **C1 已完成**：`tools/apk.js`（aapt badging 解析 + aapt2 回退 + minSdk/ABI 预检，解析失败降级为 warning 继续装）、`tools/app.js`（`am start -W -n` 与 `monkey -c LAUNCHER` 两条路径）、`tools/file.js`（远程路径防 `-` 注入、pull 自动建父目录）。UI 的「应用」「文件」两个 Tab 从 `E_TOOL_PENDING` 变为可用，无需改前端。
+- **C2 待做**：`sdk_plan` / `sdk_install` / `ime_install` 涉及 697 行 Python（Google repository XML 解析、zip 下载、SHA 校验、cmdline-tools 自举、sdkmanager 流式进度、取消令牌、安装队列持久化、ADBKeyboard 安装）。UI 入口在批 E 的 SettingsPanel，后端先行不产生可见收益，单独一批做更稳妥。
+
+自测：`node --test` **45 项全绿**（新增 14 项：badging 解析、component 拼装、minSdk 拦截、ABI 告警、解析降级、monkey/am 两路径、push/pull 校验与成功路径）。
 
 ### 批 D · 工具区
 
