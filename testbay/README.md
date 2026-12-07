@@ -43,7 +43,7 @@ testbay/
 3. `electron/main.js` — 两行 import/init
 4. `electron/preload.js` — 暴露 `electronAPI.testbay`
 
-## 当前进度（批 C2a + 启动窗口形态修正/截图已交付）
+## 当前进度（批 D-2 设备交互已交付）
 
 | 批次 | 内容 | 状态 |
 |---|---|---|
@@ -53,8 +53,10 @@ testbay/
 | C2a | `sdk_plan`（缺哪些包）+ `sdk_queue`（队列/许可/取消）+ 安装状态机骨架 | 已完成 |
 | C2b | `sdk_install` / `ime_install`：cmdline-tools 自举、下载校验、解压、sdkmanager 流式进度 | 待做 |
 | D-1 | 设备启动窗口形态修正（带窗口、无控制台黑框）+ `screen` 截图 | 已完成 |
-| D-2 | 工具区（控件树/点击/滑动/输入/按键/logcat） | 待做 |
+| D-2 | `ui_dump` / `tap` / `swipe` / `input_text` / `keyevent` / `logcat` | 已完成 |
 | E | 六步引导、SettingsPanel、交付文档定稿、打包验收 | 待做 |
+
+**已接入 20 / 25 个工具**，剩下 5 个全在 C2b（`sdk_install`、`ime_install`）和 E（`onboarding_*`）。
 
 **启动只多一个手机窗口**：`cwz_device_start` 默认带原生窗口，点一次「启动」只多出一个模拟器界面，不切 Tab、不自动抓图、没有多余按钮。
 
@@ -71,6 +73,22 @@ C2b 的执行动作由 `tools/sdk-install.js` 的 runner 承担，当前默认 r
 启动类长任务会通过 `testbay:stage` 通道把阶段推给渲染进程（`launching → booting → bootanim → package → unlock → ui → ready`），UI 的进度文案直接用这个序列。
 
 未接入的工具调用会返回 `E_TOOL_PENDING` 并标注所属批次，不会静默失败。
+
+## 设备交互（批 D-2）
+
+「完全通过界面控制」靠这两块拼起来：
+
+- **看得见**：`cwz_screen` 抓图，界面里直接渲染 `dataUrl`
+- **点得动**：在截图上点一下 = 点设备同一位置。换算要过三道：截图在界面里被缩放 → `object-fit: contain` 的居中留白 → 图片像素与实际设备分辨率的比例。算错任何一步点击都会偏
+
+工具层面六个：`ui_dump`（控件树，可按 text / resource-id / content-desc 包含匹配）、`tap`（坐标或选择器）、`swipe`、`input_text`、`keyevent`、`logcat`。
+
+几条刻意的设计：
+
+- **`tap` 不做「随便点第一个」**：选择器命中多个不同 bounds 时报 `E_UI_AMBIGUOUS` 并带上候选列表。点错位置的代价比报错大
+- **中文输入必须走 ADBKeyboard**：Android 的 `input text` 只吃 ASCII 子集，中文会被静默吞掉。检测到非 ASCII 或文本含 `%s` 字面量就切 ADBKeyboard 广播，用完恢复原输入法；ADBKeyboard 没装则报 `E_ENV_MISSING` 并提示先装
+- **空格写成 `%s`**：`input text` 遇到空格只输入第一个词，这是 adb 的老坑
+- **控件树自己解析**：`uiautomator dump` 的输出只有 `<hierarchy>` / `<node>` 两种标签，为它引一个通用 XML 解析器不划算。手写扫描器会跟踪引号状态，不会被属性值里的 `>` 骗到提前截断
 
 ## 测试
 

@@ -13,6 +13,7 @@ export {
   FolderOpen,
   ImageOff,
   LoaderCircle,
+  MousePointerClick,
   Play,
   Plus,
   RefreshCw,

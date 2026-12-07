@@ -1,6 +1,6 @@
 # 掌测舱 JS 化迁移 · 实施计划
 
-> 状态：**批 A、批 B、批 C1、批 C2a、批 D-1（启动窗口形态修正 + 截图）已实施（2026-12-07）**，D1~D4 按建议拍板；批 C2b、D-2、E 待做
+> 状态：**批 A、批 B、批 C1、批 C2a、批 D-1（启动窗口形态修正 + 截图）、批 D-2（设备交互）已实施（2026-12-07）**，D1~D4 按建议拍板；批 C2b、E 待做
 > 基线：Gitee 暂存仓 `main` @ `2cd2a33`（批 C1 已提交；C2a 与 D-1 在本机工作区待提交）
 > 目标：把掌测舱从「独立 Python 子进程服务」改造为「AsyncTest Electron 主进程内的 JS 模块」
 > 本文只管工程批次、迁移映射、文件改动与交付清单。UI 视觉以《掌测舱接入AsyncTest-界面设计方案》+ 视觉稿 v2 为准。
@@ -375,7 +375,7 @@ testbay/
 
 自测：C1 `node --test` 45 项全绿；C2a 追加 43 项（计划映射、队列往返/损坏/续跑、状态机全分支）后 **88 项全绿**。
 
-### 批 D · 工具区 · 🚧 D-1 已实施（启动窗口形态修正 + 截图），D-2 待做
+### 批 D · 工具区 · ✅ D-1（启动窗口形态修正 + 截图）、D-2（设备交互）已实施
 
 - `ui_dump` / `tap` / `swipe` / `input_text` / `keyevent` / `screen` / `logcat`
 - PNG 比较用 `pngjs`；XML 解析用 `fast-xml-parser`
@@ -390,7 +390,13 @@ testbay/
   - `-no-window`（`headless: true`）保留给自动化跑批，UI 不再使用。
   - `cwz_show_emulator` 保留（外部 MCP 客户端在 headless 启动后可按需补窗口），`headless: false` + 幂等等就绪。
   - 新增 `tools/screen.js` 实现 `cwz_screen`：`adb exec-out screencap -p` 抓图 + 自读 IHDR 拿尺寸 + 落盘 + 返回 `dataUrl` 供界面直接渲染。截图能力独立于启动流程，用户点「文件」标签页或 `Ctrl+S` 才触发。
-- **D-2 待做**：`ui_dump` / `tap` / `swipe` / `input_text` / `keyevent` / `logcat`。其中 `screen` 的像素比较（`compare`）依赖 PNG 解码，本仓暂无 `pngjs`，需要时再引。
+- **D-2 已完成**：新增 `tools/ui.js`，六个工具全部接入（已接入工具数 14 → 20）。
+  - `ui_dump`：读控件树，支持 `text` / `id` / `desc` 包含匹配与 `query` 跨字段匹配，同时返回屏幕尺寸与旋转角。`uiautomator dump` 遇到 `null root node` 重试一次（界面切换瞬间的已知抖动），其它失败直接抛 `E_DEVICE_NOT_READY`。
+  - `tap`：坐标模式与选择器模式二选一，混用直接报错。选择器命中多个不同 bounds 时报 `E_UI_AMBIGUOUS` 并附候选列表，**不盲点第一个**。
+  - `swipe` / `input_text` / `keyevent` / `logcat`：对齐 Python 语义。`input_text` 检测到非 ASCII 或 `%s` 字面量就切 ADBKeyboard 广播（`input text` 只吃 ASCII 子集，中文会被静默吞掉），用完恢复原输入法；纯 ASCII 走 `input text` 且空格转成 `%s`。
+  - **XML 解析不引 `fast-xml-parser`**：`uiautomator dump` 只有 `<hierarchy>` / `<node>` 两种标签，手写扫描器跟踪引号状态，避免被属性值里合法的 `>` 提前截断，同时省一个依赖。`screen` 的 `compare` 像素比较仍缺 PNG 解码，留到需要时再引 `pngjs`。
+  - **UI 打通「点画面即点设备」**：`ScreenPreview` 加点击交互，坐标换算过三道 —— 界面缩放、`object-fit: contain` 的居中留白、图片像素与设备分辨率的比例。点击后自动重抓一帧（等 320ms 让界面动画走完）。
+  - 自测：新增 29 项单测（XML 扫描含 `>` / 实体 / 前缀同名标签、bounds、坐标解析、shell 引号、以及六个工具的端到端分支），全量 **122 项全绿**；vue-tsc 掌测舱源码 0 报错（总数 213 持平）；vite build 通过。
 - 实测：启动 70.9 秒，阶段推进 `launching→booting→bootanim→package→unlock→ui→ready` 全通；截图 1080×2340 / 492 KB；停止归属判定命中 `owned: true`（`emulator.exe` 会留驻，`pidAlive` 可靠）；`headless: false` 时 `qemu-system-x86_64.exe` 持有唯一可见窗口，`conhost` 的 `MainWindowHandle` 为 0。
 
 ### 批 E · MCP、引导与交付

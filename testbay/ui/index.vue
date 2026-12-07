@@ -72,6 +72,7 @@
             :screen-error="screenError"
             :call="call"
             @capture="captureScreen"
+            @log="appendLog"
           />
           <ToolPanel v-if="activeTab === 'tool'" :devices="onlineDevices" :call="call" />
           <McpPanel v-if="activeTab === 'mcp'" />

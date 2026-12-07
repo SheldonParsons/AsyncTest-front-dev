@@ -46,7 +46,7 @@
             <button class="tp-btn tp-btn-ghost" type="button" :disabled="busy || !hasDevice" @click="tapCoordinate">坐标点击</button>
           </div>
           <div class="tp-row">
-            <input v-model="tapText" type="text" placeholder="text 精准匹配" />
+            <input v-model="tapText" type="text" placeholder="text 匹配（包含，忽略大小写）" />
             <button class="tp-btn tp-btn-ghost" type="button" :disabled="busy || !hasDevice || !tapText" @click="tapBy('text')">按 text</button>
           </div>
           <div class="tp-row">

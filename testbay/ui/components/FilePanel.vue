@@ -6,7 +6,9 @@
       :result="screenResult"
       :loading="screenLoading"
       :error="screenError"
+      :call="call"
       @capture="(args) => emit('capture', args)"
+      @log="(name, reply) => emit('log', name, reply)"
     />
 
     <div class="fp-grid">
@@ -85,7 +87,10 @@ const props = defineProps<{
   screenError: string;
   call: CallFn;
 }>();
-const emit = defineEmits<{ capture: [args: { serial?: string; compare?: string }] }>();
+const emit = defineEmits<{
+  capture: [args: { serial?: string; compare?: string }];
+  log: [name: string, reply: CallResult];
+}>();
 
 const localPush = ref('');
 const remotePush = ref('');

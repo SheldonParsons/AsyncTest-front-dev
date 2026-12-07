@@ -10,8 +10,8 @@
  *   批 C1：apk_inspect / apk_install / app_launch / file_push / file_pull
  *   批 C2a：sdk_plan / sdk_queue（队列骨架，下载与安装动作在 C2b）
  *   批 C2b：sdk_install / ime_install
- *   批 D-1：screen（静默启动配套，画面在掌测舱内查看）
- *   批 D-2：ui_* / tap / swipe / input_text / keyevent / logcat
+ *   批 D-1：screen（画面在掌测舱内查看）
+ *   批 D-2：ui_dump / tap / swipe / input_text / keyevent / logcat
  *   批 E：onboarding_*
  */
 
@@ -26,6 +26,7 @@ import { filePull, filePush } from './tools/file.js';
 import { captureScreen } from './tools/screen.js';
 import { sdkDir } from './tools/sdk.js';
 import { sdkPlan } from './tools/sdk-plan.js';
+import { inputText, keyevent, logcat, swipe, tap, uiDump } from './tools/ui.js';
 
 /**
  * @typedef {{name: string, description: string, inputSchema: object, handler: (args: any, hooks?: {onStage?: (stage: string) => void, signal?: AbortSignal}) => Promise<any>}} ToolDef
@@ -135,6 +136,135 @@ register({
   handler: async (args) => captureScreen(loadConfig(), {
     serial: args?.serial ?? null,
     out: args?.out ?? null,
+  }),
+});
+
+register({
+  name: 'cwz_ui_dump',
+  description: '读取当前界面控件树（可按 text / resource-id / content-desc 包含匹配筛选）',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      serial: { type: 'string', description: '设备序列号，省略用配置默认或唯一在线设备' },
+      text: { type: 'string', description: '按控件文本筛选（包含匹配，忽略大小写）' },
+      id: { type: 'string', description: '按 resource-id 筛选（包含匹配）' },
+      desc: { type: 'string', description: '按 content-desc 筛选（包含匹配）' },
+      query: { type: 'string', description: '在 text / resource-id / content-desc 里任一命中即可' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args) => uiDump(loadConfig(), {
+    serial: args?.serial ?? null,
+    text: args?.text ?? '',
+    id: args?.id ?? args?.node_id ?? '',
+    desc: args?.desc ?? '',
+    query: args?.query ?? '',
+  }),
+});
+
+register({
+  name: 'cwz_tap',
+  description: '点击：给 x/y 坐标，或给 text / id / desc 之一按控件点击；两者不能混用',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      serial: { type: 'string', description: '设备序列号' },
+      x: { type: 'integer', description: '设备像素 x 坐标' },
+      y: { type: 'integer', description: '设备像素 y 坐标' },
+      text: { type: 'string', description: '控件文本（包含匹配）' },
+      id: { type: 'string', description: '控件 resource-id（包含匹配）' },
+      desc: { type: 'string', description: '控件 content-desc（包含匹配）' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args) => tap(loadConfig(), {
+    serial: args?.serial ?? null,
+    x: args?.x ?? null,
+    y: args?.y ?? null,
+    text: args?.text ?? '',
+    id: args?.id ?? args?.node_id ?? '',
+    desc: args?.desc ?? '',
+  }),
+});
+
+register({
+  name: 'cwz_swipe',
+  description: '滑动：起点到终点，可指定时长（毫秒）',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      serial: { type: 'string', description: '设备序列号' },
+      from: { type: 'string', description: '起点坐标，格式 "x,y"' },
+      to: { type: 'string', description: '终点坐标，格式 "x,y"' },
+      duration: { type: 'integer', description: '滑动时长毫秒，默认 300' },
+    },
+    required: ['from', 'to'],
+    additionalProperties: false,
+  },
+  handler: async (args) => swipe(loadConfig(), {
+    serial: args?.serial ?? null,
+    from: args?.from,
+    to: args?.to,
+    duration: args?.duration ?? 300,
+  }),
+});
+
+register({
+  name: 'cwz_input_text',
+  description: '输入文本；中文等非 ASCII 自动走 ADBKeyboard（需已安装），纯英文走 input text',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      serial: { type: 'string', description: '设备序列号' },
+      text: { type: 'string', description: '要输入的文本' },
+      submit: { type: 'boolean', description: '输入后按回车，默认 false' },
+    },
+    required: ['text'],
+    additionalProperties: false,
+  },
+  handler: async (args) => inputText(loadConfig(), {
+    serial: args?.serial ?? null,
+    text: args?.text,
+    submit: Boolean(args?.submit),
+  }),
+});
+
+register({
+  name: 'cwz_keyevent',
+  description: '发送按键：back / home / enter / menu / power / volume-up 等，或直接传 keycode 数字',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      serial: { type: 'string', description: '设备序列号' },
+      key: { type: 'string', description: '按键名称或 keycode 数字' },
+    },
+    required: ['key'],
+    additionalProperties: false,
+  },
+  handler: async (args) => keyevent(loadConfig(), {
+    serial: args?.serial ?? null,
+    key: args?.key,
+  }),
+});
+
+register({
+  name: 'cwz_logcat',
+  description: '读取设备日志最近若干行，可按 tag 过滤或先清空',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      serial: { type: 'string', description: '设备序列号' },
+      lines: { type: 'integer', description: '读取行数，默认 200' },
+      filter: { type: 'string', description: 'tag 过滤（等价 logcat -s <tag>）' },
+      clear: { type: 'boolean', description: '读取前先清空缓冲区' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args) => logcat(loadConfig(), {
+    serial: args?.serial ?? null,
+    lines: args?.lines ?? 200,
+    filter: args?.filter ?? args?.filter_tag ?? null,
+    clear: Boolean(args?.clear),
   }),
 });
 
@@ -272,12 +402,6 @@ register({
 export const PENDING_TOOLS = {
   cwz_sdk_install: 'C2',
   cwz_ime_install: 'C2',
-  cwz_ui_dump: 'D',
-  cwz_tap: 'D',
-  cwz_swipe: 'D',
-  cwz_input_text: 'D',
-  cwz_keyevent: 'D',
-  cwz_logcat: 'D',
   cwz_onboarding_state: 'E',
   cwz_onboarding_mark: 'E',
   cwz_onboarding_reset: 'E',
