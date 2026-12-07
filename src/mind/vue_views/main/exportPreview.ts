@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import { getNodeSecrecy } from '@/mind/core/nodeContent';
 import { getInlineFont } from '@/mind/core/richText';
 import { ensureMindRoots, getActiveMind, toPlainDoc } from './actions/useDocUtils';
 import { useEdges } from './actions/useEdges';
@@ -13,6 +14,7 @@ import {
   NODE_MARKER_STEP_PX,
 } from './nodeMarkers';
 import { getMindNodeDefaultVisualStyle } from './nodeStyles';
+import { drawRootSecrecyBadge, getRootSecrecyBadgeWorldRect } from './rootSecrecyBadge';
 import {
   getNodeTextStyle,
   measureNodeVisualLayout,
@@ -183,15 +185,29 @@ export async function exportMindPreviewPng(doc: any) {
   if (!layoutLocal.size) return null;
 
   const worldBoxes = buildWorldBoxesForPreview(layoutLocal);
-  const activeNodes = getActiveMind(doc)?.nodes ?? {};
+  const activeMind = getActiveMind(doc);
+  const activeNodes = activeMind?.nodes ?? {};
+  const rootNodeIds = new Set<string>(
+    (activeMind?.roots ?? [])
+      .map((root: any) => root?.rootId)
+      .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+  );
   const { parentEdgeGeoms, rebuildEdgeCache } = useEdges();
   rebuildEdgeCache(doc, worldBoxes);
   const markerBBoxes = Array.from(worldBoxes.entries())
     .map(([nodeId, rect]) => getNodeMarkerRowWorldRect(activeNodes[nodeId], rect))
     .filter((rect): rect is WorldRect => !!rect);
+  const secrecyBadgeBBoxes = Array.from(rootNodeIds)
+    .map((rootId) => {
+      const rect = worldBoxes.get(rootId);
+      const node = activeNodes[rootId];
+      if (!rect || !node) return null;
+      return getRootSecrecyBadgeWorldRect(ctx, getNodeBodyWorldRect(node, rect), getNodeSecrecy(node));
+    })
+    .filter((rect): rect is WorldRect => !!rect);
   const bounds = computePreviewBounds(
     worldBoxes,
-    [...parentEdgeGeoms.value.map((geom) => geom.bbox), ...markerBBoxes]
+    [...parentEdgeGeoms.value.map((geom) => geom.bbox), ...markerBBoxes, ...secrecyBadgeBBoxes]
   );
   if (!bounds) return null;
 
@@ -308,6 +324,10 @@ export async function exportMindPreviewPng(doc: any) {
       }
       lineY += line.height;
     }
+
+    if (rootNodeIds.has(nodeId)) {
+      drawRootSecrecyBadge(ctx, bodyRect, getNodeSecrecy(node));
+    }
   }
 
   ctx.restore();
@@ -395,15 +415,32 @@ export async function exportMindHighResPng(
   if (!layoutLocal.size) return null;
 
   const worldBoxes = buildWorldBoxesForPreview(layoutLocal);
-  const activeNodes = getActiveMind(targetDoc)?.nodes ?? {};
+  const activeMind = getActiveMind(targetDoc);
+  const activeNodes = activeMind?.nodes ?? {};
+  const rootNodeIds = new Set<string>(
+    (activeMind?.roots ?? [])
+      .map((root: any) => root?.rootId)
+      .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+  );
+  const measureCtx = measureCanvas.getContext('2d');
   const { parentEdgeGeoms, rebuildEdgeCache } = useEdges();
   rebuildEdgeCache(targetDoc, worldBoxes);
   const markerBBoxes = Array.from(worldBoxes.entries())
     .map(([nodeId, rect]) => getNodeMarkerRowWorldRect(activeNodes[nodeId], rect))
     .filter((rect): rect is WorldRect => !!rect);
+  const secrecyBadgeBBoxes = measureCtx
+    ? Array.from(rootNodeIds)
+        .map((rootId) => {
+          const rect = worldBoxes.get(rootId);
+          const node = activeNodes[rootId];
+          if (!rect || !node) return null;
+          return getRootSecrecyBadgeWorldRect(measureCtx, getNodeBodyWorldRect(node, rect), getNodeSecrecy(node));
+        })
+        .filter((rect): rect is WorldRect => !!rect)
+    : [];
   const bounds = computePreviewBounds(
     worldBoxes,
-    [...parentEdgeGeoms.value.map((geom) => geom.bbox), ...markerBBoxes]
+    [...parentEdgeGeoms.value.map((geom) => geom.bbox), ...markerBBoxes, ...secrecyBadgeBBoxes]
   );
   if (!bounds) return null;
 
@@ -539,6 +576,10 @@ export async function exportMindHighResPng(
         cursorX += segment.width;
       }
       lineY += line.height;
+    }
+
+    if (rootNodeIds.has(nodeId)) {
+      drawRootSecrecyBadge(ctx, bodyRect, getNodeSecrecy(node));
     }
   }
 

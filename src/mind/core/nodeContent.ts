@@ -118,6 +118,41 @@ export function setNodeSecrecy(node: MindNodeLike | null | undefined, secrecy: M
   node.secrecy = normalized;
 }
 
+export type MindNodeSecrecyDisplayParts = {
+  level: MindNodeSecrecyLevel;
+  levelText: string;
+  metaText: string | null;
+};
+
+export function getNodeSecrecyDisplayParts(
+  secrecy: MindNodeSecrecy | null | undefined
+): MindNodeSecrecyDisplayParts | null {
+  const normalized = normalizeNodeSecrecy(secrecy ?? null);
+  if (!normalized) return null;
+  if (normalized.level === 'secret') {
+    return {
+      level: 'secret',
+      levelText: '秘密',
+      metaText:
+        normalized.durationYears == null
+          ? null
+          : SECRET_DURATION_YEAR_LABELS[normalized.durationYears] ?? '一年',
+    };
+  }
+  if (normalized.level === 'confidential') {
+    return {
+      level: 'confidential',
+      levelText: '机密',
+      metaText: '长期',
+    };
+  }
+  return {
+    level: 'top-secret',
+    levelText: '绝密',
+    metaText: normalized.markedAt || null,
+  };
+}
+
 export function formatNodeSecrecyLabel(secrecy: MindNodeSecrecy | null | undefined) {
   const normalized = normalizeNodeSecrecy(secrecy ?? null);
   if (!normalized) return '';

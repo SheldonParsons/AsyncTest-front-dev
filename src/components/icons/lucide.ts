@@ -12,5 +12,5 @@ export {
   Bold, Italic, Underline, Strikethrough, Palette, Tag,
   Scissors, ClipboardPaste, CornerDownRight, CornerLeftUp, Braces, Shield,
   ChevronsDownUp, ChevronsUpDown, FoldVertical, UnfoldVertical, Eraser,
-  Paintbrush, Link2, ListPlus,
+  Paintbrush, Link2, ListPlus, ShieldAlert, RotateCw,
 } from '@lucide/vue'

@@ -2,7 +2,7 @@ import type { Ref } from 'vue';
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { InternalClipboardState } from '@/mind/core/clipboard';
 import { collectSubtreeNodeIds } from '@/mind/core/commands/subtreeSnapshot';
-import { formatNodeSecrecyLabel, getNodePlainText, getNodeSecrecy } from '@/mind/core/nodeContent';
+import { getNodePlainText, getNodeSecrecy } from '@/mind/core/nodeContent';
 import type { DragDropState } from '@/mind/core/drag/types';
 import { getNodeSummaries, getRegularChildIds, getNodeSummaryLaneMap } from '@/mind/core/summaryMeta';
 import { buildPreviewGeometry } from '@/mind/core/dragDrop/previewGeometry';
@@ -16,7 +16,7 @@ import type { BranchMeta, ParentEdgeCacheStats, ParentEdgeGeom } from './useEdge
 import { DEBUG_CANVAS_OVERLAY, DEBUG_SPATIAL, DEBUG_SPATIAL_LOG, DEBUG_SPATIAL_SHOW_CELL_COUNTS, ROUGH_STYLE } from '../constants';
 import { formatCamera, formatWorldRect } from '../diagnostics';
 import { getMindNodeDefaultVisualStyle } from '../nodeStyles';
-import { getMindColorSchemeStyleForRole, resolveMindDocumentColorSchemeKey } from '../colorSchemes';
+import { drawRootSecrecyBadge } from '../rootSecrecyBadge';
 import { getCollapsedNodeRightExtensionPx, type CollapseTagInfo } from '../collapseTags';
 import {
   getNodeBodyWorldRect,
@@ -89,9 +89,6 @@ const NODE_CORNER_RADIUS = 10;
 const HOVER_OUTLINE_OFFSET_PX = 3;
 const SELECTED_OUTLINE_OFFSET_PX = 4;
 const COLLAPSE_TAG_FONT = '700 11px "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif';
-const ROOT_SECRECY_TEXT = '#ffffff';
-const ROOT_SECRECY_STROKE = '#111111';
-const ROOT_SECRECY_FILL = '#D02F48';
 const SUMMARY_BRACE_STROKE = '#111111';
 const SUMMARY_BRACE_TEXT = '#111111';
 const BULK_SELECTION_OVERLAY_LIMIT = 512;
@@ -425,76 +422,17 @@ function drawHoveredNodeMarker(
   ctx.drawImage(image, mx - offset, markerY - offset, hoverSize, hoverSize);
 }
 
-function drawRootSecrecyBadge(
-  ctx: CanvasRenderingContext2D,
-  bodyRect: WorldRect,
-  label: string,
-  colors?: { fill?: string; stroke?: string; text?: string }
-) {
-  const bodyWidth = rectWidth(bodyRect);
-  const availableWidth = Math.max(26, bodyWidth - 4);
-  const badgeHeight = 15;
-  const radius = 4;
-  const badgeY = bodyRect.y1 - badgeHeight - 4;
-  const fontCandidates = [10, 9, 8];
-  let fontSize = fontCandidates[0];
-  let padX = 5;
-  let textWidth = 0;
-
-  ctx.save();
-  for (const candidate of fontCandidates) {
-    const candidatePadX = candidate <= 8 ? 4 : 5;
-    ctx.font = `600 ${candidate}px "Source Han Serif SC", "STSong", "Songti SC", serif`;
-    const candidateWidth = ctx.measureText(label).width + candidatePadX * 2;
-    fontSize = candidate;
-    padX = candidatePadX;
-    textWidth = candidateWidth - candidatePadX * 2;
-    if (candidateWidth <= availableWidth) break;
-  }
-
-  const badgeWidth = Math.min(availableWidth, textWidth + padX * 2);
-  const badgeX = bodyRect.x1 + Math.max(2, (bodyWidth - badgeWidth) / 2);
-
-  drawRoundedRectShape(
-    ctx,
-    {
-      x1: badgeX,
-      y1: badgeY,
-      x2: badgeX + badgeWidth,
-      y2: badgeY + badgeHeight,
-    },
-    radius,
-    colors?.fill ?? ROOT_SECRECY_FILL,
-    colors?.stroke ?? ROOT_SECRECY_STROKE,
-    1
-  );
-
-  ctx.font = `600 ${fontSize}px "Source Han Serif SC", "STSong", "Songti SC", serif`;
-  ctx.fillStyle = colors?.text ?? ROOT_SECRECY_TEXT;
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'center';
-  const textY = badgeY + badgeHeight / 2 + 0.15;
-  ctx.fillText(label, badgeX + badgeWidth / 2, textY);
-  ctx.restore();
-}
-
 function drawRootSecrecyBadgeIfNeeded(
   ctx: CanvasRenderingContext2D,
-  doc: any,
   rootNodeIds: Set<string>,
   id: string,
   node: any,
   bodyRect: WorldRect
 ) {
   if (!rootNodeIds.has(id)) return;
-  const secrecyLabel = formatNodeSecrecyLabel(getNodeSecrecy(node));
-  if (!secrecyLabel) return;
-  const badgeStyle = getMindColorSchemeStyleForRole(resolveMindDocumentColorSchemeKey(doc), 'secondary', { branchIndex: 0 });
-  drawRootSecrecyBadge(ctx, bodyRect, secrecyLabel, {
-    fill: badgeStyle.fill || ROOT_SECRECY_FILL,
-    stroke: badgeStyle.borderPreset === 'none' ? badgeStyle.fill : badgeStyle.stroke || ROOT_SECRECY_STROKE,
-    text: badgeStyle.textColor || ROOT_SECRECY_TEXT,
-  });
+  const secrecy = getNodeSecrecy(node);
+  if (!secrecy) return;
+  drawRootSecrecyBadge(ctx, bodyRect, secrecy);
 }
 
 function snapToDevicePixel(value: number, dpr: number) {
@@ -2026,7 +1964,7 @@ export function useDraw(
       const hmk = hoveredMarker.value;
       const markerHoverIdx = (hmk && hmk.nodeId === id) ? hmk.index : -1;
       drawNodeMarkers(targetCtx, node, bodyRect, getLoadedNodeImage, markerHoverIdx >= 0 ? markerHoverIdx : undefined);
-      drawRootSecrecyBadgeIfNeeded(targetCtx, props.doc, rootNodeIds, id, node, bodyRect);
+      drawRootSecrecyBadgeIfNeeded(targetCtx, rootNodeIds, id, node, bodyRect);
       targetCtx.restore();
     }
 
