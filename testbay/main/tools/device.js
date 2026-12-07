@@ -195,8 +195,134 @@ export async function waitReady(config, serial, options = {}) {
   );
 }
 
+/** 组装 `emulator` 命令行参数 */
+function emulatorArgs(avd, headless) {
+  const args = ['-avd', avd, '-no-snapshot', '-no-audio'];
+  if (headless) args.push('-no-window', '-gpu', 'swiftshader_indirect');
+  return args;
+}
+
+/**
+ * 用 `Start-Process -WindowStyle Hidden` 拉起模拟器，返回 PowerShell 子进程。
+ *
+ * **为什么绕这一层**：`emulator.exe` 和它拉起的 `qemu-system-x86_64.exe` 都是
+ * CONSOLE 子系统程序（PE Subsystem=3）。直接 `spawn` + `windowsHide: true` 会让
+ * emulator 完全**没有**控制台，于是 qemu 找不到可继承的控制台，自己新建一个 ——
+ * 用户看到的就是那个「qemu 的 cmd 黑框」（叉掉它模拟器就没了）。
+ *
+ * `Start-Process -WindowStyle Hidden` 给 emulator 分配一个**存在但隐藏**的控制台，
+ * qemu 继承它，不再新建窗口。模拟器的 GUI 窗口由 Qt 自己 `ShowWindow`，不受影响。
+ */
+function spawnHiddenConsole(exe, args) {
+  const quote = (value) => `'${String(value).replace(/'/g, "''")}'`;
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    `$p = Start-Process -FilePath ${quote(exe)} -ArgumentList @(${args.map(quote).join(',')}) -WindowStyle Hidden -PassThru`,
+    'Write-Output $p.Id',
+  ].join('; ');
+  return spawn(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script],
+    { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+  );
+}
+
+/**
+ * 启动模拟器并拿到它的 pid。
+ *
+ * 优先走隐藏控制台通道；PowerShell 不可用（组策略/安全软件拦截）时回退直连 spawn
+ * —— 回退路径能启动，但会退回「有黑框」的老行为，属于可用性兜底。
+ *
+ * @returns {Promise<{pid: number | null, error: Error | null}>}
+ */
+function launchEmulator(config, args) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let stdout = '';
+    let stderr = '';
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    let child;
+    try {
+      child = spawnHiddenConsole(config.emulator, args);
+    } catch (error) {
+      finish({ pid: null, error: error instanceof Error ? error : new Error(String(error)) });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // 已经退出就不用管
+      }
+      finish({
+        pid: null,
+        error: new TestBayError(
+          'E_ENV_MISSING',
+          `启动模拟器超时: ${config.emulator}`,
+          'PowerShell 未能在 15 秒内返回进程号',
+        ),
+      });
+    }, 15_000);
+    if (typeof timer.unref === 'function') timer.unref();
+
+    child.stdout?.on('data', (chunk) => { stdout += chunk.toString(); });
+    child.stderr?.on('data', (chunk) => { stderr += chunk.toString(); });
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      finish({ pid: null, error: error instanceof Error ? error : new Error(String(error)) });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      const pid = Number.parseInt(stdout.trim(), 10);
+      if (code === 0 && Number.isFinite(pid) && pid > 0) {
+        finish({ pid, error: null });
+        return;
+      }
+      finish({
+        pid: null,
+        error: new TestBayError(
+          'E_ENV_MISSING',
+          `无法启动模拟器: ${config.emulator}`,
+          stderr.trim() || `PowerShell 退出码 ${code}`,
+        ),
+      });
+    });
+  });
+}
+
+/** 直连 spawn 兜底：隐藏控制台通道不可用时使用（会有控制台黑框） */
+function launchDirect(config, args) {
+  const child = spawn(config.emulator, args, {
+    cwd: path.dirname(config.emulator),
+    env: config.emulatorEnv(),
+    stdio: 'ignore',
+    windowsHide: true,
+    detached: true,
+  });
+  if (typeof child.pid !== 'number') {
+    return {
+      pid: null,
+      error: new TestBayError('E_ENV_MISSING', `无法启动模拟器: ${config.emulator}`, '进程创建失败'),
+    };
+  }
+  child.unref();
+  return { pid: child.pid, error: null };
+}
+
 /**
  * `cwz_device_start`：幂等启动并等到可操作。
+ *
+ * 默认 **带原生窗口**启动 —— 用户点一次「启动」只多出一个手机模拟器窗口，界面里
+ * 不做任何额外动作。要全程无窗口（自动化跑批）才传 `headless: true`。
+ *
+ * 控制台黑框的成因与规避见 {@link spawnHiddenConsole}。
+ *
  * @param {any} config
  * @param {{avd?: string | null, headless?: boolean, timeout?: number, onStage?: Function, signal?: AbortSignal}} [options]
  */
@@ -218,49 +344,35 @@ export async function deviceStart(config, options = {}) {
   throwIfAborted(targetAvd, signal);
   if (onStage) onStage('launching');
 
-  const args = ['-avd', targetAvd, '-no-snapshot', '-no-audio'];
-  if (headless) args.push('-no-window', '-gpu', 'swiftshader_indirect');
-
-  /** @type {Error | null} */
-  let spawnError = null;
-  const child = spawn(config.emulator, args, {
-    cwd: path.dirname(config.emulator),
-    env: config.emulatorEnv(),
-    // 模拟器不读 stdin、输出也不需要，全 ignore 防管道占满
-    stdio: 'ignore',
-    windowsHide: true,
-    // 独立进程组：掌测舱窗口隐藏/退出后模拟器继续跑（与 Python Popen 行为一致）
-    detached: true,
-  });
-  child.on('error', (error) => {
-    spawnError = error instanceof Error ? error : new Error(String(error));
-  });
-  child.unref();
+  const args = emulatorArgs(targetAvd, headless);
+  let launched = await launchEmulator(config, args);
+  if (launched.error) {
+    // PowerShell 通道被拦（组策略 / 安全软件）：退回直连 spawn。
+    // 能启动，但会退回「有控制台黑框」的老行为，属于可用性兜底。
+    launched = launchDirect(config, args);
+  }
+  if (launched.error) throw launched.error;
+  const pid = launched.pid;
 
   const deadline = Date.now() + timeout * 1000;
   while (Date.now() < deadline) {
     throwIfAborted(targetAvd, signal);
-    if (spawnError) {
-      throw new TestBayError(
-        'E_ENV_MISSING',
-        `无法启动模拟器: ${config.emulator}`,
-        String(spawnError.message || spawnError),
-      );
-    }
-    if (child.exitCode !== null) {
-      throw new TestBayError(
-        'E_DEVICE_NOT_READY',
-        `模拟器进程提前退出: ${targetAvd}（退出码 ${child.exitCode}）`,
-        '检查 AVD 是否损坏，或用 emulator -avd 手动启动看报错',
-      );
-    }
 
+    // 先看设备有没有上线：设备已在就不追究 pid（可能是外部先拉起来的）
     const serial = await deviceSerialForAvd(config, targetAvd);
     if (serial) {
-      saveOwned(serial, targetAvd, child.pid);
+      saveOwned(serial, targetAvd, pid);
       const remaining = Math.max(1, Math.round((deadline - Date.now()) / 1000));
       const ready = await waitReady(config, serial, { timeout: remaining, onStage, signal });
-      return { started: true, already_running: false, avd: targetAvd, pid: child.pid, ...ready };
+      return { started: true, already_running: false, avd: targetAvd, pid, ...ready };
+    }
+
+    if (pid && !pidAlive(pid)) {
+      throw new TestBayError(
+        'E_DEVICE_NOT_READY',
+        `模拟器进程提前退出: ${targetAvd}（pid ${pid}）`,
+        '检查 AVD 是否损坏，或用 emulator -avd 手动启动看报错',
+      );
     }
     await sleepOrAbort(targetAvd, 1000, signal);
   }
@@ -289,7 +401,10 @@ export async function deviceStop(config, serial = null) {
 
   const owned = readOwned(target);
   const currentAvd = await avdNameForDevice(config, target);
-  if (!owned || owned.avd !== currentAvd || !pidAlive(owned.pid)) {
+  // pid 有可能拿不到（隐藏控制台通道异常时）：此时退回「按 AVD 名认定归属」，
+  // 不能因为缺 pid 就让设备永远停不掉。
+  const pidOk = !owned?.pid || pidAlive(owned.pid);
+  if (!owned || owned.avd !== currentAvd || !pidOk) {
     removeOwned(target);
     return { stopped: false, already_stopped: false, already_running: true, owned: false, serial: target };
   }
@@ -314,8 +429,8 @@ export async function deviceStop(config, serial = null) {
 /**
  * `cwz_show_emulator`：确保模拟器以前台窗口运行。
  *
- * 决策点 D2 不迁 Python 的 `emulator_host.py`（独立 GUI 进程 + 画面内嵌），
- * 唤出语义退化为「用窗口模式启动 / 已在运行时直接等就绪」。
+ * `device_start` 默认就是窗口模式，所以这里退化为「强制 headless=false + 幂等等就绪」，
+ * 留给外部 MCP 客户端在 `headless: true` 启动后按需补窗口。
  */
 export async function showEmulator(config, options = {}) {
   const { avd = null, timeout = 180, onStage = null, signal = null } = options;

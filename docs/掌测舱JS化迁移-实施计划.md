@@ -1,7 +1,7 @@
 # 掌测舱 JS 化迁移 · 实施计划
 
-> 状态：**批 A、批 B 已实施，批 C1 已实施（2026-12-07）**，D1~D4 按建议拍板；批 C2、D、E 待做
-> 基线：Gitee 暂存仓 `main` @ `e9f3e9a`（批 B 已提交）
+> 状态：**批 A、批 B、批 C1、批 C2a、批 D-1（启动窗口形态修正 + 截图）已实施（2026-12-07）**，D1~D4 按建议拍板；批 C2b、D-2、E 待做
+> 基线：Gitee 暂存仓 `main` @ `2cd2a33`（批 C1 已提交；C2a 与 D-1 在本机工作区待提交）
 > 目标：把掌测舱从「独立 Python 子进程服务」改造为「AsyncTest Electron 主进程内的 JS 模块」
 > 本文只管工程批次、迁移映射、文件改动与交付清单。UI 视觉以《掌测舱接入AsyncTest-界面设计方案》+ 视觉稿 v2 为准。
 
@@ -202,7 +202,7 @@ testbay/
 
 ### 4.2 批 4 待补的 8 个工具（本次一并迁移到位）
 
-`onboarding_state` / `onboarding_mark` / `onboarding_reset` → `tools/onboarding.js`；`sdk_plan` / `sdk_install` / `ime_install` → `tools/sdk.js`；`show_emulator` → `tools/device.js`；`cwz_sdk_dir` 已在上表。这些在 Python 侧只有 `onboarding.py` 和 `sdk_install.py` 的底层函数，**没有 MCP 工具层**——JS 化时直接在 registry 注册，省掉一次「先在 Python 加工具、再迁移」的往返。
+`onboarding_state` / `onboarding_mark` / `onboarding_reset` → `tools/onboarding.js`；`sdk_plan` → `tools/sdk-plan.js`、`sdk_install` / `ime_install` → `tools/sdk-install.js`，队列读写 → `core/sdk-queue.js`；另有 JS 化新增的 `sdk_queue`（查询/许可/取消/清空）→ `core/sdk-queue.js`；`show_emulator` → `tools/device.js`；`cwz_sdk_dir` 已在上表。这些在 Python 侧只有 `onboarding.py` 和 `sdk_install.py` 的底层函数，**没有 MCP 工具层**——JS 化时直接在 registry 注册，省掉一次「先在 Python 加工具、再迁移」的往返。
 
 ### 4.3 底层能力映射
 
@@ -210,7 +210,7 @@ testbay/
 |---|---|---|
 | `core/adb.py` | `core/adb.js` | `spawn` 替代 `subprocess.run`；保留超时后 kill 进程组、Windows `CREATE_NO_WINDOW`（`windowsHide: true`）、`.bat` 经 `cmd /d /c` 转发、`LOCALAPPDATA` 编码处理 |
 | `core/config.py` | `core/config.js` | 保留三层配置优先级（内置 → 用户状态 → EXE 旁）、SDK 自动探测顺序、Java 探测；`state_dir()` 用 `app.getPath('userData')` 或 `LOCALAPPDATA` |
-| `core/sdk_install.py` | `tools/sdk.js` | 官方仓库 XML 解析、`cmdline-tools` 引导安装、SHA256 校验、`sdkmanager` 进度事件、取消令牌；原有 30 处防御逻辑逐条对齐 |
+| `core/sdk_install.py` | `core/sdk-queue.js` + `tools/sdk-plan.js` + `tools/sdk-install.js` | 按职责三分：队列持久化 / 安装计划 / 执行状态机。官方仓库 XML 解析、`cmdline-tools` 引导安装、SHA256 校验、`sdkmanager` 进度事件、取消令牌在 C2b；原有 30 处防御逻辑逐条对齐 |
 | `core/png.py` | `core/png.js` | 建议改用 `pngjs` 做编解码，只保留像素比较逻辑（原 Python 手写 185 行可缩到约 50 行） |
 | `core/onboarding.py` | `core/state.js` + `tools/onboarding.js` | 状态文件 JSON 读写，六步文案照搬 |
 | `core/errors.py` | `core/errors.js` | 错误码字符串不变，前端 `{ok,data,error}` 契约不变 |
@@ -360,7 +360,7 @@ testbay/
 
 自测：`node --test` **31 项全绿**（新增 8 项设备用例，含幂等、阶段顺序、归属记录、三种 stop 短路、就绪超时）；`vue-tsc` 213 条历史报错持平、testbay 相关 0；`vite build` 通过。**真机启停需智爷手验**（本机无 SDK/AVD，只能验证报错链路）。
 
-### 批 C · 应用与文件 · ✅ C1 已实施，C2 待做
+### 批 C · 应用与文件 · ✅ C1、C2a 已实施，C2b 待做
 
 - `apk_inspect` / `apk_install` / `app_launch` / `file_push` / `file_pull` / `sdk_dir`
 - SDK 安装能力 `sdk_plan` / `sdk_install` / `ime_install`（含下载/校验/进度/取消）
@@ -369,15 +369,29 @@ testbay/
 **实施记录（2026-12-07）**：按体量拆成两段实施，C1 先交付。
 
 - **C1 已完成**：`tools/apk.js`（aapt badging 解析 + aapt2 回退 + minSdk/ABI 预检，解析失败降级为 warning 继续装）、`tools/app.js`（`am start -W -n` 与 `monkey -c LAUNCHER` 两条路径）、`tools/file.js`（远程路径防 `-` 注入、pull 自动建父目录）。UI 的「应用」「文件」两个 Tab 从 `E_TOOL_PENDING` 变为可用，无需改前端。
-- **C2 待做**：`sdk_plan` / `sdk_install` / `ime_install` 涉及 697 行 Python（Google repository XML 解析、zip 下载、SHA 校验、cmdline-tools 自举、sdkmanager 流式进度、取消令牌、安装队列持久化、ADBKeyboard 安装）。UI 入口在批 E 的 SettingsPanel，后端先行不产生可见收益，单独一批做更稳妥。
+- **C2a 已完成（2026-12-07）**：`core/sdk-queue.js`（队列读写 + 损坏保护 + 续跑合并 + 许可 + 取消 + 进度解析）、`tools/sdk-plan.js`（`resolve_install_plan` 完整移植 + 本地/仓库双版本探测）、`tools/sdk-install.js`（安装状态机：许可门禁、build-tools 定版、逐包调度、失败即停、取消收尾、进度单调 + 1s 节流落盘）。新增工具 `cwz_sdk_plan` / `cwz_sdk_queue`（后者是 JS 化新增：Python 版由 GUI 直接操作队列，没有对应 MCP 工具）。
+- **C2b 待做**：`sdkmanager --licenses` 自动接受、Google repository XML 解析、zip 下载（Range 续传）+ SHA 校验 + 防 zip-slip 解压、cmdline-tools 19.0 自举、`sdkmanager --install` 流式进度、ADBKeyboard 内置件安装。全部落在 `createInstallRunner(config)` 的三个方法里，状态机不用改。
+- **拆两段的原因**：C2a 不联网也能验（计划 + 队列 + 状态机），C2b 必须真下载。先让「缺哪些包」「装到一半能续」这两件用户能感知的事可用。
 
-自测：`node --test` **45 项全绿**（新增 14 项：badging 解析、component 拼装、minSdk 拦截、ABI 告警、解析降级、monkey/am 两路径、push/pull 校验与成功路径）。
+自测：C1 `node --test` 45 项全绿；C2a 追加 43 项（计划映射、队列往返/损坏/续跑、状态机全分支）后 **88 项全绿**。
 
-### 批 D · 工具区
+### 批 D · 工具区 · 🚧 D-1 已实施（启动窗口形态修正 + 截图），D-2 待做
 
 - `ui_dump` / `tap` / `swipe` / `input_text` / `keyevent` / `screen` / `logcat`
 - PNG 比较用 `pngjs`；XML 解析用 `fast-xml-parser`
 - **验收**：控件树刷新与筛选、点节点自动填参、坐标点击/滑动/中文输入/back、截图预览与像素比较、logcat 尾部日志
+
+**实施记录（2026-12-07）**：按「先解决窗口问题」拆成 D-1 / D-2。
+
+- **D-1 已完成**：`cwz_device_start` 默认**带原生窗口**启动 —— 用户点一次「启动」只多出一个手机模拟器窗口，界面里不做任何额外动作（不切 Tab、不自动抓图、不加多余按钮）。
+  - **黑框根因（本轮定位）**：`emulator.exe` 与 `qemu-system-x86_64.exe` 都是 **CONSOLE 子系统程序**（PE `Subsystem=3`）。直接 `spawn` + `windowsHide: true`（`CREATE_NO_WINDOW`）会让 emulator **完全没有**控制台，qemu 无处继承就自己新建一个 —— 用户看到的那个「qemu 的 cmd 黑框」就是它。
+  - **解法**：改走 `Start-Process -WindowStyle Hidden`（`spawnHiddenConsole`），emulator 得到一个**存在但隐藏**的控制台，qemu 继承它不再新建；pid 用 `-PassThru` 拿回来，归属记录逻辑不变。PowerShell 通道被组策略/安全软件拦时回退直连 `spawn`（`launchDirect`），能启动但会退回有黑框的老行为。
+  - 已知风险点：`-WindowStyle Hidden` 会把经典 Win32 GUI 程序的主窗口一起隐藏（regedit 对照实测：普通启动有句柄，隐藏启动为 0）。模拟器用 Qt，Qt 的 `show_sys` 硬编码 `SW_SHOW` 不读 STARTUPINFO，理论上不受影响；若实测窗口不出来，再加 `EnumWindows + ShowWindow` 强制显示。
+  - `-no-window`（`headless: true`）保留给自动化跑批，UI 不再使用。
+  - `cwz_show_emulator` 保留（外部 MCP 客户端在 headless 启动后可按需补窗口），`headless: false` + 幂等等就绪。
+  - 新增 `tools/screen.js` 实现 `cwz_screen`：`adb exec-out screencap -p` 抓图 + 自读 IHDR 拿尺寸 + 落盘 + 返回 `dataUrl` 供界面直接渲染。截图能力独立于启动流程，用户点「文件」标签页或 `Ctrl+S` 才触发。
+- **D-2 待做**：`ui_dump` / `tap` / `swipe` / `input_text` / `keyevent` / `logcat`。其中 `screen` 的像素比较（`compare`）依赖 PNG 解码，本仓暂无 `pngjs`，需要时再引。
+- 实测：启动 70.9 秒，阶段推进 `launching→booting→bootanim→package→unlock→ui→ready` 全通；截图 1080×2340 / 492 KB；停止归属判定命中 `owned: true`（`emulator.exe` 会留驻，`pidAlive` 可靠）；`headless: false` 时 `qemu-system-x86_64.exe` 持有唯一可见窗口，`conhost` 的 `MainWindowHandle` 为 0。
 
 ### 批 E · MCP、引导与交付
 

@@ -334,12 +334,12 @@ async function startDevice(avd: string | null) {
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
   busyAvd.value = null;
   stage.value = '';
-  if (reply?.ok) await loadDevices();
-  else if (reply) globalError.value = reply.error?.message || '启动设备失败';
+  if (reply?.ok) {
+    await loadDevices();
+  } else if (reply) globalError.value = reply.error?.message || '启动设备失败';
 }
 
-async function stopDevice(serial: string | null) {
-  if (stopping.value) return;
+async function stopDevice(serial: string | null) {  if (stopping.value) return;
   stopping.value = true;
   globalError.value = '';
   try {

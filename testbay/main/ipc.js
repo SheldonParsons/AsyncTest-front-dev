@@ -74,16 +74,14 @@ export function registerTestbayIpc() {
   // 没有子进程可停；保留接口让 UI 的「停止」按钮不报错
   ipcMain.handle('testbay:stop', async () => ({ stopped: false, mode: 'in-process' }));
 
-  // 截图能力在批 D 接入（PNG 编解码 + adb exec-out screencap）
-  ipcMain.handle('testbay:screen', async () => ({
-    ok: false,
-    data: null,
-    error: {
-      code: 'E_TOOL_PENDING',
-      message: '截图尚未接入（计划批 D）',
-      hint: '当前批次开放环境检测、设备列表与模拟器启停',
-    },
-  }));
+  // 截图：UI 直接拿 dataUrl 渲染。`compare` 像素对比本批未实现，传了也不报错。
+  ipcMain.handle('testbay:screen', async (_event, args = {}) => {
+    const payload = args && typeof args === 'object' ? args : {};
+    return callTool('cwz_screen', {
+      serial: payload.serial ?? null,
+      out: payload.out ?? null,
+    });
+  });
 
   // APK / 文件读写都走系统对话框，主进程只返回绝对路径
   ipcMain.handle('testbay:pickFile', async (event, options = {}) => {

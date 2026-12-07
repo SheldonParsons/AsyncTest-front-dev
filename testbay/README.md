@@ -43,16 +43,30 @@ testbay/
 3. `electron/main.js` — 两行 import/init
 4. `electron/preload.js` — 暴露 `electronAPI.testbay`
 
-## 当前进度（批 C1 已交付）
+## 当前进度（批 C2a + 启动窗口形态修正/截图已交付）
 
 | 批次 | 内容 | 状态 |
 |---|---|---|
 | A | 地基与接线、`env_check` / `device_list` / `sdk_dir` | 已完成 |
 | B | 设备启停 `device_start/stop`、`show_emulator`、就绪等待、归属记录、阶段推送 | 已完成 |
 | C1 | `apk_inspect` / `apk_install` / `app_launch` / `file_push` / `file_pull` | 已完成 |
-| C2 | SDK 安装 `sdk_plan` / `sdk_install` / `ime_install`（下载/校验/进度/取消） | 待做 |
-| D | 工具区（控件树/点击/滑动/输入/截图/logcat） | 待做 |
+| C2a | `sdk_plan`（缺哪些包）+ `sdk_queue`（队列/许可/取消）+ 安装状态机骨架 | 已完成 |
+| C2b | `sdk_install` / `ime_install`：cmdline-tools 自举、下载校验、解压、sdkmanager 流式进度 | 待做 |
+| D-1 | 设备启动窗口形态修正（带窗口、无控制台黑框）+ `screen` 截图 | 已完成 |
+| D-2 | 工具区（控件树/点击/滑动/输入/按键/logcat） | 待做 |
 | E | 六步引导、SettingsPanel、交付文档定稿、打包验收 | 待做 |
+
+**启动只多一个手机窗口**：`cwz_device_start` 默认带原生窗口，点一次「启动」只多出一个模拟器界面，不切 Tab、不自动抓图、没有多余按钮。
+
+**为什么会有个 cmd 黑框**：`emulator.exe` 和 `qemu-system-x86_64.exe` 都是 **CONSOLE 子系统程序**（PE `Subsystem=3`）。直接 `spawn` + `windowsHide: true` 会让 emulator 完全没有控制台，于是 qemu 找不到可继承的控制台，自己新建一个窗口——那个「qemu 的 cmd 黑框」就是它（叉掉它模拟器就没了）。
+
+**现在的做法**：用 `Start-Process -WindowStyle Hidden` 启动，emulator 拿到一个「存在但隐藏」的控制台，qemu 继承它就不再新建窗口。pid 通过 `-PassThru` 拿回来，归属判断不变。PowerShell 通道不可用时回退直连 `spawn`（能启动，但会退回有黑框的老行为）。
+
+`headless: true`（`-no-window`）只留给自动化跑批用，UI 不走这条路。`cwz_show_emulator` 保留给外部 MCP 客户端补窗口。
+
+SDK 安装的队列落在 `%LOCALAPPDATA%\cwz-testbay\sdk-install-queue.json`，是跨次启动的续跑凭据：装到一半关掉程序，下次只补没装成的包。队列文件损坏会报 `E_SDK_QUEUE_CORRUPT` 而**不会静默覆盖**。
+
+C2b 的执行动作由 `tools/sdk-install.js` 的 runner 承担，当前默认 runner 对下载/解压/许可抛 `E_SDK_STAGE_PENDING`；状态机、事件流、取消、续跑已完整可用（由假 runner 单测覆盖）。
 
 启动类长任务会通过 `testbay:stage` 通道把阶段推给渲染进程（`launching → booting → bootanim → package → unlock → ui → ready`），UI 的进度文案直接用这个序列。
 
