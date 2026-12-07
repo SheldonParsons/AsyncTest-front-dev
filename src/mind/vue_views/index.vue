@@ -1749,8 +1749,8 @@ function toggleMinimap() {
     }
 
     .mind-empty-footer {
-        height: 30px;
-        flex: 0 0 30px;
+        height: 38px;
+        flex: 0 0 38px;
     }
 
     .mind-header-user-section {

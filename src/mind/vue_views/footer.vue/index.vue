@@ -423,12 +423,13 @@ function commitRename(board: FooterBoardItem) {
 
 <style lang="scss" scoped>
 .footer-container {
-    height: 30px;
+    height: 38px;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 0 14px;
+    padding: 5px 14px 7px;
 }
 
 .footer-board-tabs {

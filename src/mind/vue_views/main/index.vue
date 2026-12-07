@@ -12,6 +12,7 @@
         @collapse="collapseMindAgentControl"
         @expand="expandMindAgentControl"
       />
+      <MindContextMenu ref="canvasContextMenuRef" />
       <canvas ref="canvasRef" class="mind-canvas" :width="canvasPixelW" :height="canvasPixelH" :style="canvasStyle"
         @dblclick="onCanvasDoubleClick" @pointerdown="onCanvasPointerDown" @pointermove="onCanvasPointerMove"
         @pointerleave="onCanvasPointerLeave" @pointerup="onCanvasPointerUp" @pointercancel="onCanvasPointerCancel"
@@ -916,6 +917,7 @@ import {
   type MindNodeImage,
   type MindNodeSecrecy,
 } from '@/mind/core/nodeContent';
+import { assertValidMindMarkerKey, getMindMarkerMeta } from '@/mind/markerRegistry.js';
 import type { DragDropState, DragDropTarget } from '@/mind/core/drag/types';
 import { createHistory, type Command, type HistorySnapshot } from '@/mind/core/history';
 import { createMindTransactionCommand } from '@/mind/mcp/transactionCommand';
@@ -924,6 +926,7 @@ import { animateMindCamera } from '@/mind/mcp/cameraAnimation';
 import { playMindTransactionPatch } from '@/mind/mcp/transactionPlayback';
 import { useMindAgentControl } from '@/mind/mcp/useMindAgentControl';
 import MindAgentControlBar from './components/MindAgentControlBar.vue';
+import MindContextMenu, { type MindContextMenuItem } from '../components/MindContextMenu.vue';
 import { lexicalEditorManager } from '@/mind/core/lexicalEditorManager';
 import {
   cloneLexicalState,
@@ -13412,12 +13415,276 @@ async function onCanvasDoubleClick(event: MouseEvent) {
   startEditing(hitId, { mode: 'append', caretPlacement: 'end' });
 }
 
+type CopiedNodeStylePayload = {
+  style: Record<string, any> | null;
+  textMarks: RichTextMarks;
+};
+
+const copiedNodeStylePayload = ref<CopiedNodeStylePayload | null>(null);
+
+function extractUniformInlineMarksForStyleCopy(node: any): RichTextMarks {
+  const richText = getNodeRichText(node);
+  const firstInline = richText.blocks.flatMap((block) => block.inlines).find((inline) => inline.text.length > 0);
+  const marks: RichTextMarks = {};
+  if (firstInline?.marks?.bold) marks.bold = true;
+  if (firstInline?.marks?.italic) marks.italic = true;
+  if (firstInline?.marks?.underline) marks.underline = true;
+  if (firstInline?.marks?.strike) marks.strike = true;
+  if (firstInline?.marks?.color) marks.color = firstInline.marks.color;
+  if (Number.isFinite(firstInline?.marks?.fontSize)) marks.fontSize = firstInline!.marks!.fontSize;
+  if (firstInline?.marks?.fontFamily) marks.fontFamily = firstInline.marks.fontFamily;
+  return marks;
+}
+
+function copyNodeStyleFrom(nodeId: string) {
+  const node = getNodeById(nodeId);
+  if (!node) return false;
+  const resolvedTextStyle = getNodeTextStyle(node, { doc: props.doc, nodeId });
+  const clonedStyle = cloneNodeStyleSnapshot(node.style) ?? {};
+  if (!clonedStyle.text) clonedStyle.text = {};
+  if (clonedStyle.text.color == null && resolvedTextStyle.color) clonedStyle.text.color = resolvedTextStyle.color;
+  if (clonedStyle.text.fontSizePx == null && Number.isFinite(resolvedTextStyle.fontSizePx)) {
+    clonedStyle.text.fontSizePx = resolvedTextStyle.fontSizePx;
+  }
+  if (clonedStyle.text.fontWeight == null && Number.isFinite(resolvedTextStyle.fontWeight)) {
+    clonedStyle.text.fontWeight = resolvedTextStyle.fontWeight;
+  }
+  if (clonedStyle.text.fontStyle == null && resolvedTextStyle.fontStyle) {
+    clonedStyle.text.fontStyle = resolvedTextStyle.fontStyle;
+  }
+  if (clonedStyle.text.fontFamily == null && resolvedTextStyle.fontFamily) {
+    clonedStyle.text.fontFamily = resolvedTextStyle.fontFamily;
+  }
+  copiedNodeStylePayload.value = {
+    style: clonedStyle,
+    textMarks: extractUniformInlineMarksForStyleCopy(node),
+  };
+  return true;
+}
+
+function pasteCopiedNodeStyleTo(targetNodeIds: string[]) {
+  const copied = copiedNodeStylePayload.value;
+  if (!copied || !targetNodeIds.length) return false;
+  const command = createBatchNodePresentationCommand(targetNodeIds, {
+    name: 'BatchPasteNodeStyleCommand',
+    mutationReason: 'context-paste-style',
+    includeStyle: true,
+    includeLexical: true,
+    updateDraftNode: (draftNode) => {
+      draftNode.style = cloneNodeStyleSnapshot(copied.style) ?? {};
+      const copiedText = draftNode.style?.text ?? {};
+      const nextMarks = copied.textMarks;
+      setNodeLexicalState(
+        draftNode,
+        updateLexicalStateTextMarks(getNodeLexicalState(draftNode), (marks) => {
+          delete marks.bold;
+          delete marks.italic;
+          delete marks.underline;
+          delete marks.strike;
+          delete marks.color;
+          delete marks.fontSize;
+          delete marks.fontFamily;
+          if (nextMarks.bold || Number(copiedText.fontWeight) >= 700) marks.bold = true;
+          if (nextMarks.italic || copiedText.fontStyle === 'italic') marks.italic = true;
+          if (nextMarks.underline) marks.underline = true;
+          if (nextMarks.strike) marks.strike = true;
+          const color = nextMarks.color ?? copiedText.color;
+          if (typeof color === 'string' && color.trim()) marks.color = color;
+          const fontSize = nextMarks.fontSize ?? copiedText.fontSizePx;
+          if (Number.isFinite(fontSize)) marks.fontSize = Number(fontSize);
+          const fontFamily = nextMarks.fontFamily ?? copiedText.fontFamily;
+          if (typeof fontFamily === 'string' && fontFamily.trim()) marks.fontFamily = fontFamily;
+        })
+      );
+    },
+  });
+  if (!command) return false;
+  executeCommand(command);
+  scheduleStylePanelSync();
+  return true;
+}
+
+function resetNodeStyleFor(targetNodeIds: string[]) {
+  if (!targetNodeIds.length) return false;
+  const command = createBatchNodePresentationCommand(targetNodeIds, {
+    name: 'BatchResetNodeStyleCommand',
+    mutationReason: 'context-reset-style',
+    includeStyle: true,
+    includeLexical: true,
+    updateDraftNode: (draftNode, nodeId) => {
+      const parentInfo = findParentAndIndex(nodeId);
+      const role = getMindNodeRole(props.doc, nodeId);
+      const defaultStyle = createInitialNodeStyleForInsert({
+        role,
+        doc: props.doc,
+        parentId: parentInfo?.parentId ?? null,
+        insertIndex: parentInfo?.index ?? 0,
+      });
+      if (isSummaryNode(draftNode)) {
+        draftNode.style = {
+          shape: {
+            ...(defaultStyle?.shape ?? {}),
+            fill: '#F49D00',
+            stroke: '#111111',
+            fillPreset: 'solid',
+            borderPreset: 'clean',
+            strokeWidthPx: 2,
+          },
+          text: {
+            ...(defaultStyle?.text ?? {}),
+            color: '#111111',
+            fontWeight: 400,
+            fontStyle: 'normal',
+          },
+        };
+      } else {
+        draftNode.style = defaultStyle;
+      }
+      setNodeLexicalState(draftNode, lexicalStateFromPlainText(getNodePlainText(draftNode)));
+    },
+  });
+  if (!command) return false;
+  executeCommand(command);
+  scheduleStylePanelSync();
+  return true;
+}
+
+async function hasContextMenuPasteContent() {
+  if (getInternalClipboard().type !== 'empty') return true;
+  try {
+    const probe = await window.electronAPI?.mindClipboard?.readPastePayload?.({ probeOnly: true });
+    if (probe && typeof probe.hasContent === 'boolean') return probe.hasContent;
+  } catch {
+    // Fallback below when clipboard IPC is unavailable.
+  }
+  return false;
+}
+
+async function pasteFromContextMenu(targetParentIds: string[]) {
+  if (!targetParentIds.length) return false;
+  let electronPayload: Awaited<ReturnType<NonNullable<NonNullable<typeof window.electronAPI.mindClipboard>['readPastePayload']>>> | null = null;
+  try {
+    electronPayload = (await window.electronAPI?.mindClipboard?.readPastePayload?.({ probeOnly: false })) ?? null;
+  } catch {
+    electronPayload = null;
+  }
+
+  const nodeStateFromElectron = electronPayload?.nodePayload
+    ? deserializeNodeClipboardPayload(electronPayload.nodePayload)
+    : null;
+  const internalState = getInternalClipboard();
+  const nodeClipboardState =
+    nodeStateFromElectron ?? (internalState.type !== 'empty' ? internalState : null);
+
+  if (nodeClipboardState && nodeClipboardState.type !== 'empty' && nodeClipboardState.items.length) {
+    setInternalClipboard(nodeClipboardState);
+    executeCommand(
+      nodeClipboardState.type === 'multi-subtree'
+        ? createMultiTargetBatchPasteCommand(targetParentIds, nodeClipboardState)
+        : createMultiTargetPasteCommand(targetParentIds)
+    );
+    return true;
+  }
+
+  if (electronPayload?.hasImage && electronPayload.imagePngBase64) {
+    const binary = window.atob(electronPayload.imagePngBase64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const imageFile = new File([bytes], 'clipboard.png', { type: 'image/png' });
+    const afterImage = await createPastedNodeImage(imageFile);
+    executeCommand(
+      createCommandSequence(
+        'MultiTargetPasteImageCommand',
+        targetParentIds.map((targetNodeId) => {
+          const node = getNodeById(targetNodeId);
+          if (!node) return null;
+          return createSetNodeImageCommand(
+            {
+              getNodes: getMindNodes,
+              setSelection,
+              applyMutation: applyDocumentMutation,
+            },
+            {
+              nodeId: targetNodeId,
+              beforeImage: cloneNodeImage(getNodeImage(node)),
+              afterImage: cloneNodeImage(afterImage),
+              previousSelection: snapshotSelection(),
+              nextSelection: { ids: [targetNodeId], primaryId: targetNodeId },
+            }
+          );
+        })
+      )
+    );
+    return true;
+  }
+
+  let plainText = electronPayload?.text ?? '';
+  if (!plainText && navigator.clipboard?.readText) {
+    try {
+      plainText = await navigator.clipboard.readText();
+    } catch {
+      plainText = '';
+    }
+  }
+  const lines = parseIndentedPasteTextLines(plainText);
+  if (!lines.length) return false;
+  executeCommand(createMultiTargetPasteTextLinesCommand(targetParentIds, lines));
+  return true;
+}
+
+const canvasContextMenuRef = ref<InstanceType<typeof MindContextMenu> | null>(null);
+const isMacPlatform = computed(() => (window as any)?.electronAPI?.platform === 'darwin');
+
+function formatContextShortcut(kind: 'space' | 'tab' | 'enter' | 'add-parent' | 'cut' | 'copy' | 'paste' | 'delete') {
+  const mac = isMacPlatform.value;
+  switch (kind) {
+    case 'space': return 'Space';
+    case 'tab': return 'Tab';
+    case 'enter': return mac ? '↵' : 'Enter';
+    case 'add-parent': return mac ? '⌘↵' : 'Ctrl+Enter';
+    case 'cut': return mac ? '⌘X' : 'Ctrl+X';
+    case 'copy': return mac ? '⌘C' : 'Ctrl+C';
+    case 'paste': return mac ? '⌘V' : 'Ctrl+V';
+    case 'delete': return mac ? '⌫' : 'Del';
+  }
+}
+
+async function openCanvasPopupMenu(options: { x: number; y: number; items: MindContextMenuItem[] }) {
+  if (canvasContextMenuRef.value) {
+    return await canvasContextMenuRef.value.open(options);
+  }
+  return await window.electronAPI.wm.popupMenu(options);
+}
+
+function buildQuickMarkerContextSubmenu(hasAnyMarkers: boolean): MindContextMenuItem {
+  return {
+    id: 'quick-markers',
+    label: '标记',
+    icon: 'tag',
+    submenu: [
+      { id: 'marker:level:level1', label: '优先级 P1', imageSrc: getNodeMarkerItem('level:level1')?.src },
+      { id: 'marker:level:level2', label: '优先级 P2', imageSrc: getNodeMarkerItem('level:level2')?.src },
+      { id: 'marker:level:level3', label: '优先级 P3', imageSrc: getNodeMarkerItem('level:level3')?.src },
+      { type: 'separator' },
+      { id: 'marker:task:100', label: '通过（已完成）', imageSrc: getNodeMarkerItem('task:100')?.src },
+      { id: 'marker:other:error', label: '失败 / 阻塞', imageSrc: getNodeMarkerItem('other:error')?.src },
+      { id: 'marker:other:question', label: '待确认（问号）', imageSrc: getNodeMarkerItem('other:question')?.src },
+      { id: 'marker:other:ignore', label: '忽略 / 跳过', imageSrc: getNodeMarkerItem('other:ignore')?.src },
+      { type: 'separator' },
+      { id: 'clear-markers', label: '清除所有标记', icon: 'eraser', enabled: hasAnyMarkers },
+    ],
+  };
+}
+
 async function onCanvasContextMenu(event: MouseEvent) {
   if (performance.now() <= suppressCanvasContextMenuUntil) {
     suppressCanvasContextMenuUntil = 0;
     event.preventDefault();
     event.stopPropagation();
     return;
+  }
+  if (interactionState.value.mode === 'pointerDownSecondary') {
+    resetInteractionToIdle('contextmenu-open');
   }
   const canvas = canvasRef.value;
   if (!canvas) return;
@@ -13429,10 +13696,10 @@ async function onCanvasContextMenu(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
     focusViewportWithoutScroll();
-    const action = await window.electronAPI.wm.popupMenu({
+    const action = await openCanvasPopupMenu({
       x: event.clientX,
       y: event.clientY,
-      items: [{ id: 'delete-marker', label: '删除' }],
+      items: [{ id: 'delete-marker', label: '删除标记', icon: 'delete', danger: true }],
     });
     if (action === 'delete-marker') {
       deleteContextMarker(markerHit.markerKey, markerHit.nodeId);
@@ -13445,10 +13712,10 @@ async function onCanvasContextMenu(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
     focusViewportWithoutScroll();
-    const action = await window.electronAPI.wm.popupMenu({
+    const action = await openCanvasPopupMenu({
       x: event.clientX,
       y: event.clientY,
-      items: [{ id: 'delete-image', label: '删除' }],
+      items: [{ id: 'delete-image', label: '删除图片', icon: 'delete', danger: true }],
     });
     if (action === 'delete-image') {
       deleteSelectedImage();
@@ -13462,10 +13729,10 @@ async function onCanvasContextMenu(event: MouseEvent) {
       event.preventDefault();
       event.stopPropagation();
       focusViewportWithoutScroll();
-      const action = await window.electronAPI.wm.popupMenu({
+      const action = await openCanvasPopupMenu({
         x: event.clientX,
         y: event.clientY,
-        items: [{ id: 'delete-relation', label: '删除联系' }],
+        items: [{ id: 'delete-relation', label: '删除联系', icon: 'delete', danger: true }],
       });
       if (action === 'delete-relation') {
         setSelectedRelation(hitRelationId, { suppressRender: true });
@@ -13476,16 +13743,19 @@ async function onCanvasContextMenu(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
     focusViewportWithoutScroll();
-    const action = await window.electronAPI.wm.popupMenu({
+    const blankSelectItem = buildBlankSelectionMenuItem();
+    const action = await openCanvasPopupMenu({
       x: event.clientX,
       y: event.clientY,
       items: [
-        { id: 'insert-free-topic', label: '插入自由主题' },
-        { id: 'create-relation-from-blank', label: '连线' },
-        { id: 'expand-all', label: '全部展开' },
-        { id: 'collapse-all', label: '全部收起' },
-        buildBlankSelectionMenuItem(),
-        { id: 'center-root-topic', label: '前往中心主题' },
+        { id: 'insert-free-topic', label: '插入自由主题', icon: 'plus' },
+        { id: 'create-relation-from-blank', label: '连线', icon: 'link' },
+        { type: 'separator' },
+        { id: 'expand-all', label: '全部展开', icon: 'expand-all' },
+        { id: 'collapse-all', label: '全部收起', icon: 'collapse-all' },
+        { type: 'separator' },
+        { ...blankSelectItem, icon: 'select' },
+        { id: 'center-root-topic', label: '前往中心主题', icon: 'center' },
       ],
     });
     if (applyBlankSelectionMenuAction(action)) return;
@@ -13518,31 +13788,194 @@ async function onCanvasContextMenu(event: MouseEvent) {
   event.stopPropagation();
   focusViewportWithoutScroll();
 
+  if (!selectedIds.value.has(hitId)) {
+    setSingleSelected(hitId);
+  }
+
+  const nodes = getMindNodes() ?? {};
   const isRootHit = isRootNode(hitId);
+  const selectedNodeIds = Array.from(new Set(getSelectedNodeIds().filter((id) => !!nodes[id])));
   const targetNodeIds = resolveContextMenuTargetNodeIds(hitId);
-  const secrecyMenuItem = isRootHit ? buildRootSecrecyMenuItem(hitId) : null;
-  const relationMenuItem = canStartRelationFromNode(hitId)
-    ? { id: 'create-relation', label: '联系' }
+  const isMultiSelection = selectedNodeIds.length > 1;
+
+  const normalizedNonRoot = normalizeSelectedTargets({ allowRoot: false });
+  const deletableTargetIds = normalizedNonRoot.finalTargets.map((target) => target.nodeId);
+  const canDeleteOrCut = deletableTargetIds.length > 0;
+
+  const siblingTargetInfos = selectedNodeIds
+    .map((nodeId) => getSelectionTargetInfo(nodes, nodeId))
+    .filter((value): value is NonNullable<typeof value> => !!value && value.parentId != null && !isSummaryNode(nodes[value.nodeId]))
+    .sort(compareSelectionTargetInfo);
+  const siblingTargetIds = siblingTargetInfos.map((info) => info.nodeId);
+  const canAddSibling = siblingTargetIds.length > 0;
+
+  const addParentTargets = normalizedNonRoot.finalTargets.filter(
+    (target) => target.parentId != null && !isSummaryNode(nodes[target.nodeId])
+  );
+  const canAddParent = addParentTargets.length > 0;
+
+  const canPaste = await hasContextMenuPasteContent();
+  const hasCopiedStyle = copiedNodeStylePayload.value !== null;
+  const hasAnyMarkers = selectedNodeIds.some((nodeId) => {
+    const node = nodes[nodeId];
+    return Array.isArray(node?.markers) && node.markers.length > 0;
+  });
+  const expandableTargets = selectedNodeIds.filter((nodeId) => {
+    const node = nodes[nodeId];
+    return Array.isArray(node?.children) && node.children.length > 0;
+  });
+  const clickedNode = nodes[hitId];
+  const shouldExpandSingleBranch = expandableTargets.length > 0 && (
+    Array.isArray(clickedNode?.children) && clickedNode.children.length > 0
+      ? !!clickedNode.collapsed
+      : expandableTargets.some((nodeId) => !!nodes[nodeId]?.collapsed)
+  );
+
+  const secrecyMenuRaw = isRootHit && !isMultiSelection ? buildRootSecrecyMenuItem(hitId) : null;
+  const secrecyMenuItem: MindContextMenuItem | null = secrecyMenuRaw
+    ? { ...secrecyMenuRaw, icon: 'shield' }
     : null;
-  const summaryMenuItem = canCreateSummaryFromCurrentSelection(hitId)
-    ? { id: 'create-summary', label: '概要' }
+  const relationMenuItem: MindContextMenuItem | null = !isMultiSelection && canStartRelationFromNode(hitId)
+    ? { id: 'create-relation', label: '联系', icon: 'link' }
     : null;
-  const action = await window.electronAPI.wm.popupMenu({
+  const summaryMenuItem: MindContextMenuItem | null = canCreateSummaryFromCurrentSelection(hitId)
+    ? { id: 'create-summary', label: '概要', icon: 'summary' }
+    : null;
+
+  const menuItems: MindContextMenuItem[] = [
+    ...(!isMultiSelection
+      ? [{ id: 'edit-text', label: '编辑文本', icon: 'edit' as const, shortcut: formatContextShortcut('space') }]
+      : []),
+    { id: 'add-child', label: '新增子主题', icon: 'add-child', shortcut: formatContextShortcut('tab') },
+    { id: 'add-sibling', label: '新增同级主题', icon: 'add-sibling', shortcut: formatContextShortcut('enter'), enabled: canAddSibling },
+    { id: 'add-parent', label: '插入父主题', icon: 'add-parent', shortcut: formatContextShortcut('add-parent'), enabled: canAddParent },
+    { type: 'separator' },
+    { id: 'cut-nodes', label: '剪切', icon: 'cut', shortcut: formatContextShortcut('cut'), enabled: canDeleteOrCut },
+    { id: 'copy-nodes', label: '复制', icon: 'copy', shortcut: formatContextShortcut('copy') },
+    { id: 'paste-nodes', label: '粘贴', icon: 'paste', shortcut: formatContextShortcut('paste'), enabled: canPaste },
+    { id: 'copy-branch-image', label: '复制分支为图片', icon: 'image' },
+    { type: 'separator' },
+    {
+      id: 'node-style',
+      label: '样式',
+      icon: 'palette',
+      submenu: [
+        { id: 'copy-style', label: '复制样式', icon: 'copy' },
+        { id: 'paste-style', label: '粘贴样式', icon: 'paintbrush', enabled: hasCopiedStyle },
+        { type: 'separator' },
+        { id: 'reset-style', label: '重置样式', icon: 'reset' },
+      ],
+    },
+    buildQuickMarkerContextSubmenu(hasAnyMarkers),
+    ...(secrecyMenuItem ? [secrecyMenuItem] : []),
+    ...(relationMenuItem ? [relationMenuItem] : []),
+    ...(summaryMenuItem ? [summaryMenuItem] : []),
+    { type: 'separator' },
+    ...(expandableTargets.length > 0
+      ? [{
+          id: shouldExpandSingleBranch ? 'expand-branch-single' : 'collapse-branch-single',
+          label: shouldExpandSingleBranch ? '展开当前分支' : '收起当前分支',
+          icon: shouldExpandSingleBranch ? ('expand-single' as const) : ('collapse-single' as const),
+        }]
+      : []),
+    { id: 'expand-all', label: '全部展开', icon: 'expand-all' },
+    { id: 'collapse-all', label: '全部收起', icon: 'collapse-all' },
+    { type: 'separator' },
+    {
+      id: 'delete-nodes',
+      label: deletableTargetIds.length > 1 ? `删除 (${deletableTargetIds.length})` : '删除',
+      icon: 'delete',
+      shortcut: formatContextShortcut('delete'),
+      enabled: canDeleteOrCut,
+      danger: true,
+    },
+  ];
+
+  const action = await openCanvasPopupMenu({
     x: event.clientX,
     y: event.clientY,
-    items: [
-      { id: 'expand-all', label: '全部展开' },
-      { id: 'collapse-all', label: '全部收起' },
-      { id: 'copy-branch-image', label: '复制分支为图片' },
-      ...(secrecyMenuItem ? [secrecyMenuItem] : []),
-      ...(relationMenuItem ? [relationMenuItem] : []),
-      ...(summaryMenuItem ? [summaryMenuItem] : []),
-    ],
+    items: menuItems,
   });
 
+  if (!action) return;
   if (applyBlankSelectionMenuAction(action)) return;
+  if (action === 'edit-text') {
+    startEditing(hitId, { mode: 'append', caretPlacement: 'end' });
+    return;
+  }
+  if (action === 'add-child') {
+    executeCommand(
+      selectedNodeIds.length >= 2
+        ? createBatchAddChildSelectionCommand(selectedNodeIds)
+        : createAddChildCommand(hitId)
+    );
+    return;
+  }
+  if (action === 'add-sibling') {
+    if (!canAddSibling) return;
+    executeCommand(
+      siblingTargetIds.length >= 2
+        ? createBatchAddSiblingSelectionCommand(siblingTargetIds)
+        : createAddSiblingCommand(siblingTargetIds[0])
+    );
+    return;
+  }
+  if (action === 'add-parent') {
+    if (!canAddParent) return;
+    executeCommand(createBatchAddParentSelectionCommand(addParentTargets));
+    return;
+  }
+  if (action === 'cut-nodes') {
+    if (!canDeleteOrCut) return;
+    setFilteredOutDescendantsCount(normalizedNonRoot.filteredOutDescendantsCount);
+    performCopy(deletableTargetIds);
+    const clipboardState = getInternalClipboard();
+    if (clipboardState.type !== 'empty') {
+      void syncClipboardStateToSystemClipboard(clipboardState);
+    }
+    stopEditingSession();
+    executeCommand(
+      deletableTargetIds.length === 1
+        ? createCutCommand(deletableTargetIds[0])
+        : createBatchCutSelectionCommand(deletableTargetIds)
+    );
+    return;
+  }
+  if (action === 'copy-nodes') {
+    performCopy(targetNodeIds);
+    const clipboardState = getInternalClipboard();
+    if (clipboardState.type !== 'empty') {
+      void syncClipboardStateToSystemClipboard(clipboardState);
+    }
+    return;
+  }
+  if (action === 'paste-nodes') {
+    await pasteFromContextMenu(getPasteTargetNodeIds());
+    return;
+  }
   if (action === 'copy-branch-image') {
     await copyBranchAsImage(hitId);
+    return;
+  }
+  if (action === 'copy-style') {
+    copyNodeStyleFrom(hitId);
+    return;
+  }
+  if (action === 'paste-style') {
+    pasteCopiedNodeStyleTo(selectedNodeIds);
+    return;
+  }
+  if (action === 'reset-style') {
+    resetNodeStyleFor(selectedNodeIds);
+    return;
+  }
+  if (typeof action === 'string' && action.startsWith('marker:')) {
+    const markerKey = action.slice('marker:'.length);
+    if (markerKey) await applyMarkerToSelectedNodes(markerKey);
+    return;
+  }
+  if (action === 'clear-markers') {
+    await clearSelectedNodeMarkers();
     return;
   }
   if (typeof action === 'string' && action.startsWith('secrecy-')) {
@@ -13557,12 +13990,37 @@ async function onCanvasContextMenu(event: MouseEvent) {
     startRelationDraftFromNode(hitId);
     return;
   }
+  if (action === 'expand-branch-single') {
+    executeCommand(createCollapsedStateCommand(expandableTargets, false, {
+      name: 'ExpandBranchSingleCommand',
+      recursive: false,
+    }));
+    return;
+  }
+  if (action === 'collapse-branch-single') {
+    executeCommand(createCollapsedStateCommand(expandableTargets, true, {
+      name: 'CollapseBranchSingleCommand',
+      recursive: false,
+    }));
+    return;
+  }
   if (action === 'expand-all') {
     await setCollapsedStateForSubtrees(targetNodeIds, false);
     return;
   }
   if (action === 'collapse-all') {
     await setCollapsedStateForSubtrees(targetNodeIds, true);
+    return;
+  }
+  if (action === 'delete-nodes') {
+    if (!canDeleteOrCut) return;
+    setFilteredOutDescendantsCount(normalizedNonRoot.filteredOutDescendantsCount);
+    stopEditingSession();
+    executeCommand(
+      deletableTargetIds.length === 1
+        ? createDeleteCommand(deletableTargetIds[0])
+        : createBatchDeleteSelectionCommand(deletableTargetIds)
+    );
   }
 }
 
@@ -14709,11 +15167,22 @@ function mcpCloneJson<T>(value: T): T {
 }
 
 function mcpGetNodeText(node: any) {
-  if (typeof node?.text === 'string') return node.text;
-  if (Array.isArray(node?.richText)) {
+  if (!node || typeof node !== 'object') return '';
+  if (typeof node.text === 'string') return node.text;
+  if (typeof node.text?.plain === 'string') return node.text.plain;
+  if (typeof node.textPlain === 'string') return node.textPlain;
+  if (typeof node.title === 'string') return node.title;
+  if (Array.isArray(node.richText)) {
     return node.richText.map((run: any) => (typeof run?.text === 'string' ? run.text : '')).join('');
   }
-  const lexicalRoot = node?.textLexical?.root ?? node?.textLexical;
+  if (Array.isArray(node.richText?.blocks)) {
+    return node.richText.blocks
+      .map((block: any) => (Array.isArray(block?.inlines)
+        ? block.inlines.map((inline: any) => (typeof inline?.text === 'string' ? inline.text : '')).join('')
+        : ''))
+      .join('\n');
+  }
+  const lexicalRoot = node.textLexical?.root ?? node.textLexical;
   if (lexicalRoot && Array.isArray(lexicalRoot.children)) {
     const readLexical = (entry: any): string => {
       if (!entry || typeof entry !== 'object') return '';
@@ -14755,8 +15224,22 @@ function mcpGetImageSummary(node: any) {
   return images;
 }
 
+function mcpResolveBoard(boardId?: string) {
+  const mind = (props.doc as any)?.mind;
+  const resolvedBoardId = (typeof boardId === 'string' && boardId.trim())
+    ? boardId.trim()
+    : (mind?.activeMindId ?? mind?.order?.[0] ?? null);
+  const board = resolvedBoardId ? mind?.minds?.[resolvedBoardId] : null;
+  if (!board) throw new Error(`Mind board not found: ${resolvedBoardId || '<active>'}`);
+  return {
+    boardId: resolvedBoardId as string,
+    nodes: (board.nodes ?? {}) as Record<string, any>,
+    roots: Array.isArray(board.roots) ? board.roots : [],
+  };
+}
+
 function mcpSerializeNode(nodeId: string, options: any = {}) {
-  const nodes = getMindNodes();
+  const nodes = options._nodes ?? (options.boardId ? mcpResolveBoard(options.boardId).nodes : getMindNodes());
   const node = nodes?.[nodeId];
   if (!node) return null;
   const childIds = Array.isArray(node.children) ? [...node.children] : [];
@@ -14767,6 +15250,15 @@ function mcpSerializeNode(nodeId: string, options: any = {}) {
     childIds,
     hasChildren: childIds.length > 0,
   };
+  if (Number.isInteger(options.depth)) result.depth = options.depth;
+  if (options.includeCollapsed) result.collapsed = !!node.collapsed;
+  if (options.includeMarkers) {
+    result.markers = Array.isArray(node.markers)
+      ? [...node.markers]
+      : (Array.isArray(node.markerKeys) ? [...node.markerKeys] : []);
+  }
+  if (options.includeRichText) result.richText = cloneRichText(getNodeRichText(node));
+  if (options.includeStyle) result.style = mcpCloneJson(node.style ?? null);
   if (options.includeNotes) result.note = mcpGetNodeNote(node);
   if (options.includeImages) {
     result.images = mcpGetImageSummary(node);
@@ -14790,6 +15282,7 @@ function mcpBuildOutlineNode(
   depth: number,
   maxDepth: number | null,
   budget: { remaining: number } | null = null,
+  options: any = {},
 ): any {
   if (budget && budget.remaining <= 0) return null;
   const node = getMindNodes()?.[nodeId];
@@ -14801,9 +15294,15 @@ function mcpBuildOutlineNode(
     text: mcpGetNodeText(node),
     childCount: children.length,
   };
+  if (options.includeCollapsed) result.collapsed = !!node.collapsed;
+  if (options.includeMarkers) {
+    result.markers = Array.isArray(node.markers)
+      ? [...node.markers]
+      : (Array.isArray(node.markerKeys) ? [...node.markerKeys] : []);
+  }
   if (maxDepth == null || depth < maxDepth) {
     const childOutlines = children
-      .map((childId: string) => mcpBuildOutlineNode(childId, depth + 1, maxDepth, budget))
+      .map((childId: string) => mcpBuildOutlineNode(childId, depth + 1, maxDepth, budget, options))
       .filter(Boolean);
     if (childOutlines.length) result.children = childOutlines;
   }
@@ -14818,7 +15317,7 @@ function mcpGetDocumentOutline(params: any = {}) {
   const limit = Number.isInteger(params.limit) ? Math.max(1, params.limit) : null;
   const budget = limit == null ? null : { remaining: limit };
   const outlineRoots = roots
-    .map((root: any) => mcpBuildOutlineNode(root.rootId, 0, maxDepth, budget))
+    .map((root: any) => mcpBuildOutlineNode(root.rootId, 0, maxDepth, budget, params))
     .filter(Boolean);
   const countOutlineNodes = (items: any[]): number => items.reduce(
     (total, item) => total + 1 + countOutlineNodes(Array.isArray(item?.children) ? item.children : []),
@@ -14889,46 +15388,201 @@ function mcpGetChildren(nodeId: string, params: any = {}) {
   return { nodeId, children: childIds.map((childId) => mcpSerializeNode(childId, params)).filter(Boolean) };
 }
 
+function mcpCollectReachableEntries(
+  nodes: Record<string, any>,
+  roots: any[],
+  parentId: string | null = null,
+  includeSelf = false,
+) {
+  const depthByNodeId = new Map<string, number>();
+  const ordered: Array<{ nodeId: string; node: any; depth: number }> = [];
+  const seen = new Set<string>();
+  const walkFull = (nodeId: string, depth: number) => {
+    if (!nodeId || seen.has(nodeId) || !nodes[nodeId]) return;
+    seen.add(nodeId);
+    depthByNodeId.set(nodeId, depth);
+    ordered.push({ nodeId, node: nodes[nodeId], depth });
+    const children = Array.isArray(nodes[nodeId].children) ? nodes[nodeId].children : [];
+    for (const childId of children) walkFull(childId, depth + 1);
+  };
+  for (const root of roots) walkFull(root?.rootId, 0);
+
+  if (!parentId) return ordered;
+  if (!nodes[parentId] || !depthByNodeId.has(parentId)) {
+    const error: any = new Error(`Parent node not found in reachable tree: ${parentId}`);
+    error.code = 'INVALID_ARGUMENT';
+    throw error;
+  }
+  const subtree: Array<{ nodeId: string; node: any; depth: number }> = [];
+  const subSeen = new Set<string>();
+  const walkSub = (nodeId: string, isRoot: boolean) => {
+    if (!nodeId || subSeen.has(nodeId) || !nodes[nodeId]) return;
+    subSeen.add(nodeId);
+    if (!isRoot || includeSelf) {
+      subtree.push({ nodeId, node: nodes[nodeId], depth: depthByNodeId.get(nodeId) ?? 0 });
+    }
+    const children = Array.isArray(nodes[nodeId].children) ? nodes[nodeId].children : [];
+    for (const childId of children) walkSub(childId, false);
+  };
+  walkSub(parentId, true);
+  return subtree;
+}
+
 function mcpSearchNodes(params: any = {}) {
-  const query = String(params.query || '').trim();
-  if (!query) throw new Error('query is required');
+  const { boardId, nodes, roots } = mcpResolveBoard(params.boardId);
+  if (!nodes) throw new Error('Mind document is not ready');
+
+  const query = typeof params.query === 'string' ? params.query.trim() : '';
+  const textIncludes = typeof params.textIncludes === 'string' ? params.textIncludes.trim() : '';
+  const noteIncludes = typeof params.noteIncludes === 'string' ? params.noteIncludes.trim() : '';
+  const rawMarkerKeys = Array.isArray(params.markerKeys)
+    ? params.markerKeys
+    : (typeof params.markerKey === 'string' && params.markerKey.trim() ? [params.markerKey.trim()] : []);
+  const markerKeys = rawMarkerKeys.map((key: unknown) => assertValidMindMarkerKey(key).key);
+  const markerMatchMode = params.markerMatchMode ?? 'all';
+  if (!['all', 'any', 'none'].includes(markerMatchMode)) {
+    const error: any = new Error(`Invalid markerMatchMode: ${markerMatchMode}. Allowed: all, any, none`);
+    error.code = 'INVALID_ARGUMENT';
+    throw error;
+  }
+
+  const hasMinDepth = Number.isInteger(params.minDepth);
+  const hasMaxDepth = Number.isInteger(params.maxDepth);
+  const hasAnyFilter = Boolean(
+    query
+    || textIncludes
+    || noteIncludes
+    || markerKeys.length
+    || typeof params.hasMarkers === 'boolean'
+    || typeof params.collapsed === 'boolean'
+    || typeof params.hasChildren === 'boolean'
+    || typeof params.hasNote === 'boolean'
+    || typeof params.hasImage === 'boolean'
+    || hasMinDepth
+    || hasMaxDepth
+    || params.parentId
+    || params.countOnly === true
+    || params.includeMarkerStats === true
+  );
+  if (!hasAnyFilter) {
+    const error: any = new Error('Provide query or at least one filter (markerKeys, hasMarkers, parentId, minDepth, maxDepth, collapsed, hasChildren, hasNote, countOnly, includeMarkerStats)');
+    error.code = 'INVALID_ARGUMENT';
+    throw error;
+  }
+
   const caseSensitive = params.caseSensitive === true;
   const needle = caseSensitive ? query : query.toLowerCase();
-  const limit = Math.max(1, Math.min(200, Number.parseInt(String(params.limit ?? 50), 10) || 50));
-  const nodes = getMindNodes();
-  if (!nodes) throw new Error('Mind document is not ready');
-  const results: any[] = [];
-  for (const [nodeId, node] of Object.entries(nodes)) {
-    const text = mcpGetNodeText(node);
-    const note = typeof mcpGetNodeNote(node) === 'string' ? mcpGetNodeNote(node) : '';
-    const haystack = caseSensitive ? `${text}\n${note}` : `${text}\n${note}`.toLowerCase();
-    if (!haystack.includes(needle)) continue;
-    results.push(mcpSerializeNode(nodeId, params));
-    if (results.length >= limit) break;
+  const normalizedTextIncludes = caseSensitive ? textIncludes : textIncludes.toLowerCase();
+  const normalizedNoteIncludes = caseSensitive ? noteIncludes : noteIncludes.toLowerCase();
+  const countOnly = params.countOnly === true;
+  const includeMarkerStats = params.includeMarkerStats === true || countOnly;
+  const limit = Math.max(1, Math.min(500, Number.parseInt(String(params.limit ?? 50), 10) || 50));
+  const offset = Math.max(0, Number.parseInt(String(params.offset ?? 0), 10) || 0);
+
+  const candidates = mcpCollectReachableEntries(
+    nodes,
+    roots,
+    typeof params.parentId === 'string' && params.parentId.trim() ? params.parentId.trim() : null,
+    params.includeSelf === true,
+  );
+
+  const matched: Array<{ nodeId: string; node: any; depth: number }> = [];
+  const byMarker: Record<string, number> = {};
+  const byGroup: Record<string, number> = {};
+  let markedCount = 0;
+  let unmarkedCount = 0;
+
+  for (const entry of candidates) {
+    const { node, depth } = entry;
+    if (hasMinDepth && depth < params.minDepth) continue;
+    if (hasMaxDepth && depth > params.maxDepth) continue;
+    const childIds = Array.isArray(node.children) ? node.children : [];
+    if (typeof params.hasChildren === 'boolean' && (childIds.length > 0) !== params.hasChildren) continue;
+    if (typeof params.collapsed === 'boolean' && (!!node.collapsed) !== params.collapsed) continue;
+
+    const noteRaw = mcpGetNodeNote(node);
+    const noteStr = typeof noteRaw === 'string' ? noteRaw : '';
+    if (typeof params.hasNote === 'boolean' && (noteStr.trim().length > 0) !== params.hasNote) continue;
+    if (typeof params.hasImage === 'boolean') {
+      const hasImg = Boolean(node?.image) || (Array.isArray(node?.images) && node.images.length > 0);
+      if (hasImg !== params.hasImage) continue;
+    }
+
+    const rawNodeMarkers = Array.isArray(node.markers)
+      ? node.markers
+      : (Array.isArray(node.markerKeys) ? node.markerKeys : []);
+    const nodeMarkers: string[] = rawNodeMarkers
+      .map((item: unknown) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean);
+    if (typeof params.hasMarkers === 'boolean' && (nodeMarkers.length > 0) !== params.hasMarkers) continue;
+    if (markerKeys.length) {
+      if (markerMatchMode === 'all' && !markerKeys.every((key: string) => nodeMarkers.includes(key))) continue;
+      if (markerMatchMode === 'any' && !markerKeys.some((key: string) => nodeMarkers.includes(key))) continue;
+      if (markerMatchMode === 'none' && markerKeys.some((key: string) => nodeMarkers.includes(key))) continue;
+    }
+
+    if (needle || normalizedTextIncludes || normalizedNoteIncludes) {
+      const text = mcpGetNodeText(node);
+      const cmpText = caseSensitive ? text : text.toLowerCase();
+      const cmpNote = caseSensitive ? noteStr : noteStr.toLowerCase();
+      if (needle && !cmpText.includes(needle) && !cmpNote.includes(needle)) continue;
+      if (normalizedTextIncludes && !cmpText.includes(normalizedTextIncludes)) continue;
+      if (normalizedNoteIncludes && !cmpNote.includes(normalizedNoteIncludes)) continue;
+    }
+
+    matched.push(entry);
+
+    if (includeMarkerStats) {
+      if (nodeMarkers.length) {
+        markedCount += 1;
+        const groupsSeen = new Set<string>();
+        for (const key of nodeMarkers) {
+          byMarker[key] = (byMarker[key] || 0) + 1;
+          const groupKey = getMindMarkerMeta(key)?.groupKey || key.split(':')[0] || 'unknown';
+          if (!groupsSeen.has(groupKey)) {
+            groupsSeen.add(groupKey);
+            byGroup[groupKey] = (byGroup[groupKey] || 0) + 1;
+          }
+        }
+      } else {
+        unmarkedCount += 1;
+      }
+    }
   }
-  return { query, results };
+
+  const totalMatchedCount = matched.length;
+  const results = countOnly
+    ? []
+    : matched.slice(offset, offset + limit).map(({ nodeId, depth }) => mcpSerializeNode(nodeId, {
+        ...params,
+        _nodes: nodes,
+        depth,
+        includeMarkers: params.includeMarkers === true || markerKeys.length > 0 || typeof params.hasMarkers === 'boolean',
+        includeCollapsed: params.includeCollapsed === true || typeof params.collapsed === 'boolean',
+      }));
+
+  const response: any = {
+    boardId,
+    query: query || null,
+    totalMatchedCount,
+    returnedCount: results.length,
+    truncated: !countOnly && offset + results.length < totalMatchedCount,
+    results,
+  };
+  if (includeMarkerStats) {
+    response.markerStats = {
+      totalMatched: totalMatchedCount,
+      markedCount,
+      unmarkedCount,
+      byMarker,
+      byGroup,
+    };
+  }
+  return response;
 }
 
 function mcpFindNodesByFilter(params: any = {}) {
-  const nodes = getMindNodes();
-  if (!nodes) throw new Error('Mind document is not ready');
-  const limit = Math.max(1, Math.min(200, Number.parseInt(String(params.limit ?? 50), 10) || 50));
-  const textIncludes = typeof params.textIncludes === 'string' && params.textIncludes
-    ? params.textIncludes.toLowerCase()
-    : null;
-  const results: any[] = [];
-  for (const [nodeId, node] of Object.entries(nodes)) {
-    const images = mcpGetImageSummary(node);
-    const note = mcpGetNodeNote(node);
-    const childIds = Array.isArray((node as any).children) ? (node as any).children : [];
-    if (typeof params.hasNote === 'boolean' && (!!note) !== params.hasNote) continue;
-    if (typeof params.hasImage === 'boolean' && (images.length > 0) !== params.hasImage) continue;
-    if (typeof params.hasChildren === 'boolean' && (childIds.length > 0) !== params.hasChildren) continue;
-    if (textIncludes && !mcpGetNodeText(node).toLowerCase().includes(textIncludes)) continue;
-    results.push(mcpSerializeNode(nodeId, params));
-    if (results.length >= limit) break;
-  }
-  return { results };
+  return mcpSearchNodes(params);
 }
 
 function mcpUpdateNodeNote(nodeId: string, note: string) {

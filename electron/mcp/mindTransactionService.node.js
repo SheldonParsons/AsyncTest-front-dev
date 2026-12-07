@@ -1,34 +1,34 @@
 import { randomUUID } from 'node:crypto';
 import {
+  addMindDocNodeMarker,
   cloneJson,
+  collapseMindDocToLevel,
   copyMindDocSubtree,
   createMindDocNode,
   createMindDocNodes,
   deleteMindDocNode,
   moveMindDocNode,
+  removeMindDocNodeMarker,
+  setMindDocNodeCollapsed,
+  setMindDocNodeMarkers,
   updateMindDocNodeMetadata,
   updateMindDocNodeNote,
+  updateMindDocNodeRichText,
+  updateMindDocNodeStyle,
   updateMindDocNodeText,
 } from './mindContentService.node.js';
 
 const OPERATION_METHODS = {
   update_text: (doc, op) => updateMindDocNodeText(doc, op.nodeId, op.text, op),
+  update_rich_text: (doc, op) => updateMindDocNodeRichText(doc, op.nodeId, op, op),
+  update_style: (doc, op) => updateMindDocNodeStyle(doc, op.nodeId, op.style, op),
   update_note: (doc, op) => updateMindDocNodeNote(doc, op.nodeId, op.note, op),
   update_metadata: (doc, op) => updateMindDocNodeMetadata(doc, op.nodeId, op.metadata, op),
-  set_markers: (doc, op) => updateMindDocNodeMetadata(doc, op.nodeId, { markers: op.markers }, op),
-  add_marker: (doc, op) => {
-    const current = getNode(doc, op.nodeId);
-    const markers = new Set(normalizeMarkers(current?.markers ?? current?.markerKeys));
-    markers.add(String(op.markerKey || ''));
-    markers.delete('');
-    return updateMindDocNodeMetadata(doc, op.nodeId, { markers: [...markers] }, op);
-  },
-  remove_marker: (doc, op) => {
-    const current = getNode(doc, op.nodeId);
-    const markers = normalizeMarkers(current?.markers ?? current?.markerKeys)
-      .filter((marker) => marker !== String(op.markerKey || ''));
-    return updateMindDocNodeMetadata(doc, op.nodeId, { markers }, op);
-  },
+  set_collapsed: (doc, op) => setMindDocNodeCollapsed(doc, op.nodeId, op.collapsed, op),
+  collapse_to_level: (doc, op) => collapseMindDocToLevel(doc, op),
+  set_markers: (doc, op) => setMindDocNodeMarkers(doc, op.nodeId, op.markers, op),
+  add_marker: (doc, op) => addMindDocNodeMarker(doc, op.nodeId, op.markerKey, op),
+  remove_marker: (doc, op) => removeMindDocNodeMarker(doc, op.nodeId, op.markerKey, op),
   set_root_secrecy: (doc, op) => updateMindDocNodeMetadata(doc, op.nodeId || getRootNodeId(doc, op.boardId), { secrecy: op.secrecy }, op),
   create_node: (doc, op) => createMindDocNode(doc, op.parentId, op.text, op),
   create_nodes: (doc, op) => createMindDocNodes(doc, op.parentId, op.nodes, op),
@@ -56,6 +56,18 @@ const OPERATION_TYPE_ALIASES = {
   set_text: 'update_text',
   rename: 'update_text',
   rename_node: 'update_text',
+  highlight_text: 'update_rich_text',
+  set_rich_text: 'update_rich_text',
+  rich_text: 'update_rich_text',
+  set_style: 'update_style',
+  set_node_style: 'update_style',
+  patch_style: 'update_style',
+  collapse_node: 'set_collapsed',
+  expand_node: 'set_collapsed',
+  set_collapse: 'set_collapsed',
+  expand_to_level: 'collapse_to_level',
+  set_collapse_depth: 'collapse_to_level',
+  fold_to_level: 'collapse_to_level',
   set_note: 'update_note',
   create: 'create_node',
   add: 'create_node',
@@ -189,7 +201,13 @@ function validateOperations(operations) {
       };
       throw error;
     }
-    return resolvedType === operation.type ? operation : { ...operation, type: resolvedType };
+    const rawLower = typeof operation.type === 'string' ? operation.type.trim().toLowerCase() : '';
+    const normalizedOp = resolvedType === operation.type ? operation : { ...operation, type: resolvedType };
+    if (resolvedType === 'set_collapsed' && typeof normalizedOp.collapsed !== 'boolean') {
+      if (rawLower === 'collapse_node') return { ...normalizedOp, collapsed: true };
+      if (rawLower === 'expand_node') return { ...normalizedOp, collapsed: false };
+    }
+    return normalizedOp;
   });
 }
 

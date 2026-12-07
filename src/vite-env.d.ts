@@ -60,6 +60,15 @@ export interface IElectronAPI {
   mindClipboard?: {
     writeNodeClipboard: (payload: { text: string; payload: string }) => Promise<boolean>;
     readNodeClipboard: () => Promise<string | null>;
+    readPastePayload?: (options?: { probeOnly?: boolean }) => Promise<{
+      hasContent?: boolean;
+      hasNodePayload?: boolean;
+      hasImage?: boolean;
+      hasText?: boolean;
+      nodePayload?: string | null;
+      text?: string;
+      imagePngBase64?: string | null;
+    }>;
     writePngImage?: (payload: { bytes: Uint8Array }) => Promise<boolean>;
   },
   amind: any,

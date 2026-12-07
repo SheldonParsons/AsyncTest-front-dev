@@ -6,6 +6,7 @@ import {
   getMindDocumentPatchMutationOptions,
   getMindDocumentPatchPlaybackNodeIds,
   getMindDocumentPatchSubsetMutationOptions,
+  resolveVisibleFocusNodeId,
   type MindDocumentPatch,
 } from '@/mind/mcp/documentPatch';
 
@@ -125,12 +126,13 @@ export async function playMindTransactionPatch(context: MindTransactionPlaybackC
       const cancellation = await context.isCancelled();
       if (cancellation) throwStopped(cancellation);
       applyMindDocumentPatch(context.target, context.patch, 'after');
-      currentNodeId = getMindDocumentPatchFocusNodeId(
+      const rawFocusId = getMindDocumentPatchFocusNodeId(
         context.patch,
         groups[0],
         context.activeBoardId,
         currentNodeId
       );
+      currentNodeId = resolveVisibleFocusNodeId(context.target, rawFocusId, context.activeBoardId);
       if (currentNodeId) context.selectNode(currentNodeId);
       const finalMutationOptions = includeMindDocumentPatchAncestorInvalidations(
         context.target,
@@ -157,12 +159,13 @@ export async function playMindTransactionPatch(context: MindTransactionPlaybackC
       const cancellation = await context.isCancelled();
       if (cancellation) throwStopped(cancellation);
       applyMindDocumentPatchNodeSubset(context.target, context.patch, group, context.activeBoardId);
-      currentNodeId = getMindDocumentPatchFocusNodeId(
+      const rawFocusId = getMindDocumentPatchFocusNodeId(
         context.patch,
         group,
         context.activeBoardId,
         currentNodeId
       );
+      currentNodeId = resolveVisibleFocusNodeId(context.target, rawFocusId, context.activeBoardId);
       if (currentNodeId) context.selectNode(currentNodeId);
       const mutationOptions = includeMindDocumentPatchAncestorInvalidations(
         context.target,
@@ -185,6 +188,7 @@ export async function playMindTransactionPatch(context: MindTransactionPlaybackC
     }
 
     applyMindDocumentPatch(context.target, context.patch, 'after');
+    currentNodeId = resolveVisibleFocusNodeId(context.target, currentNodeId, context.activeBoardId);
     const finalMutationOptions = includeMindDocumentPatchAncestorInvalidations(
       context.target,
       getMindDocumentPatchMutationOptions(context.patch, 'after', context.activeBoardId),
@@ -192,6 +196,7 @@ export async function playMindTransactionPatch(context: MindTransactionPlaybackC
     );
     await context.applyMutation('mcp:transaction-finalize', {
       invalidateSubtreeHeightNodeIds: finalMutationOptions.invalidateSubtreeHeightNodeIds,
+      hiddenNodeIds: finalMutationOptions.hiddenNodeIds,
       ensureVisibleNodeIds: currentNodeId ? [currentNodeId] : [],
       smoothEnsureVisible: true,
       forceFullEdgeRebuild: true,

@@ -4,6 +4,7 @@ import {
   buildMindDocumentPatch,
   getMindDocumentPatchMutationOptions,
   includeMindDocumentPatchAncestorInvalidations,
+  resolveVisibleFocusNodeId,
   type MindDocumentPatch,
 } from '@/mind/mcp/documentPatch';
 
@@ -59,13 +60,18 @@ export function createMindTransactionCommand(
       getMindDocumentPatchMutationOptions(patch, direction, activeBoardId),
       activeBoardId
     );
+    const fallbackFocusIds = [...new Set(
+      getFocusNodeIds(commit.changed)
+        .map((id) => resolveVisibleFocusNodeId(context.getMutableDoc(), id, activeBoardId))
+        .filter((id): id is string => !!id)
+    )];
     void context.applyMutation(reason, {
       ...mutationOptions,
       forceFullEdgeRebuild: true,
       useLayoutChangedNodeIds: true,
       ensureVisibleNodeIds: mutationOptions.ensureVisibleNodeIds.length
         ? mutationOptions.ensureVisibleNodeIds
-        : getFocusNodeIds(commit.changed),
+        : fallbackFocusIds,
     });
   };
 

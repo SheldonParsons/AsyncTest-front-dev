@@ -13,6 +13,8 @@ import { createMindFontService } from './fontService.node.js';
 import { createMindRecoveryStore } from './recoveryStore.node.js';
 import { migrateLegacyMindStyles } from './styleMigration.node.js';
 import { removeMindRootDescendants } from './mcpDocumentService.node.js';
+import { createMindDocNodes } from '../mcp/mindContentService.node.js';
+import { normalizeMindMarkerKeys } from '../../src/mind/markerRegistry.js';
 
 const MIND_WORKSPACE_WINDOW_KEY = 'mind:workspace';
 
@@ -517,39 +519,14 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     if (!board || !rootNode) return doc;
 
     if (typeof options.rootText === 'string') rootNode.text = options.rootText;
-    if (Array.isArray(options.rootMarkers)) rootNode.markers = [...new Set(options.rootMarkers.map(String).filter(Boolean))];
+    if (Array.isArray(options.rootMarkers)) {
+      rootNode.markers = normalizeMindMarkerKeys(options.rootMarkers, { strict: true, exclusiveByGroup: true });
+    }
     if (options.rootSecrecy !== undefined) rootNode.secrecy = options.rootSecrecy == null ? null : cloneForMcpDoc(options.rootSecrecy);
 
     if (Array.isArray(options.children)) {
       removeMindRootDescendants(board, rootId);
-      const appendNodeTree = (parentId, rawSpec, indexPath) => {
-        const spec = normalizeMcpNodeSpec(rawSpec);
-        const nodeId = `mcp-node-${Date.now().toString(36)}-${indexPath.join('-')}`;
-        board.nodes[nodeId] = {
-          id: nodeId,
-          parentId,
-          text: String(spec.text ?? spec.title ?? ''),
-          children: [],
-          images: [],
-        };
-        if (spec.note != null) board.nodes[nodeId].note = String(spec.note);
-        if (Array.isArray(spec.markers)) {
-          board.nodes[nodeId].markers = [...new Set(spec.markers.map(String).filter(Boolean))];
-        }
-        if (spec.secrecy !== undefined) {
-          board.nodes[nodeId].secrecy = spec.secrecy == null ? null : cloneForMcpDoc(spec.secrecy);
-        }
-        if (spec.metadata && typeof spec.metadata === 'object') {
-          Object.assign(board.nodes[nodeId], cloneForMcpDoc(spec.metadata));
-        }
-        const parent = board.nodes[parentId];
-        if (!Array.isArray(parent.children)) parent.children = [];
-        parent.children.push(nodeId);
-        if (Array.isArray(spec.children)) {
-          spec.children.forEach((child, childIndex) => appendNodeTree(nodeId, child, [...indexPath, childIndex + 1]));
-        }
-      };
-      options.children.forEach((child, index) => appendNodeTree(rootId, child, [index + 1]));
+      createMindDocNodes(doc, rootId, options.children, { boardId: activeBoardId, maxNodes: 5000 });
     }
     return doc;
   }

@@ -96,16 +96,16 @@ const SUMMARY_BRACE_STROKE = '#111111';
 const SUMMARY_BRACE_TEXT = '#111111';
 const BULK_SELECTION_OVERLAY_LIMIT = 512;
 const TEXT_DECORATION_OFFSET_MAP = [
-  { fontSize: 12, underlineFromBaseline: 10, strikeFromContentTop: 2.5 },
-  { fontSize: 14, underlineFromBaseline: 11.7, strikeFromContentTop: 3.6 },
-  { fontSize: 16, underlineFromBaseline: 13.3, strikeFromContentTop: 5.0 },
-  { fontSize: 18, underlineFromBaseline: 15, strikeFromContentTop: 5.6 },
-  { fontSize: 20, underlineFromBaseline: 16.7, strikeFromContentTop: 6.3 },
-  { fontSize: 24, underlineFromBaseline: 20, strikeFromContentTop: 7.6 },
-  { fontSize: 28, underlineFromBaseline: 23.3, strikeFromContentTop: 8.8 },
-  { fontSize: 32, underlineFromBaseline: 26.7, strikeFromContentTop: 10.1 },
-  { fontSize: 36, underlineFromBaseline: 30, strikeFromContentTop: 11.3 },
-  { fontSize: 48, underlineFromBaseline: 40, strikeFromContentTop: 15 },
+  { fontSize: 12, underlineFromBaseline: 2.4, strikeFromContentTop: 2.5 },
+  { fontSize: 14, underlineFromBaseline: 2.8, strikeFromContentTop: 3.6 },
+  { fontSize: 16, underlineFromBaseline: 3.2, strikeFromContentTop: 5.0 },
+  { fontSize: 18, underlineFromBaseline: 3.6, strikeFromContentTop: 5.6 },
+  { fontSize: 20, underlineFromBaseline: 4.0, strikeFromContentTop: 6.3 },
+  { fontSize: 24, underlineFromBaseline: 4.8, strikeFromContentTop: 7.6 },
+  { fontSize: 28, underlineFromBaseline: 5.6, strikeFromContentTop: 8.8 },
+  { fontSize: 32, underlineFromBaseline: 6.4, strikeFromContentTop: 10.1 },
+  { fontSize: 36, underlineFromBaseline: 7.2, strikeFromContentTop: 11.3 },
+  { fontSize: 48, underlineFromBaseline: 9.6, strikeFromContentTop: 15 },
 ] as const;
 
 function resolveMappedDecorationOffsets(fontSize: number) {

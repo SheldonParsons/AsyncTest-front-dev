@@ -129,6 +129,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     mindClipboard: {
         writeNodeClipboard: (payload) => ipcRenderer.invoke('clipboard:writeMindNodes', payload),
         readNodeClipboard: () => ipcRenderer.invoke('clipboard:readMindNodes'),
+        readPastePayload: (options) => ipcRenderer.invoke('clipboard:readMindPastePayload', options),
         writePngImage: (payload) => ipcRenderer.invoke('clipboard:writePngImage', payload),
     },
 

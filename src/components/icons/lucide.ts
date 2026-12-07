@@ -10,4 +10,7 @@ export {
   Pencil, Maximize2, Crosshair, Map as MapIcon, ListTree, Image as ImageIcon, Minus,
   ChevronUp, Replace, MousePointerClick, AlignLeft, AlignCenter, AlignRight,
   Bold, Italic, Underline, Strikethrough, Palette, Tag,
+  Scissors, ClipboardPaste, CornerDownRight, CornerLeftUp, Braces, Shield,
+  ChevronsDownUp, ChevronsUpDown, FoldVertical, UnfoldVertical, Eraser,
+  Paintbrush, Link2, ListPlus,
 } from '@lucide/vue'

@@ -358,6 +358,28 @@ ipcMain.handle('clipboard:readMindNodes', async () => {
   return mindNodesClipboardPayload;
 });
 
+ipcMain.handle('clipboard:readMindPastePayload', async (event, options = {}) => {
+  const probeOnly = Boolean(options?.probeOnly);
+  const text = clipboard.readText() || '';
+  const hasNodePayload = Boolean(mindNodesClipboardPayload && text === mindNodesClipboardText);
+  const image = clipboard.readImage();
+  const hasImage = !image.isEmpty();
+  if (probeOnly) {
+    return {
+      hasContent: hasNodePayload || hasImage || text.trim().length > 0,
+      hasNodePayload,
+      hasImage,
+      hasText: text.trim().length > 0,
+    };
+  }
+  return {
+    nodePayload: hasNodePayload ? mindNodesClipboardPayload : null,
+    text,
+    hasImage,
+    imagePngBase64: hasImage ? image.toPNG().toString('base64') : null,
+  };
+});
+
 ipcMain.handle('clipboard:writePngImage', async (event, { bytes } = {}) => {
   if (!bytes) return false;
   const buffer = Buffer.isBuffer(bytes)
@@ -645,10 +667,17 @@ ipcMain.handle('wm:popupMenu', async (event, options = {}) => {
     };
     const buildMenuItems = (menuItems = []) =>
       menuItems.map((item) => {
+        if (item?.type === 'separator') {
+          return { type: 'separator' };
+        }
         const template = {
           label: item.label,
           enabled: item.enabled !== false,
         };
+        if (typeof item.accelerator === 'string' && item.accelerator.trim()) {
+          template.accelerator = item.accelerator.trim();
+          template.registerAccelerator = false;
+        }
         if (Array.isArray(item.submenu) && item.submenu.length) {
           template.submenu = Menu.buildFromTemplate(buildMenuItems(item.submenu));
         } else {
