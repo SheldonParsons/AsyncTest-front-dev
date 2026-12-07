@@ -145,7 +145,7 @@ onBeforeUnmount(() => {
 .mind-shortcuts-modal {
   width: min(760px, 100%);
   max-height: min(82vh, 640px);
-  overflow-y: auto;
+  overflow: hidden;
   border-radius: 16px;
   border: 1px solid rgba(15, 23, 42, 0.12);
   background: rgba(255, 255, 255, 0.96);
@@ -164,6 +164,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   padding: 16px 20px 12px;
   border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  flex-shrink: 0;
 }
 
 .mind-shortcuts-modal__title-row {
@@ -195,6 +196,9 @@ onBeforeUnmount(() => {
 }
 
 .mind-shortcuts-modal__grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px 24px;
@@ -273,5 +277,6 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 </style>

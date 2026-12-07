@@ -2294,12 +2294,14 @@ function onLexicalDomMetrics(metrics: { nodeId: string; width: number; height: n
     return;
   }
   editingDomMetrics.value = metrics;
-  // Plan A: only re-sync when DOM actually overflows the predicted text box height/width
-  // (e.g. Windows DirectWrite / custom font advance drift or mixed inline fontSize).
-  if (
-    preview &&
-    (metrics.height > preview.textLineBoxHeight + 1 || metrics.width > preview.measuredTextW + 1)
-  ) {
+  // Plan A: re-sync when live DOM overflows the predicted box, OR when a previously
+  // DOM-expanded preview can now shrink back down (e.g. after backspacing a newline).
+  const domOverflowed =
+    !!preview && (metrics.height > preview.textLineBoxHeight + 1 || metrics.width > preview.measuredTextW + 1);
+  const domShrunkAfterExpand =
+    !!preview?.wasDomExpanded &&
+    (metrics.height < preview.measuredTextH - 1 || metrics.width < preview.measuredTextW - 1);
+  if (domOverflowed || domShrunkAfterExpand) {
     scheduleEditingPreviewRelayout();
   }
 }
@@ -2313,6 +2315,7 @@ const editingPreview = ref<null | {
   lineCount: number;
   textLineBoxTop: number;
   textLineBoxHeight: number;
+  wasDomExpanded?: boolean;
 }>(null);
 const editingWidthPreview = ref<null | {
   nodeId: string;
@@ -7743,14 +7746,15 @@ function relayoutEditingPreviewNow() {
     domMetrics && domMetrics.height > measuredLayout.contentHeight + 1
       ? Math.min(NODE_H_HARD_MAX, Math.ceil(domMetrics.height))
       : measuredLayout.contentHeight;
-  const effectiveTextLayout =
-    effectiveContentWidth !== measuredLayout.contentWidth || effectiveContentHeight !== measuredLayout.contentHeight
-      ? {
-          ...measuredLayout,
-          contentWidth: effectiveContentWidth,
-          contentHeight: effectiveContentHeight,
-        }
-      : measuredLayout;
+  const wasDomExpanded =
+    effectiveContentWidth !== measuredLayout.contentWidth || effectiveContentHeight !== measuredLayout.contentHeight;
+  const effectiveTextLayout = wasDomExpanded
+    ? {
+        ...measuredLayout,
+        contentWidth: effectiveContentWidth,
+        contentHeight: effectiveContentHeight,
+      }
+    : measuredLayout;
   const textGeometry = computeNodeTextGeometry(ctx, effectiveTextLayout, textStyle, image);
   const minNodeWidth = getNodeMinimumWidth(liveStyleNode, liveRichText, image, styleContext);
   const previousPreview = editingPreview.value?.nodeId === session.nodeId ? editingPreview.value : null;
@@ -7775,6 +7779,7 @@ function relayoutEditingPreviewNow() {
     lineCount: measuredLayout.lineCount,
     textLineBoxTop: textGeometry.textLineBoxTop,
     textLineBoxHeight: textGeometry.textLineBoxHeight,
+    wasDomExpanded,
   };
   editingRelayoutCount += 1;
   const lineCountChanged = !!previousPreview && previousPreview.lineCount !== measuredLayout.lineCount;
@@ -8097,6 +8102,9 @@ function onLexicalEditorChange(state: SerializedLexicalEditorState) {
   };
   if (isLexicalStateEqual(nextState, editingDraftLexicalState.value)) return;
   editingDraftLexicalState.value = nextState;
+  // Clear stale DOM metrics from the previous keystroke so deleting a newline or shortening
+  // text shrinks the node height/width immediately on this frame instead of staying stuck.
+  editingDomMetrics.value = null;
   scheduleEditingPreviewRelayout();
 }
 
