@@ -4,12 +4,19 @@
  * 对齐 Python `core/ops.py::screen()`，但去掉了 `compare` 像素对比
  * （Python 侧依赖 PNG 解码，本仓暂无解码依赖；对比能力留到需要时再补）。
  * 额外返回 `dataUrl`，供界面直接 <img> 渲染，避免渲染进程再读一次文件。
+ *
+ * **为什么有两条取值路线**：Windows 上 `adb exec-out screencap -p` 的二进制
+ * 要经 stdout 管道回到 Node。管道句柄一旦被当成文本模式，遇 `\x1a`（Ctrl-Z）
+ * 就当 EOF —— 而 PNG 签名的第 7 个字节恰好是 `0x1A`，于是数据被截在 6 字节，
+ * 表现为「截图数据过短」。所以 exec-out 拿不到完整 PNG 时，退到
+ * 「设备端落盘 + adb pull」，那是 adb 自己的文件传输通道，不经过 stdout。
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
-import { adbReadBytes, resolveSerial } from '../core/adb.js';
+import { adbRead, adbReadBytes, resolveSerial } from '../core/adb.js';
 import { TestBayError } from '../core/errors.js';
 import { safeSegment, stateDir } from '../core/state.js';
 
@@ -35,9 +42,35 @@ export function pngSize(buffer) {
   return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
 }
 
+/** 数据是否完整到能读出尺寸（签名 + 长度 + IHDR 全过才算） */
+export function looksLikePng(buffer) {
+  try {
+    pngSize(buffer);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** 截图输出目录：`<state>/screens` */
 export function screensDir() {
   return path.join(stateDir(), 'screens');
+}
+
+/** 错误取一句话（诊断串里不能塞整个堆栈） */
+function brief(error) {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.length > 70 ? `${text.slice(0, 70)}…` : text;
+}
+
+/** 静默删文件 */
+function removeQuiet(target) {
+  if (!target) return;
+  try {
+    fs.rmSync(target, { force: true });
+  } catch {
+    /* ignore */
+  }
 }
 
 /**
@@ -49,7 +82,59 @@ export async function captureScreen(config, options = {}) {
   const { serial: requested = null, out = null } = options;
   const serial = await resolveSerial(config, requested);
 
-  const buffer = await adbReadBytes(config, serial, ['exec-out', 'screencap', '-p'], { timeout: 60 });
+  /** 成功走过的路线记一笔，失败时拼进 hint，省得用户只看到一句"过短" */
+  const attempts = [];
+  /** @type {Buffer | null} */
+  let buffer = null;
+
+  // 路线一：exec-out 直取二进制（最快，绝大多数环境可用）
+  try {
+    const bytes = await adbReadBytes(config, serial, ['exec-out', 'screencap', '-p'], { timeout: 60 });
+    attempts.push(`exec-out ${bytes.length}B`);
+    if (looksLikePng(bytes)) buffer = bytes;
+  } catch (error) {
+    attempts.push(`exec-out 失败(${brief(error)})`);
+  }
+
+  // 路线二：设备端落盘 + pull，绕开 stdout 二进制管道
+  if (!buffer) {
+    const stampId = `${process.pid}-${Date.now()}`;
+    const remote = `/data/local/tmp/cwz-screen-${stampId}.png`;
+    const local = path.join(os.tmpdir(), `cwz-screen-${stampId}.png`);
+    try {
+      await adbRead(config, serial, ['shell', 'screencap', '-p', remote], { timeout: 60 });
+      await adbRead(config, serial, ['pull', remote, local], { timeout: 60 });
+      /** @type {Buffer | null} */
+      let pulled = null;
+      try {
+        pulled = fs.readFileSync(local);
+      } catch {
+        pulled = null;
+      }
+      attempts.push(`pull ${pulled ? pulled.length : 0}B`);
+      if (pulled && looksLikePng(pulled)) buffer = pulled;
+    } catch (error) {
+      attempts.push(`pull 失败(${brief(error)})`);
+    } finally {
+      removeQuiet(local);
+      // 设备端临时文件尽量清掉；失败不影响已经拿到或即将报错的结果
+      try {
+        await adbRead(config, serial, ['shell', 'rm', '-f', remote], { timeout: 15 });
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  if (!buffer) {
+    throw new TestBayError(
+      'E_PNG_INVALID',
+      `截图失败：adb 没有返回完整的 PNG 数据（${attempts.join(' · ')}）`,
+      '字节数为 0 多为设备正在启动或已掉线；只有个位数是 Windows 下 adb 二进制管道被 Ctrl-Z 截断。'
+        + '重启模拟器后重试，仍失败请把这条提示原文发回',
+    );
+  }
+
   const { width, height } = pngSize(buffer);
 
   const target = out

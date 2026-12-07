@@ -109,6 +109,93 @@ function makeConfig(dir, adb) {
   };
 }
 
+/**
+ * 造一只「exec-out 拿不到图、pull 能拿到」的假 adb：
+ * 模拟 Windows 上 stdout 管道被 Ctrl-Z 截断、只能靠设备端落盘 + pull 兜底的场景。
+ */
+function writeFakeAdbWithPull(dir, pngPath) {
+  if (!isWin) {
+    const script = [
+      '#!/bin/sh',
+      'case "$*" in',
+      `*"devices -l"*) echo "List of devices attached"; echo "${SERIAL}          device product:sdk model:sdk transport_id:1"; exit 0 ;;`,
+      '*" pull "*) cp "$4" "$5"; exit 0 ;;',
+      '*"screencap"*) echo "truncated"; exit 0 ;;',
+      'esac',
+      'echo OK',
+      'exit 0',
+    ].join('\n');
+    const file = path.join(dir, 'adb');
+    fs.writeFileSync(file, `${script}\n`, 'utf8');
+    fs.chmodSync(file, 0o755);
+    return file;
+  }
+  const lines = [
+    '@echo off',
+    'echo %* | findstr /C:"devices -l" >nul',
+    'if not errorlevel 1 goto DEV',
+    'echo %* | findstr /C:" pull " >nul',
+    'if not errorlevel 1 goto PULL',
+    'echo %* | findstr /C:"screencap" >nul',
+    'if not errorlevel 1 goto SHOT',
+    'echo OK',
+    'exit /b 0',
+    ':DEV',
+    'echo List of devices attached',
+    `echo ${SERIAL}          device product:sdk model:sdk transport_id:1`,
+    'exit /b 0',
+    ':SHOT',
+    'echo truncated',
+    'exit /b 0',
+    ':PULL',
+    `copy /y "${pngPath}" "%~5" >nul`,
+    'echo 1 file pulled',
+    'exit /b 0',
+  ];
+  const file = path.join(dir, 'adb.bat');
+  fs.writeFileSync(file, `${lines.join('\r\n')}\r\n`, 'utf8');
+  return file;
+}
+
+test('exec-out 只拿到截断数据时回退到 pull 通道', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-screen-pull-'));
+  setStateDir(dir);
+  const pngPath = path.join(dir, 'source.png');
+  fs.writeFileSync(pngPath, makePngHeader(1080, 2340));
+  const config = makeConfig(dir, writeFakeAdbWithPull(dir, pngPath));
+
+  const result = await captureScreen(config, { serial: SERIAL });
+  assert.equal(result.width, 1080);
+  assert.equal(result.height, 2340);
+  assert.equal(result.bytes, 33);
+  assert.ok(result.dataUrl.startsWith('data:image/png;base64,'));
+  assert.ok(fs.existsSync(result.path), '成功时应当落盘');
+
+  setStateDir(null);
+});
+
+test('两条路线都拿不到 PNG 时报错且不落盘', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-screen-bad-'));
+  setStateDir(dir);
+  // 这里用普通假 adb：pull 分支不存在，回退路线也拿不到文件
+  const config = makeConfig(dir, writeFakeAdb(dir, 'truncated'));
+
+  await assert.rejects(
+    () => captureScreen(config, { serial: SERIAL }),
+    (error) => {
+      assert.equal(error.code, 'E_PNG_INVALID');
+      assert.match(error.message, /exec-out/);
+      assert.match(error.message, /pull/);
+      return true;
+    },
+  );
+
+  const shots = fs.existsSync(screensDir()) ? fs.readdirSync(screensDir()) : [];
+  assert.deepEqual(shots, [], '失败时不应留下文件');
+
+  setStateDir(null);
+});
+
 test('captureScreen 遇到非 PNG 数据要报错且不落盘', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-screen-'));
   setStateDir(dir);
