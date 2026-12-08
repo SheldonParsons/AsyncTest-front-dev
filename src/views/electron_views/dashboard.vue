@@ -52,7 +52,7 @@
               alt="AsyncTest Vibe" />
           </div>
           <h3 class="card-title">AsyncTest Vibe</h3>
-          <p class="card-description">Vibe Requirement</p>
+          <p class="card-description">知识库 · MCP 与原文工作区</p>
         </div>
 
         <!-- 更多功能 -->
@@ -161,27 +161,25 @@ async function openVibeWorkbench() {
   if (electronAPI?.wm?.open) {
     await electronAPI.wm.open({
       key: 'vibe-workbench',
-      width: 1600,
-      height: 830,
-      minWidth: 1280,
-      minHeight: 720,
-      title: 'AsyncTest Vibe',
-      route: '/vibe',
-      nativeHeaderless: true,
+      width: 1440,
+      height: 860,
+      minWidth: 1120,
+      minHeight: 700,
+      title: 'AsyncTest Vibe 知识库',
+      route: '/kb',
+      nativeHeaderless: false,
       frameless: false,
       hideMainOnOpen: false,
       closeBehavior: 'platform',
-      // 不透明黑底：macOS 透明窗口里 HTML <video> 走独立硬件叠加层、不与透明窗口合成，
-      // 会出现「开窗闪一下就没」的现象。hero 本就是纯黑底，透明无用，改回不透明即可正常放视频。
       transparent: false,
-      backgroundColor: '#000000',
-      openDevTools: true, // dev 下自动开 DevTools（detach），方便看首屏网络加载体积
+      backgroundColor: '#f8fafc',
+      openDevTools: false,
       query: { windowKey: 'vibe-workbench' },
     })
     return
   }
 
-  router.push({ name: 'vibeWorkbench' })
+  router.push({ name: 'vibeKbWorkspace' })
 }
 
 // 更多功能

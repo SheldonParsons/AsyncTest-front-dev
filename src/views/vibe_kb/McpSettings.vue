@@ -211,6 +211,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import GlobalStatus from '@/global'
 import {
   ArrowLeft,
   CircleAlert,
@@ -257,7 +258,10 @@ const snippetTabs = [
 const endpointUrl = computed(() => {
   if (service.value?.public_url) return service.value.public_url
   if (service.value?.endpoint_url) return service.value.endpoint_url
-  return `${window.location.origin}/mcp`
+  const origin = window.location.origin.startsWith('http')
+    ? window.location.origin
+    : GlobalStatus.get_product_host()
+  return `${origin.replace(/\/$/, '')}/mcp`
 })
 
 const currentSnippet = computed(() => {

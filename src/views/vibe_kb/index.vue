@@ -436,6 +436,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
+import GlobalStatus from '@/global'
 import {
   BookOpen, Braces, Check, ChevronDown, ChevronRight, Copy, Download,
   FileText, FolderOpen, History, Link2, ListTree, Pencil, Plus,
@@ -835,7 +836,10 @@ async function copyDeepLink() {
   const hash = highlightRange.value
     ? `#L${highlightRange.value.start}${highlightRange.value.end > highlightRange.value.start ? `-L${highlightRange.value.end}` : ''}`
     : ''
-  const link = `${window.location.origin}/kb/${selectedProjectId.value}/doc/${encodeDocRoutePath(currentDoc.value.path)}?rev=${currentDoc.value.rev}${hash}`
+  const origin = window.location.origin.startsWith('http')
+    ? window.location.origin
+    : GlobalStatus.get_product_host()
+  const link = `${origin.replace(/\/$/, '')}/kb/${selectedProjectId.value}/doc/${encodeDocRoutePath(currentDoc.value.path)}?rev=${currentDoc.value.rev}${hash}`
   await navigator.clipboard.writeText(link)
   copiedKey.value = 'link'
   window.setTimeout(() => { if (copiedKey.value === 'link') copiedKey.value = '' }, 1600)
