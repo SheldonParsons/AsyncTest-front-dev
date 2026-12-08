@@ -66,6 +66,10 @@ export function registerTestbayIpc() {
       onStage: (stage) => {
         if (!sender.isDestroyed()) sender.send('testbay:stage', { name, stage });
       },
+      // SDK 安装这类任务要的是细粒度事件（下载百分比、解压输出），单独走一条通道
+      onEvent: (detail) => {
+        if (!sender.isDestroyed()) sender.send('testbay:event', { name, event: detail });
+      },
     });
   });
 

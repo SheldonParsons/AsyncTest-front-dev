@@ -43,20 +43,42 @@ testbay/
 3. `electron/main.js` — 两行 import/init
 4. `electron/preload.js` — 暴露 `electronAPI.testbay`
 
-## 当前进度（批 D-2 设备交互已交付）
+## 当前进度（批 E 引导与安装入口已交付）
 
 | 批次 | 内容 | 状态 |
 |---|---|---|
 | A | 地基与接线、`env_check` / `device_list` / `sdk_dir` | 已完成 |
 | B | 设备启停 `device_start/stop`、`show_emulator`、就绪等待、归属记录、阶段推送 | 已完成 |
 | C1 | `apk_inspect` / `apk_install` / `app_launch` / `file_push` / `file_pull` | 已完成 |
-| C2a | `sdk_plan`（缺哪些包）+ `sdk_queue`（队列/许可/取消）+ 安装状态机骨架 | 已完成 |
-| C2b | `sdk_install` / `ime_install`：cmdline-tools 自举、下载校验、解压、sdkmanager 流式进度 | 待做 |
+| C2a | `sdk_plan`（缺哪些包）+ `sdk_queue`（队列/许可/取消）+ 安装状态机 | 已完成 |
+| C2b | `sdk_install` / `ime_install`：cmdline-tools 自举、下载校验、解压、sdkmanager 流式进度 | 已完成 |
 | D-1 | 设备启动窗口形态修正（带窗口、无控制台黑框）+ `screen` 截图 | 已完成 |
 | D-2 | `ui_dump` / `tap` / `swipe` / `input_text` / `keyevent` / `logcat` | 已完成 |
-| E | 六步引导、SettingsPanel、交付文档定稿、打包验收 | 待做 |
+| E | 六步引导、安装入口、`avd_create`、`onboarding_*` | 已完成（打包验收待做） |
 
-**已接入 20 / 25 个工具**，剩下 5 个全在 C2b（`sdk_install`、`ime_install`）和 E（`onboarding_*`）。
+**26 个工具全部接入**，`PENDING_TOOLS` 为空。`cwz_avd_create` 是第 26 个：Python 版只在 GUI 内部能建 AVD（MCP 未暴露），引导第 5 步要「创建并启动」，故正式提为工具。
+
+## 首次引导与「一键补齐」
+
+首次打开（`onboarding.json` 里 `done=false`）自动弹六步引导：
+
+1. **迎接** — 确认 SDK 目录（组件下载到这里，可改）
+2. **体检** — 逐项跑环境检查
+3. **补齐依赖** — 分两组：能自动装的排前面（勾选许可见）；系统级的只给指引
+4. **安装进度** — 逐包状态 + 总进度 + 当前包百分比，可取消
+5. **拉起模拟器** — 有 AVD 就启动，没有就先建（`avd_create`）再启动
+6. **收尾** — 设备在线后可补装 ADBKeyboard，然后进控制台
+
+引导状态落 `%LOCALAPPDATA%\cwz-testbay\onboarding.json`（原子写，坏文件回退「未完成」）。完成后不再自动弹；要重走一遍，点环境面板的「引导」按钮。
+
+**环境面板同时有安装入口**：缺项时出现「安装缺失组件」卡，点开是安装计划（包名 + 原因）、许可勾选、进度、取消。装完自动复检。
+
+**分类规则**（`planFor`）：`avd` 不进「需你手动处理」——它是第 5 步的事；`adb_keyboard` 在没有在线设备时也归手动（`adb install` 打不到设备必然失败，先给假成功只会让人更懵）。
+
+**两个易错点已修**：
+
+- `env_check` 的 AVD 列表改成**先扫磁盘再问 emulator**。emulator 没装时 `avds` 恒为空，会把「明明有实例」误报成「缺少模拟器实例」
+- `resolveBuildTools` 改成**现场探测 sdkmanager**。全新 SDK 上 `config.sdkmanager` 在 `loadConfig` 时定死为 null，而 cmdline-tools 是本次才装进去的，不现场探测就永远拿不到 build-tools 版本 → 队列直接 blocked
 
 **启动只多一个手机窗口**：`cwz_device_start` 默认带原生窗口，点一次「启动」只多出一个模拟器界面，不切 Tab、不自动抓图、没有多余按钮。
 
@@ -68,11 +90,31 @@ testbay/
 
 SDK 安装的队列落在 `%LOCALAPPDATA%\cwz-testbay\sdk-install-queue.json`，是跨次启动的续跑凭据：装到一半关掉程序，下次只补没装成的包。队列文件损坏会报 `E_SDK_QUEUE_CORRUPT` 而**不会静默覆盖**。
 
-C2b 的执行动作由 `tools/sdk-install.js` 的 runner 承担，当前默认 runner 对下载/解压/许可抛 `E_SDK_STAGE_PENDING`；状态机、事件流、取消、续跑已完整可用（由假 runner 单测覆盖）。
-
 启动类长任务会通过 `testbay:stage` 通道把阶段推给渲染进程（`launching → booting → bootanim → package → unlock → ui → ready`），UI 的进度文案直接用这个序列。
 
+SDK 安装的细粒度事件走 `testbay:event` 通道（`download` / `output` / `package_progress` / `package_done` / `package_failed` / `overall`），`electronAPI.testbay.onEvent` 订阅。
+
 未接入的工具调用会返回 `E_TOOL_PENDING` 并标注所属批次，不会静默失败。
+
+## SDK 真装（批 C2b）
+
+四个新模块，都不引第三方依赖：
+
+| 模块 | 职责 | 关键约束 |
+|---|---|---|
+| `core/download.js` | HTTPS 流式下载 | `.part` + Range 续传；服务端回 200 就归零重写，绝不拼脏数据；`AbortSignal` 可取消 |
+| `core/zip.js` | 解压 | 只支持 stored/deflate；**zip-slip 硬拒绝**（`../`、`/abs`、`C:\abs` 全拦）；不支持 ZIP64 |
+| `tools/sdk-repository.js` | 读 Google 仓库 XML | 只挑 channel-0 + 版本 ≤19.0.0 + windows；下载地址必须是 `dl.google.com` 的 https |
+| `core/adb.js::runStream` | 流式跑命令 | 按 `\r\n` / `\r` / `\n` 切行，兼容 sdkmanager 的 `\r` 进度条 |
+
+**为什么锁 cmdline-tools 19.0.0**：23.0 起 `sdkmanager.bat` 只转发 `android.exe`，Windows 上装大包会报「文件被占用」，19.0 是最后一个经典实现。
+
+**为什么现场探测 sdkmanager 而不是用 `config.sdkmanager`**：那个值在 `loadConfig()` 时就定死了，而 cmdline-tools 正是本次刚装进去的——同一个 config 对象里它永远是 `null`，于是「先装 cmdline-tools 再装 platform-tools」会在第二个包直接失败。runner 每次安装前重新 `resolveSdkmanager()`。
+
+**ADBKeyboard**：优先用 `testbay/assets/adbkeyboard.apk` 内置件（离线可用），缺失时按 Gitee → GitHub 依次下载，两个源各用自己的 SHA256。装完自动 `ime enable`。
+
+**runner 可测**：`createInstallRunner(config, overrides)` 的第二个参数能替换下载、解压、仓库解析、sdkmanager 调用，测试因此能离线跑完整链路（含真解压）。
+
 
 ## 设备交互（批 D-2）
 

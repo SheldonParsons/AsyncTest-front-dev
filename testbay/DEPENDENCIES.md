@@ -23,7 +23,7 @@
 
 | 依赖 | 来源 | 支撑功能 | 缺失表现 |
 |---|---|---|---|
-| `ADBKeyboard.apk` | `https://gitee.com/Dillon82/ADBKeyBoard/raw/master/ADBKeyboard.apk`（备源 GitHub） | 中文/特殊字符输入 | 中文输入不可用 |
+| `ADBKeyboard.apk` | 优先内置件 `testbay/assets/adbkeyboard.apk`；缺失时 `https://gitee.com/Dillon82/ADBKeyBoard/raw/master/ADBKeyboard.apk`（备源 GitHub） | 中文/特殊字符输入 | 中文输入不可用 |
 | AEHD 加速器 | Windows 驱动 | 模拟器硬件加速 | 模拟器启动慢或失败 |
 | Java / JRE（17+） | `JAVA_HOME`、PATH，或 Android Studio 自带 JBR | `sdkmanager` 运行 | 无法自动装 SDK 组件 |
 
@@ -39,7 +39,7 @@
 
 | 项 | 用途 |
 |---|---|
-| `%LOCALAPPDATA%\cwz-testbay` | 状态目录：`config.json`、`devices/*.json`、`locks/*.lock`、`onboarding.json` |
+| `%LOCALAPPDATA%\cwz-testbay` | 状态目录：`config.json`、`devices/*.json`、`locks/*.lock`、`onboarding.json`、`sdk-install-queue.json`、`screens/*.png` |
 | `LOCALAPPDATA` / `JAVA_HOME` / `ANDROID_HOME` / `ANDROID_SDK_ROOT` | SDK 与 Java 自动探测 |
 | `ANDROID_AVD_HOME` | 自定义 AVD 目录 |
 
@@ -53,17 +53,26 @@
 - 子进程输出可能是 GBK，`iconv-lite` 回退转码后再解析
 - 超时后必须 kill 整个进程树（`taskkill /T /F`），否则孙进程不退出
 - 无 stdin 输入时显式 `ignore`：打包后的 GUI 会 FreeConsole，继承的 stdin 句柄已失效
+- **`adb exec-out` 的二进制输出可能被 `\x1a`（Ctrl-Z）截断**：PNG 签名第 7 个字节恰好是 `0x1A`，管道按文本模式处理时会当 EOF，截图数据被截在 0~6 字节。`screen` 因此准备了「设备端落盘 + `adb pull`」的兜底路线
+- **`emulator.exe` / `qemu-system-x86_64.exe` 是 CONSOLE 子系统程序**：只给 `CREATE_NO_WINDOW` 会让 qemu 自建一个可见控制台（那个「cmd 黑框」），要用「存在但隐藏的控制台」启动
 
 ### 1.6 Node 侧依赖
 
+掌测舱只用 Node 内置模块，加一个主工程本来就有的 `iconv-lite`。
+
 | 依赖 | 用途 | 引入批次 |
 |---|---|---|
-| `iconv-lite`（已有 ^0.4.24） | GBK 转码 | 批 A |
-| `jszip`（已有 3.10.1） | SDK 包解压 | 批 C |
-| `undici`（已有 8.9.0） | 下载 SDK 仓库 XML 与安装包 | 批 C |
-| `pngjs`（待加） | PNG 编解码 / 像素比较 | 批 D |
-| `fast-xml-parser`（待加） | uiautomator XML / 仓库 XML 解析 | 批 D |
-| `node:test` + `node:assert`（内置） | 单元测试 | 批 A |
+| `iconv-lite` | GBK 转码（主工程已有） | 批 A |
+| `node:test` + `node:assert` | 单元测试（内置） | 批 A |
+
+**刻意没引的依赖**（都实现了等价的内置版本）：
+
+| 没引 | 替代实现 | 原因 |
+|---|---|---|
+| `jszip` / `adm-zip` | `core/zip.js` 手写 ZIP 读取 | 只需解 Google 的 cmdline-tools.zip，读取部分不到 100 行，还能把防 zip-slip 做成硬约束 |
+| `undici` / `axios` | `core/download.js`（`node:https`） | 需要 Range 续传与逐块进度回调，底层 request 最直接 |
+| `fast-xml-parser` | 手写扫描器（uiautomator 控件树 / 仓库 XML） | 两处 XML 结构都极规整、标签种类少，省一个依赖 |
+| `pngjs` | 只读 PNG 的 IHDR 拿宽高 | 截图不需要解码像素；真要像素对比时再议 |
 
 ## 2. 主工程接线点（合并时照单施工）
 

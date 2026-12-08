@@ -221,6 +221,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
             ipcRenderer.on('testbay:stage', handler);
             return () => ipcRenderer.removeListener('testbay:stage', handler);
         },
+        // 细粒度事件推送（SDK 安装的下载百分比、解压输出等）
+        onEvent: (callback) => {
+            const handler = (event, data) => callback(data);
+            ipcRenderer.on('testbay:event', handler);
+            return () => ipcRenderer.removeListener('testbay:event', handler);
+        },
     },
 
     python: {

@@ -59,8 +59,10 @@
             :loading="envLoading"
             :error="envError"
             :setting-sdk="sdkSaving"
+            :install="installCtl"
             @refresh="loadEnv"
             @change-sdk="changeSdkDir"
+            @onboarding="openOnboarding"
           />
           <AppPanel v-if="activeTab === 'app'" :devices="onlineDevices" :call="call" />
           <FilePanel
@@ -88,6 +90,30 @@
     </footer>
 
     <div v-if="globalError" class="tb-toast" role="alert">{{ globalError }}</div>
+
+    <OnboardingOverlay
+      :visible="onboardingVisible"
+      :env-data="envData"
+      :env-loading="envLoading"
+      :env-error="envError"
+      :install="installCtl"
+      :avds="onboardingAvds"
+      :devices="deviceData?.devices ?? []"
+      :busy-avd="busyAvd"
+      :stage="stage"
+      :elapsed="elapsed"
+      :sdk-saving="sdkSaving"
+      :ime-installing="imeInstalling"
+      :launch-error="globalError"
+      @close="onboardingVisible = false"
+      @refresh="loadEnv"
+      @change-sdk="changeSdkDir"
+      @install-confirm="onOnboardingInstall"
+      @create-avd="onOnboardingCreateAvd"
+      @start-device="startDevice"
+      @install-ime="onOnboardingInstallIme"
+      @finish="onOnboardingFinish"
+    />
   </div>
 </template>
 
@@ -104,6 +130,8 @@ import FilePanel from './components/FilePanel.vue';
 import ToolPanel from './components/ToolPanel.vue';
 import McpPanel from './components/McpPanel.vue';
 import LogPanel from './components/LogPanel.vue';
+import OnboardingOverlay from './components/OnboardingOverlay.vue';
+import { useInstall } from './useInstall';
 
 // 类型统一在 ../types.d.ts 声明（JS 化时从主工程 vite-env.d.ts 迁出，补齐 pickFile/mcpConfig）
 type DeviceItem = { serial: string; state: string; avd?: string | null; [key: string]: unknown };
@@ -158,12 +186,41 @@ const busyAvd = ref<string | null>(null);
 const stopping = ref(false);
 const stage = ref('');
 const elapsed = ref(0);
+const onboardingVisible = ref(false);
+const imeInstalling = ref(false);
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 /** 阶段推送的退订函数（启动模拟器时主进程主动推 booting/bootanim/package/unlock/ui/ready） */
 let offStage: (() => void) | null = null;
+/** 安装事件推送的退订函数（SDK 安装的下载百分比、逐包进度） */
+let offEvent: (() => void) | null = null;
+
+/**
+ * SDK 组件安装状态机。
+ *
+ * 环境面板和首次引导共用这一份：安装是长任务，用户中途切 Tab 或关掉引导层
+ * 都不该让进度丢失（掌测舱窗口关闭是「隐藏」语义，渲染进程常驻）。
+ */
+const installCtl = useInstall(call, {
+  onFinish: () => {
+    // 装完（或失败）都补一次体检：成功要看新状态，失败要看还缺什么
+    void loadEnv();
+    void loadDevices();
+  },
+});
 
 const screenImage = computed(() => screenResult.value?.dataUrl ?? null);
 const onlineDevices = computed(() => deviceData.value?.devices.filter((d) => d.state === 'device') ?? []);
+
+/**
+ * 引导第 5 步的 AVD 列表：设备列表与体检报告两处来源合并。
+ * emulator 没装时 `cwz_device_list` 会失败、deviceData 为空，但体检报告里
+ * 仍能扫到磁盘上的 AVD —— 只认一处就会出现「明明有实例却要我新建」。
+ */
+const onboardingAvds = computed(() => {
+  const fromDevice = deviceData.value?.avds ?? [];
+  const fromEnv = ((envData.value as { avds?: string[] } | null)?.avds) ?? [];
+  return [...new Set([...fromDevice, ...fromEnv])];
+});
 
 const statusClass = computed(() => {
   if (!runtime.value) return 'idle';
@@ -198,6 +255,25 @@ function appendLog(name: string, reply: CallResult | null) {
   if (logs.value.length > 200) logs.value.length = 200;
 }
 
+/**
+ * 传给 IPC 之前必须摊平成纯数据。
+ *
+ * `envData` 这类 ref 里的对象在渲染进程被 Vue 包成了 reactive Proxy，
+ * 而 contextBridge / ipcRenderer.invoke 走的是结构化克隆 —— Proxy 不是可克隆
+ * 对象，直接传会抛「An object could not be cloned」。表现就是安装卡永远停在
+ * 「读取安装计划失败 · 0 / 0 项」，因为带 report 参数的那次调用在序列化阶段
+ * 就挂了，主进程根本没收到请求。
+ */
+function toPlainArgs(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object') return {};
+  try {
+    return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+  } catch {
+    // 循环引用或含函数：宁可空参重跑一次体检，也不要让调用直接失败
+    return {};
+  }
+}
+
 async function call(name: string, args: Record<string, unknown> = {}): Promise<CallResult | null> {
   const client = api();
   if (!client) {
@@ -205,7 +281,7 @@ async function call(name: string, args: Record<string, unknown> = {}): Promise<C
     return null;
   }
   try {
-    const reply = await client.call(name, args);
+    const reply = await client.call(name, toPlainArgs(args));
     appendLog(name, reply);
     return reply;
   } catch (e: any) {
@@ -221,7 +297,7 @@ async function quietCall(name: string, args: Record<string, unknown> = {}): Prom
   const client = api();
   if (!client) return null;
   try {
-    return await client.call(name, args);
+    return await client.call(name, toPlainArgs(args));
   } catch {
     return null;
   }
@@ -271,11 +347,44 @@ async function bootstrap() {
 
   if (bridgeReady) {
     await loadEnv();
+    await maybeStartOnboarding();
   } else {
     envLoading.value = false;
     envError.value = '掌测舱链路启动失败，点「刷新」重试';
     globalError.value = globalError.value || '掌测舱链路启动失败，点「刷新」重试';
   }
+}
+
+/**
+ * 首次启动自动弹引导。
+ *
+ * 只看状态文件里的 `done`，不看环境好坏 —— 环境齐的机器也要走一遍
+ * 「检查 → 起模拟器」，否则用户不知道下一步该干嘛。已完成的用户永远不再打扰。
+ */
+async function maybeStartOnboarding() {
+  const reply = await quietCall('cwz_onboarding_state', { check: false });
+  if (!reply?.ok) return;
+  const state = reply.data as { done?: boolean } | null;
+  if (!state?.done) {
+    primeInstallForOnboarding();
+    onboardingVisible.value = true;
+  }
+}
+
+/**
+ * 进引导前把上一次失败的安装状态清掉。
+ * 安装状态机是全局共享的（关掉引导层也不丢进度），旧错误会一路带到第 3 步，
+ * 用户看到的就是「重开还是失败」。
+ */
+function primeInstallForOnboarding() {
+  const phase = installCtl.phase.value;
+  if (phase === 'failed' || phase === 'blocked') installCtl.reset();
+}
+
+/** 环境面板的「引导」按钮：手动重走一遍 */
+function openOnboarding() {
+  primeInstallForOnboarding();
+  onboardingVisible.value = true;
 }
 
 async function loadStatus() {
@@ -358,7 +467,7 @@ async function captureScreen(args: { serial?: string; compare?: string }) {
   screenLoading.value = true;
   screenError.value = '';
   try {
-    const reply = await client.screen(args);
+    const reply = await client.screen(toPlainArgs(args));
     appendLog('cwz_screen', reply);
     if (reply.ok) screenResult.value = reply.data as ScreenResult;
     else screenError.value = reply.error?.message || '截图失败';
@@ -370,7 +479,52 @@ async function captureScreen(args: { serial?: string; compare?: string }) {
 }
 
 function onCreateAvd() {
-  globalError.value = '创建模拟器将在设置批次开放（需 SDK 组件安装能力）';
+  // 设备面板的「创建模拟器」：走引导第 5 步那套（同样的后端能力）
+  onboardingVisible.value = true;
+}
+
+// ===== 引导层回调 =====
+
+/** 引导第 4 步：真正开始安装（许可已在第 3 步勾选） */
+async function onOnboardingInstall() {
+  await installCtl.start(envData.value as Record<string, unknown> | null, true);
+}
+
+/** 引导第 5 步：先建 AVD 再启动；已存在则复用（replace: true） */
+async function onOnboardingCreateAvd(name: string) {
+  const avd = String(name || '').trim();
+  if (!avd) {
+    globalError.value = '请先给模拟器起个名字';
+    return;
+  }
+  globalError.value = '';
+  const reply = await call('cwz_avd_create', { name: avd, replace: true });
+  if (!reply?.ok) {
+    globalError.value = reply?.error?.message || '创建模拟器失败';
+    return;
+  }
+  await loadDevices();
+  await startDevice(avd);
+}
+
+/** 引导第 6 步：补装中文输入法（要先有在线设备） */
+async function onOnboardingInstallIme() {
+  if (imeInstalling.value) return;
+  imeInstalling.value = true;
+  globalError.value = '';
+  try {
+    const reply = await call('cwz_ime_install', {});
+    if (reply && !reply.ok) globalError.value = reply.error?.message || '安装中文输入法失败';
+    await loadEnv();
+  } finally {
+    imeInstalling.value = false;
+  }
+}
+
+/** 引导完成：落盘标记，之后不再自动弹 */
+async function onOnboardingFinish() {
+  onboardingVisible.value = false;
+  await quietCall('cwz_onboarding_mark');
 }
 
 function selectTab(tab: TabDef) {
@@ -423,6 +577,14 @@ onMounted(() => {
       }
     });
   }
+  if (typeof client?.onEvent === 'function') {
+    offEvent = client.onEvent((payload) => {
+      // SDK 安装的细粒度事件：下载百分比、逐包开始/完成/失败
+      if (payload?.name === 'cwz_sdk_install' || payload?.name === 'cwz_ime_install') {
+        installCtl.applyEvent(payload.event);
+      }
+    });
+  }
   void bootstrap();
 });
 onBeforeUnmount(() => {
@@ -430,6 +592,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange);
   if (tickTimer) clearInterval(tickTimer);
   if (offStage) { offStage(); offStage = null; }
+  if (offEvent) { offEvent(); offEvent = null; }
 });
 </script>
 
@@ -466,7 +629,8 @@ onBeforeUnmount(() => {
 .tb-dot.ok { background: #10b981; }
 .tb-dot.busy { background: #3b82f6; animation: tb-pulse 1.2s ease-in-out infinite; }
 .tb-dot.bad { background: #dc2626; }
-.tb-toast { position: fixed; right: 20px; bottom: 54px; max-width: 360px; padding: 10px 14px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 12px; box-shadow: 0 8px 20px rgba(15,23,42,.1); }
+/* 引导层 z-index 是 60，提示条要压在它上面，否则引导里出错用户看不到原因 */
+.tb-toast { position: fixed; z-index: 80; right: 20px; bottom: 54px; max-width: 360px; padding: 10px 14px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 12px; box-shadow: 0 8px 20px rgba(15,23,42,.1); }
 @keyframes tb-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .tb-dot.busy { animation: none; } }
 </style>

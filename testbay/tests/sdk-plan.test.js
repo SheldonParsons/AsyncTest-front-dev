@@ -14,7 +14,13 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { ADBKEYBOARD_PACKAGE, DEFAULT_SYSTEM_IMAGE } from '../main/core/sdk-queue.js';
-import { localBuildToolsVersion, maxVersion, reportOk, resolveInstallPlan } from '../main/tools/sdk-plan.js';
+import {
+  localBuildToolsVersion,
+  maxVersion,
+  pickBuildToolsVersion,
+  reportOk,
+  resolveInstallPlan,
+} from '../main/tools/sdk-plan.js';
 
 /** 造一份体检报告：默认全部缺失 */
 function reportOf(overrides = {}, extra = {}) {
@@ -130,4 +136,20 @@ test('同名包不会重复出现', () => {
   const plan = resolveInstallPlan(reportOf({ java: true }), fakeConfig());
   const names = plan.packages.map((item) => item.package);
   assert.equal(new Set(names).size, names.length);
+});
+
+test('pickBuildToolsVersion 优先取上限内的最高版', () => {
+  assert.equal(pickBuildToolsVersion(['33.0.1', '34.0.0', '37.0.0']), '34.0.0');
+  assert.equal(pickBuildToolsVersion(['34.0.9', '34.0.10']), '34.0.10');
+});
+
+test('pickBuildToolsVersion 全都超上限时取最高的', () => {
+  // 退而求其次：装个新版总比整个流程卡在「不知道装哪个」强
+  assert.equal(pickBuildToolsVersion(['36.0.0', '37.0.0']), '37.0.0');
+});
+
+test('pickBuildToolsVersion 过滤非版本名，空列表返回 null', () => {
+  assert.equal(pickBuildToolsVersion([]), null);
+  assert.equal(pickBuildToolsVersion(['preview', 'rc1']), null);
+  assert.equal(pickBuildToolsVersion(['34.0.0-rc1']), null);
 });

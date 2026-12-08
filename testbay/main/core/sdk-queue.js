@@ -92,6 +92,66 @@ export function basePackage(pkg) {
   return pkg ?? null;
 }
 
+/**
+ * 这个包在 SDK 目录里是否真的落地了。
+ *
+ * 用来**校验继承来的 `done`**：队列是跨次启动的续跑凭据，一旦 SDK 目录被清空、
+ * 换盘、或上一轮 sdkmanager 明明退出 0 却没真装（Linux/Windows 都见过），
+ * 队列里那条 `done` 就成了假记录 —— 后续每次都跳过它，界面永远显示「装完了但用不了」。
+ * 校验不了的类型（输入法装在设备上）一律按「存在」处理，不去无端打回 pending。
+ *
+ * @param {string} sdkRoot
+ * @param {string} pkg
+ */
+export function packageExistsOnDisk(sdkRoot, pkg) {
+  const root = String(sdkRoot ?? '');
+  if (!root) return true;
+  // 注意用「第一段」而不是 basePackage：basePackage 只把 build-tools 归一，
+  // `system-images;...` 这种要自己切出根名，否则 switch 永远落到 default
+  const base = String(pkg ?? '').split(';')[0];
+  const has = (rel) => {
+    try {
+      return fs.existsSync(path.join(root, rel));
+    } catch {
+      return false;
+    }
+  };
+  switch (base) {
+    case 'cmdline-tools':
+      return has(path.join('cmdline-tools', 'latest')) || has('cmdline-tools');
+    case 'build-tools': {
+      // 带版本号就认那个版本目录，裸名只要 build-tools 下有任意版本
+      const version = String(pkg).slice('build-tools;'.length);
+      if (version && version !== String(pkg)) return has(path.join('build-tools', version));
+      return has('build-tools');
+    }
+    case 'system-images': {
+      // `system-images;android-31;google_apis_playstore;x86_64`
+      //   → `<sdk>/system-images/android-31/google_apis_playstore/x86_64`
+      // 只看 `system-images` 目录在不在会误判：装了 A 镜像不代表 B 镜像也有
+      const parts = String(pkg).split(';').filter(Boolean);
+      if (parts.length >= 2) return has(path.join(...parts));
+      return has('system-images');
+    }
+    case 'platform-tools':
+    case 'emulator':
+      return has(base);
+    default:
+      return true;
+  }
+}
+
+/**
+ * 这个包是不是「能看磁盘判断装没装」的 SDK 包。
+ *
+ * `adbkeyboard` 这类伪包装在设备上，SDK 目录里永远找不到 —— 拿它做磁盘验真
+ * 会把「上一轮装好的输入法」每次都打回 pending。
+ */
+export function isDiskTracked(pkg) {
+  return ['cmdline-tools', 'platform-tools', 'emulator', 'build-tools', 'system-images']
+    .includes(String(pkg ?? '').split(';')[0]);
+}
+
 /** 排序键：按 PACKAGE_ORDER 固定顺序，同组内按包名 */
 export function packageRank(pkg) {
   const name = String(pkg ?? '');
@@ -138,6 +198,14 @@ export function buildQueue(plan, previous, licenseConfirmed, sdkRoot) {
     const old = same ? prevByBase.get(basePackage(spec.package)) : null;
     let status = old && old.status !== 'running' ? old.status : 'pending';
     if (!VALID_STATUSES.has(status)) status = 'pending';
+    // 磁盘是唯一真相：
+    //   记着 done 但目录没了 → 退回 pending 重装（否则永远跳过、界面「装完了却用不了」）
+    //   记着 failed 但目录其实在 → 直接算完成（上一轮装成功了却报错，别让它重下 1GB）
+    if (isDiskTracked(spec.package)) {
+      const onDisk = packageExistsOnDisk(sdkRoot, spec.package);
+      if (onDisk && status !== 'running') status = 'done';
+      else if (!onDisk && status === 'done') status = 'pending';
+    }
     return {
       package: spec.package,
       label: spec.label ?? spec.package,

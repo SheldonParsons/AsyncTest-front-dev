@@ -74,7 +74,10 @@ export type McpConfigPayload = {
 /** 长任务阶段推送载荷（启动模拟器时由主进程主动发） */
 export type StagePayload = { name: string; stage: string };
 
-/** `window.electronAPI.testbay` 的完整形状（与 preload 暴露的 7 个方法一致） */
+/** 细粒度事件载荷（SDK 安装的下载百分比、解压输出、队列汇总） */
+export type TestbayEventPayload = { name: string; event: any };
+
+/** `window.electronAPI.testbay` 的完整形状（与 preload 暴露的 8 个方法一致） */
 export type TestbayApi = {
   call: (name: string, args?: Record<string, unknown>) => Promise<CallResult>;
   status: () => Promise<TestbayStatus>;
@@ -84,6 +87,8 @@ export type TestbayApi = {
   mcpConfig: () => Promise<McpConfigPayload>;
   /** 订阅阶段推送，返回取消订阅函数 */
   onStage: (callback: (payload: StagePayload) => void) => () => void;
+  /** 订阅细粒度事件推送，返回取消订阅函数 */
+  onEvent: (callback: (payload: TestbayEventPayload) => void) => () => void;
 };
 
 export {};

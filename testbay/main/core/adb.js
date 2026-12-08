@@ -12,6 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 
 import iconv from 'iconv-lite';
 
@@ -177,6 +178,136 @@ export async function runTool(executable, args = [], options = {}) {
       timer = setTimeout(() => {
         killTree(child.pid);
         finish(reject, new TestBayError('E_ADB_TIMEOUT', `命令超时（${Math.round(timeout)} 秒）`));
+      }, timeout * 1000);
+    }
+  });
+}
+
+/**
+ * 流式执行：边跑边按行回调，适合 `sdkmanager --install` 这种长时间吐进度条的命令。
+ *
+ * 与 `runTool` 的区别只有一点：不等进程结束才返回，每读到一行就回调一次。
+ * sdkmanager 用 `\r` 原地刷新进度，所以三种换行都要切（`\r\n` / `\r` / `\n`），
+ * 且空行直接丢弃——否则进度条刷一次就塞一堆空串进来。
+ *
+ * @param {string} executable
+ * @param {string[]} args
+ * @param {{env?: Record<string,string>, onLine?: (line: string) => void, signal?: AbortSignal,
+ *          timeout?: number, tailLines?: number}} [options]
+ * @returns {Promise<{code: number, tail: string[], cancelled: boolean}>}
+ */
+export async function runStream(executable, args = [], options = {}) {
+  const { env = undefined, onLine = null, signal = null, timeout = 0, tailLines = 40 } = options;
+
+  let exists = false;
+  try {
+    exists = fs.statSync(executable).isFile();
+  } catch {
+    exists = false;
+  }
+  if (!exists) {
+    throw new TestBayError('E_ENV_MISSING', `找不到可执行文件: ${executable}`);
+  }
+  if (signal?.aborted) return { code: 130, tail: [], cancelled: true };
+
+  const isBatch = IS_WIN && /\.(bat|cmd)$/i.test(executable);
+  /** @type {import('node:child_process').SpawnOptions} */
+  const spawnOptions = {
+    env,
+    windowsHide: true,
+    // 不喂 stdin：sdkmanager 不需要交互（接受许可走 runTool 的 inputText）
+    stdio: ['ignore', 'pipe', 'pipe'],
+  };
+
+  let child;
+  if (isBatch) {
+    const script = [executable, ...args].map((part) => cmdQuote(String(part))).join(' ');
+    child = spawn(script, { ...spawnOptions, shell: true });
+  } else {
+    child = spawn(executable, args, spawnOptions);
+  }
+
+  /** @type {string[]} */
+  const tail = [];
+  const push = (line) => {
+    const text = line.trimEnd();
+    if (!text) return;
+    tail.push(text);
+    if (tail.length > tailLines) tail.splice(0, tail.length - tailLines);
+    if (typeof onLine === 'function') {
+      try {
+        onLine(text);
+      } catch {
+        /* 回调自己的问题不该打断子进程 */
+      }
+    }
+  };
+
+  /** 单行超过这个长度就强制吐出，避免进度条不带换行时把内存吃光 */
+  const MAX_LINE = 8192;
+  const makeSplitter = () => {
+    let buffer = '';
+    return (chunk) => {
+      buffer += chunk;
+      for (;;) {
+        const index = buffer.search(/[\r\n]/);
+        if (index < 0) break;
+        push(buffer.slice(0, index));
+        buffer = buffer.slice(index + 1);
+      }
+      if (buffer.length > MAX_LINE) {
+        push(buffer);
+        buffer = '';
+      }
+    };
+  };
+  const splitOut = makeSplitter();
+  const splitErr = makeSplitter();
+  const decoderOut = new StringDecoder('utf8');
+  const decoderErr = new StringDecoder('utf8');
+
+  child.stdout?.on('data', (chunk) => splitOut(decoderOut.write(chunk)));
+  child.stderr?.on('data', (chunk) => splitErr(decoderErr.write(chunk)));
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let cancelled = false;
+    let timer = null;
+
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener?.('abort', onAbort);
+      fn(value);
+    };
+
+    function onAbort() {
+      if (settled) return;
+      cancelled = true;
+      killTree(child.pid);
+    }
+
+    if (signal) signal.addEventListener?.('abort', onAbort, { once: true });
+
+    child.on('error', (error) => {
+      finish(reject, new TestBayError('E_ENV_MISSING', `无法启动: ${executable}`, String(error?.message ?? error)));
+    });
+
+    child.on('close', (code) => {
+      splitOut(decoderOut.end());
+      splitErr(decoderErr.end());
+      finish(resolve, {
+        code: cancelled ? 130 : (typeof code === 'number' ? code : -1),
+        tail,
+        cancelled,
+      });
+    });
+
+    if (timeout && timeout > 0) {
+      timer = setTimeout(() => {
+        killTree(child.pid);
+        finish(reject, new TestBayError('E_ADB_TIMEOUT', `命令超时（${Math.round(timeout)} 秒）: ${path.basename(executable)}`));
       }, timeout * 1000);
     }
   });

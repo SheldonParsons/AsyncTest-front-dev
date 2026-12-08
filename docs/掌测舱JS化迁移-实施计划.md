@@ -1,6 +1,6 @@
 # 掌测舱 JS 化迁移 · 实施计划
 
-> 状态：**批 A、批 B、批 C1、批 C2a、批 D-1（启动窗口形态修正 + 截图）、批 D-2（设备交互）已实施（2026-12-07）**，D1~D4 按建议拍板；批 C2b、E 待做
+> 状态：**批 A、批 B、批 C1、批 C2a、批 C2b（SDK 真装能力）、批 D-1（启动窗口形态修正 + 截图）、批 D-2（设备交互）、批 E（六步引导 + 安装入口）已实施（2026-12-07）**，D1~D4 按建议拍板；剩打包与交付验收
 > 基线：Gitee 暂存仓 `main` @ `2cd2a33`（批 C1 已提交；C2a 与 D-1 在本机工作区待提交）
 > 目标：把掌测舱从「独立 Python 子进程服务」改造为「AsyncTest Electron 主进程内的 JS 模块」
 > 本文只管工程批次、迁移映射、文件改动与交付清单。UI 视觉以《掌测舱接入AsyncTest-界面设计方案》+ 视觉稿 v2 为准。
@@ -360,7 +360,7 @@ testbay/
 
 自测：`node --test` **31 项全绿**（新增 8 项设备用例，含幂等、阶段顺序、归属记录、三种 stop 短路、就绪超时）；`vue-tsc` 213 条历史报错持平、testbay 相关 0；`vite build` 通过。**真机启停需智爷手验**（本机无 SDK/AVD，只能验证报错链路）。
 
-### 批 C · 应用与文件 · ✅ C1、C2a 已实施，C2b 待做
+### 批 C · 应用与文件 · ✅ C1、C2a、C2b 全部实施
 
 - `apk_inspect` / `apk_install` / `app_launch` / `file_push` / `file_pull` / `sdk_dir`
 - SDK 安装能力 `sdk_plan` / `sdk_install` / `ime_install`（含下载/校验/进度/取消）
@@ -370,10 +370,19 @@ testbay/
 
 - **C1 已完成**：`tools/apk.js`（aapt badging 解析 + aapt2 回退 + minSdk/ABI 预检，解析失败降级为 warning 继续装）、`tools/app.js`（`am start -W -n` 与 `monkey -c LAUNCHER` 两条路径）、`tools/file.js`（远程路径防 `-` 注入、pull 自动建父目录）。UI 的「应用」「文件」两个 Tab 从 `E_TOOL_PENDING` 变为可用，无需改前端。
 - **C2a 已完成（2026-12-07）**：`core/sdk-queue.js`（队列读写 + 损坏保护 + 续跑合并 + 许可 + 取消 + 进度解析）、`tools/sdk-plan.js`（`resolve_install_plan` 完整移植 + 本地/仓库双版本探测）、`tools/sdk-install.js`（安装状态机：许可门禁、build-tools 定版、逐包调度、失败即停、取消收尾、进度单调 + 1s 节流落盘）。新增工具 `cwz_sdk_plan` / `cwz_sdk_queue`（后者是 JS 化新增：Python 版由 GUI 直接操作队列，没有对应 MCP 工具）。
-- **C2b 待做**：`sdkmanager --licenses` 自动接受、Google repository XML 解析、zip 下载（Range 续传）+ SHA 校验 + 防 zip-slip 解压、cmdline-tools 19.0 自举、`sdkmanager --install` 流式进度、ADBKeyboard 内置件安装。全部落在 `createInstallRunner(config)` 的三个方法里，状态机不用改。
+- **C2b 已完成（2026-12-07）**：四个新模块，全部零第三方依赖。
+  - `core/download.js`：`node:http(s)` 流式下载，`.part` 临时文件 + `Range` 续传；服务端回 200（不认 Range）时把 offset 归零整体重写，**绝不把两段拼成脏文件**；`AbortSignal` 可取消；`verifyChecksum` 校验失败会删掉坏文件（留着会让下次续传接着用）。
+  - `core/zip.js`：手写 ZIP 读取（EOCD 定位 + 中央目录 + local header），支持 stored(0)/deflate(8)。**zip-slip 硬拒绝**：`../x`、`/abs`、`C:\abs` 三种写法全拦。不支持 ZIP64（SDK 包用不到）。仓库里没有 zip 写库，测试自带 `tests/fixtures/zip.js` 构造器。
+  - `tools/sdk-repository.js`：正则切片解析 `repository2-3.xml`，只挑 channel-0 稳定通道 + 版本 ≤19.0.0 + windows 的 cmdline-tools；下载地址强制 `dl.google.com` 的 https（仓库是网络来的，不能让它把可执行文件指到任意主机）。
+  - `core/adb.js::runStream`：按 `\r\n`/`\r`/`\n` 切行，兼容 sdkmanager 的 `\r` 原地刷新进度条；支持 AbortSignal 与超时（走 `killTree`）。
+- **C2b 的两个关键修正**：
+  1. **sdkmanager 现场探测**：`config.sdkmanager` 在 `loadConfig()` 时就定死了，而 cmdline-tools 正是本次刚装进去的——同一个 config 对象里它永远是 `null`，会导致「先装 cmdline-tools 再装 platform-tools」在第二个包直接失败。runner 改为每次 `resolveSdkmanager(config.sdkRoot, config.raw?.sdkmanager)`。
+  2. **runner 可注入**：`createInstallRunner(config, overrides)` 的第二个参数能替换下载、解压、仓库解析、sdkmanager 调用，测试因此能**离线跑完整自举链路**（含真解压真落位），不必依赖网络。
+- **ADBKeyboard**：优先内置件 `testbay/assets/adbkeyboard.apk`（离线可用），缺失时按 Gitee → GitHub 依次下载，两个源各用自己的 SHA256。装完自动 `ime enable`。`cwz_ime_install` 不走队列，直接对在线设备执行。
+- **事件通道**：SDK 安装的细粒度事件（`download` / `output` / `package_progress` / `package_done` / `package_failed` / `overall`）走新增的 `testbay:event` IPC 通道 → `electronAPI.testbay.onEvent`。消费方是 `ui/useInstall.ts`（环境面板与引导层共用同一份状态机）。
 - **拆两段的原因**：C2a 不联网也能验（计划 + 队列 + 状态机），C2b 必须真下载。先让「缺哪些包」「装到一半能续」这两件用户能感知的事可用。
 
-自测：C1 `node --test` 45 项全绿；C2a 追加 43 项（计划映射、队列往返/损坏/续跑、状态机全分支）后 **88 项全绿**。
+自测：C1 `node --test` 45 项全绿；C2a 追加 43 项（计划映射、队列往返/损坏/续跑、状态机全分支）后 **88 项全绿**；C2b 追加 30 项（zip 7 / 下载 7 / 仓库解析 7 / 流式执行 6 / runner 10，含真解压与真续传）后 **161 项全绿**。
 
 ### 批 D · 工具区 · ✅ D-1（启动窗口形态修正 + 截图）、D-2（设备交互）已实施
 
@@ -399,10 +408,12 @@ testbay/
   - 自测：新增 29 项单测（XML 扫描含 `>` / 实体 / 前缀同名标签、bounds、坐标解析、shell 引号、以及六个工具的端到端分支），全量 **122 项全绿**；vue-tsc 掌测舱源码 0 报错（总数 213 持平）；vite build 通过。
 - 实测：启动 70.9 秒，阶段推进 `launching→booting→bootanim→package→unlock→ui→ready` 全通；截图 1080×2340 / 492 KB；停止归属判定命中 `owned: true`（`emulator.exe` 会留驻，`pidAlive` 可靠）；`headless: false` 时 `qemu-system-x86_64.exe` 持有唯一可见窗口，`conhost` 的 `MainWindowHandle` 为 0。
 
-### 批 E · MCP、引导与交付
+### 批 E · MCP、引导与交付 · ✅ 引导与安装入口已实施，打包验收待做
 
 - Node MCP stdio 服务（决策点 D1 定案后实施）
-- 六步引导 `onboarding_*` + `SettingsPanel`
+- **六步引导已实施（2026-12-07）**：`tools/onboarding.js`（`loadState`/`saveState`/`markDone`/`reset`/`planFor` 移植）+ `OnboardingOverlay.vue` 六步界面 + `cwz_onboarding_state/mark/reset` 三工具 + `cwz_avd_create`（第 26 个工具，原 GUI 内部能力）。状态落 `onboarding.json`，`done=false` 时自动弹，完成后不再打扰，环境面板「引导」按钮可重走
+- **环境面板加了安装入口**：缺项时出「安装缺失组件」卡（计划清单 + 许可勾选 + 逐包进度 + 取消），装完自动复检。之前 C2b 的后端能力没有 UI 出口，用户只能看到「缺少 N 项必需」却无处可点
+- **`SettingsPanel` 不再单做**：安装入口直接落在环境面板（用户第一眼就在那看到缺项），避免"设置里才能装"的绕路
 - `DEPENDENCIES.md` / `README.md` 定稿；合并交付清单演练
 - **验收**：`yarn build:win:prod` 成功；安装包不含任何 Python 文件；全新机器（无 Python）启动掌测舱功能完整；合并交付清单照单可在另一个仓复现
 

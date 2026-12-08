@@ -22,6 +22,48 @@ const VERSION_RE = /^\d+(?:\.\d+){0,3}$/;
 const BUILD_TOOLS_RE = /\bbuild-tools[;/](\d+(?:\.\d+){1,3})(?![\d.\-])/;
 
 /**
+ * build-tools 版本上限。
+ *
+ * 仓库里能列到 37.x，但 build-tools 36 起对 JDK 的要求往上走，而掌测舱内置/检测
+ * 到的多是 JDK 17；aapt2 只需要能 `dump badging`，老版本完全够用。超过这条线就
+ * 往回收，避免为了「更新」把整条安装卡在 Java 版本上。
+ */
+export const BUILD_TOOLS_MAX = '35.0.0';
+/**
+ * 兜底版本：`sdkmanager --list` 拿不到时直接用官方稳定版。
+ *
+ * 这一步不能省。曾经就是「列不出仓库版本 → 抛 E_SDK_BUILD_TOOLS_UNKNOWN」把
+ * 整个安装卡死：明明 cmdline-tools 刚装好、后续包一个都还没装，用户只看到一句
+ * 「无法确定可安装的 Build-Tools 版本」，无路可走。
+ */
+export const FALLBACK_BUILD_TOOLS = '34.0.0';
+
+/** 版本号按段比较（`34.0.0` < `34.0.10`） */
+function compareVersion(left, right) {
+  const a = String(left).split('.').map((part) => Number(part) || 0);
+  const b = String(right).split('.').map((part) => Number(part) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff) return diff;
+  }
+  return 0;
+}
+
+/**
+ * 从仓库给出的 build-tools 版本里挑一个。
+ *
+ * 优先选不超过 {@link BUILD_TOOLS_MAX} 的最高版；整列表都在上限之上时退而取最高
+ * （装得上总比卡住强）。空列表返回 null，由调用方继续往下退。
+ *
+ * @param {string[]} versions
+ */
+export function pickBuildToolsVersion(versions) {
+  const best = maxVersion(versions);
+  if (!best) return null;
+  return maxVersion((versions || []).filter((version) => compareVersion(version, BUILD_TOOLS_MAX) <= 0)) ?? best;
+}
+
+/**
  * 体检报告里某项是否通过；报告缺这一项时按「通过」处理
  * （对齐 Python `_ok`，避免报告裁剪后把不存在的项当缺失反复提示）。
  * @param {any} report
@@ -57,9 +99,13 @@ export function localBuildToolsVersion(sdkRoot) {
 /**
  * `sdkmanager --list` 里的最高 build-tools 版本。
  * sdkmanager 不可用/超时/输出没匹配上时一律返回 null，由调用方回退本地版本。
+ *
+ * `sdkmanagerPath` 允许传入「刚探测到的」sdkmanager：全新 SDK 上
+ * `config.sdkmanager` 在 loadConfig 时就定死了为 null，而 cmdline-tools 正是
+ * 本次才装进去的，不现场传进来就永远问不到仓库版本。
  */
-export async function listedBuildToolsVersion(config) {
-  const sdkmanager = config?.sdkmanager;
+export async function listedBuildToolsVersion(config, sdkmanagerPath = null) {
+  const sdkmanager = sdkmanagerPath || config?.sdkmanager;
   if (!sdkmanager) return null;
   let exists = false;
   try {
@@ -69,11 +115,14 @@ export async function listedBuildToolsVersion(config) {
   }
   if (!exists) return null;
   try {
-    const result = await runTool(sdkmanager, ['--list'], { env: config.sdkmanagerEnv(), timeout: 90 });
+    const result = await runTool(sdkmanager, [`--sdk_root=${config.sdkRoot}`, '--list'], {
+      env: config.sdkmanagerEnv(),
+      timeout: 90,
+    });
     const text = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
     const matches = [];
     for (const match of text.matchAll(new RegExp(BUILD_TOOLS_RE.source, 'g'))) matches.push(match[1]);
-    return maxVersion(matches);
+    return pickBuildToolsVersion(matches);
   } catch {
     return null;
   }

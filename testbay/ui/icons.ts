@@ -5,11 +5,14 @@
  */
 export {
   Camera,
+  Check,
+  ChevronDown,
   Circle,
   CircleAlert,
   CircleCheck,
   CirclePlay,
   CircleStop,
+  Download,
   FolderOpen,
   ImageOff,
   LoaderCircle,
@@ -18,4 +21,5 @@ export {
   Plus,
   RefreshCw,
   TriangleAlert,
+  X,
 } from '@lucide/vue';

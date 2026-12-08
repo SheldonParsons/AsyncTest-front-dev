@@ -20,6 +20,7 @@ import {
   emptyQueueState,
   loadQueue,
   overall,
+  packageExistsOnDisk,
   packageRank,
   parseProgress,
   queuePath,
@@ -123,8 +124,11 @@ test('overall 按 done 计数', () => {
 });
 
 test('同 SDK 根且包集合一致时继承已完成状态', () => {
+  // 继承 done 要验真，所以给一个真实存在的 SDK 目录
+  const sdkRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-sdk-'));
+  fs.mkdirSync(path.join(sdkRoot, 'platform-tools'), { recursive: true });
   const previous = {
-    sdk_root: 'D:/sdk',
+    sdk_root: sdkRoot,
     license_confirmed: true,
     items: [
       { package: 'platform-tools', status: 'done', attempts: 1, progress: 100, error: null },
@@ -132,7 +136,7 @@ test('同 SDK 根且包集合一致时继承已完成状态', () => {
       { package: 'adbkeyboard', status: 'running', attempts: 1, progress: 60, error: null },
     ],
   };
-  const queue = buildQueue(planOf('platform-tools', 'emulator', 'adbkeyboard'), previous, undefined, 'D:/sdk');
+  const queue = buildQueue(planOf('platform-tools', 'emulator', 'adbkeyboard'), previous, undefined, sdkRoot);
   assert.equal(queue.license_confirmed, true);
   assert.equal(queue.items[0].status, 'done');
   assert.equal(queue.items[1].status, 'failed');
@@ -141,6 +145,86 @@ test('同 SDK 根且包集合一致时继承已完成状态', () => {
   assert.equal(queue.items[2].status, 'pending');
   assert.equal(queue.items[2].attempts, 1);
   assert.equal(queue.status, 'pending');
+});
+
+test('继承来的 done 但目录不存在时要退回 pending', () => {
+  // 智爷那台机器上的真实情况：队列说 platform-tools/emulator 都装好了，
+  // SDK 目录里其实只有 cmdline-tools —— 不验真就会永远跳过，装到 build-tools 卡死
+  const sdkRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-sdk-'));
+  const previous = {
+    sdk_root: sdkRoot,
+    license_confirmed: true,
+    items: [
+      { package: 'platform-tools', status: 'done', attempts: 1, progress: 100, error: null },
+      { package: 'emulator', status: 'done', attempts: 1, progress: 100, error: null },
+      { package: 'adbkeyboard', status: 'done', attempts: 1, progress: 100, error: null },
+    ],
+  };
+  const queue = buildQueue(planOf('platform-tools', 'emulator', 'adbkeyboard'), previous, undefined, sdkRoot);
+  assert.equal(queue.items[0].status, 'pending');
+  assert.equal(queue.items[1].status, 'pending');
+  // 输入法装在设备上，本地无从验证，保持继承
+  assert.equal(queue.items[2].status, 'done');
+});
+
+test('packageExistsOnDisk 按包类型认目录', () => {
+  const sdkRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-sdk-'));
+  assert.equal(packageExistsOnDisk(sdkRoot, 'platform-tools'), false);
+  fs.mkdirSync(path.join(sdkRoot, 'platform-tools'), { recursive: true });
+  assert.equal(packageExistsOnDisk(sdkRoot, 'platform-tools'), true);
+
+  // build-tools 带版本号时认具体版本目录
+  assert.equal(packageExistsOnDisk(sdkRoot, 'build-tools;34.0.0'), false);
+  fs.mkdirSync(path.join(sdkRoot, 'build-tools', '33.0.1'), { recursive: true });
+  assert.equal(packageExistsOnDisk(sdkRoot, 'build-tools;34.0.0'), false);
+  assert.equal(packageExistsOnDisk(sdkRoot, 'build-tools;33.0.1'), true);
+  assert.equal(packageExistsOnDisk(sdkRoot, 'build-tools'), true);
+
+  // cmdline-tools 认 latest
+  assert.equal(packageExistsOnDisk(sdkRoot, 'cmdline-tools'), false);
+  fs.mkdirSync(path.join(sdkRoot, 'cmdline-tools', 'latest'), { recursive: true });
+  assert.equal(packageExistsOnDisk(sdkRoot, 'cmdline-tools'), true);
+
+  // 伪包与未知包不去判它
+  assert.equal(packageExistsOnDisk(sdkRoot, 'adbkeyboard'), true);
+  assert.equal(packageExistsOnDisk('', 'platform-tools'), true);
+});
+
+test('packageExistsOnDisk 对系统镜像认到 ABI 目录，装了 A 不算装了 B', () => {
+  const sdkRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-sdk-'));
+  const pkg31 = 'system-images;android-31;google_apis_playstore;x86_64';
+  const pkg33 = 'system-images;android-33;google_apis_playstore;x86_64';
+  assert.equal(packageExistsOnDisk(sdkRoot, pkg31), false);
+  fs.mkdirSync(path.join(sdkRoot, 'system-images', 'android-31', 'google_apis_playstore', 'x86_64'), { recursive: true });
+  assert.equal(packageExistsOnDisk(sdkRoot, pkg31), true);
+  assert.equal(packageExistsOnDisk(sdkRoot, pkg33), false);
+});
+
+test('队列记着 failed 但包已在磁盘时直接算完成', () => {
+  // 上一轮 sdkmanager 退出 0 却没落地 → 记了 failed；这轮目录里其实有 1.1G 的 emulator。
+  // 不认磁盘真相就会让用户重下一遍，所以磁盘说了算。
+  const sdkRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-sdk-'));
+  fs.mkdirSync(path.join(sdkRoot, 'emulator'), { recursive: true });
+  const previous = {
+    sdk_root: sdkRoot,
+    license_confirmed: true,
+    status: 'failed',
+    items: [{ package: 'emulator', status: 'failed', attempts: 2, progress: 0, error: '没有落到 SDK 目录' }],
+  };
+  const queue = buildQueue(planOf('emulator'), previous, undefined, sdkRoot);
+  assert.equal(queue.items[0].status, 'done');
+});
+
+test('输入法这类设备侧包不参与磁盘验真', () => {
+  const sdkRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-sdk-'));
+  const previous = {
+    sdk_root: sdkRoot,
+    license_confirmed: true,
+    items: [{ package: 'adbkeyboard', status: 'done', attempts: 1, progress: 100, error: null }],
+  };
+  const queue = buildQueue(planOf('adbkeyboard'), previous, undefined, sdkRoot);
+  // SDK 目录里永远找不到它，不能因为「磁盘没有」就判 pending
+  assert.equal(queue.items[0].status, 'done');
 });
 
 test('换了 SDK 根目录不继承旧队列', () => {

@@ -243,9 +243,12 @@ test('进度只许涨不许跌（下完包重报解压进度时）', async () =>
 
 test('上一轮已完成的包不会重装', async () => {
   freshState();
+  // 继承 done 要验真，用真实目录并在里面放好 platform-tools
+  const sdkRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-sdk-'));
+  fs.mkdirSync(path.join(sdkRoot, 'platform-tools'), { recursive: true });
   saveQueue({
     ...emptyQueueState(),
-    sdk_root: 'D:/fake/sdk',
+    sdk_root: sdkRoot,
     license_confirmed: true,
     status: 'done',
     items: [
@@ -255,10 +258,31 @@ test('上一轮已完成的包不会重装', async () => {
   });
   const runner = runnerOf();
   const queue = await installPackages(planOf('platform-tools', 'emulator'), {
-    config, runner, licenseConfirmed: true,
+    config: { sdkRoot }, runner, licenseConfirmed: true,
   });
   assert.deepEqual(runner.calls, ['licenses', 'install:emulator']);
   assert.deepEqual(queue.items.map((item) => item.status), ['done', 'done']);
+});
+
+test('队列说 done 但目录里没有的包要重装', async () => {
+  freshState();
+  // 智爷那台机器的真实状态：队列记着 platform-tools done，SDK 目录里根本没有
+  const sdkRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-sdk-'));
+  saveQueue({
+    ...emptyQueueState(),
+    sdk_root: sdkRoot,
+    license_confirmed: true,
+    status: 'done',
+    items: [
+      { package: 'platform-tools', label: 'ADB', status: 'done', attempts: 1, progress: 100, error: null },
+    ],
+  });
+  const runner = runnerOf();
+  const queue = await installPackages(planOf('platform-tools'), {
+    config: { sdkRoot }, runner, licenseConfirmed: true,
+  });
+  assert.deepEqual(runner.calls, ['licenses', 'install:platform-tools']);
+  assert.equal(queue.items[0].status, 'done');
 });
 
 test('事件消费方抛异常不影响安装', async () => {
@@ -273,4 +297,66 @@ test('事件消费方抛异常不影响安装', async () => {
     licenseConfirmed: true,
   });
   assert.equal(queue.status, 'done');
+});
+
+test('没有在线设备时跳过输入法，不把整批拖成失败', async () => {
+  freshState();
+  const runner = runnerOf();
+  runner.hasOnlineDevice = async () => false;
+  const queue = await installPackages(planOf('platform-tools', ADBKEYBOARD_PACKAGE), {
+    config, runner, licenseConfirmed: true,
+  });
+  assert.deepEqual(runner.calls, ['licenses', 'install:platform-tools']);
+  assert.equal(queue.items[0].status, 'done');
+  // 保持 pending：等模拟器起来后这轮还能补装
+  assert.equal(queue.items[1].status, 'pending');
+  assert.equal(queue.status, 'done');
+});
+
+test('有在线设备时输入法照常安装', async () => {
+  freshState();
+  const runner = runnerOf();
+  runner.hasOnlineDevice = async () => true;
+  const queue = await installPackages(planOf(ADBKEYBOARD_PACKAGE), {
+    config, runner, licenseConfirmed: true,
+  });
+  assert.deepEqual(runner.calls, ['install:adbkeyboard']);
+  assert.equal(queue.items[0].status, 'done');
+});
+
+test('单包失败会自动重试一次，第二次成功就算完成', async () => {
+  freshState();
+  let rounds = 0;
+  const runner = runnerOf({
+    installOne: () => {
+      rounds += 1;
+      return rounds === 1
+        ? { ok: false, error: 'emulator 没装进 SDK 目录（sdkmanager 退出码 0）' }
+        : { ok: true };
+    },
+  });
+  /** @type {any[]} */
+  const events = [];
+  const queue = await installPackages(planOf('emulator'), {
+    config, runner, licenseConfirmed: true, onEvent: (event) => events.push(event),
+  });
+  assert.equal(rounds, 2);
+  assert.equal(queue.status, 'done');
+  assert.equal(queue.items[0].status, 'done');
+  assert.equal(queue.items[0].attempts, 2);
+  assert.ok(events.some((event) => event.type === 'output' && /第 2 次尝试/.test(event.line)));
+});
+
+test('重试两次都失败才真正判 failed', async () => {
+  freshState();
+  const runner = runnerOf({
+    installOne: () => ({ ok: false, error: '网络中断' }),
+  });
+  const queue = await installPackages(planOf('emulator'), {
+    config, runner, licenseConfirmed: true,
+  });
+  assert.equal(queue.status, 'failed');
+  assert.equal(queue.items[0].status, 'failed');
+  assert.equal(queue.items[0].attempts, 2);
+  assert.equal(queue.items[0].error, '网络中断');
 });

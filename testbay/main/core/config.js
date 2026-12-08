@@ -75,14 +75,23 @@ export class Config {
   }
 
   /**
-   * sdkmanager 专用环境：剔除 JAVA_HOME 改走 PATH。
-   * 19.0 版 sdkmanager.bat 的 Java 探测不兼容带括号的 JAVA_HOME（与 Python 版同注释）。
+   * sdkmanager 专用环境。
+   *
+   * 两个坑（Python 版只踩到第一个）：
+   *   1. 19.0 版 sdkmanager.bat 解析带括号的 JAVA_HOME 会炸，所以带括号时删掉 JAVA_HOME、
+   *      改用 PATH 前插 java/bin 让 bat 自己找到 java。
+   *   2. 新版 bat 的版本检查按三位数比（`170` 代表 17.0），但 `java -version` 给出的
+   *      `"17.0.5"` 在部分机器上只解析出 `17` → 小于 170 → 误报
+   *      "Java version 17 or higher is required"，连 `--list` 都跑不了。
+   *      这是 bat 的误判不是 JDK 真不对（本机两个 java 都是 17.0.5），
+   *      官方逃生门就是 `SKIP_JDK_VERSION_CHECK`，这里主动打开。
    */
   sdkmanagerEnv() {
     const env = this.emulatorEnv();
-    delete env.JAVA_HOME;
     const javaBin = this.java ? path.dirname(this.java) : (this.javaHome ? path.join(this.javaHome, 'bin') : null);
     if (javaBin) env.PATH = `${javaBin}${path.delimiter}${env.PATH ?? ''}`;
+    if (this.javaHome && /[()]/.test(this.javaHome)) delete env.JAVA_HOME;
+    env.SKIP_JDK_VERSION_CHECK = '1';
     return env;
   }
 }

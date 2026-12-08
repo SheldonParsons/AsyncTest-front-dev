@@ -4,7 +4,7 @@
  * JS 化后不再有「Python 子进程 + stdio JSON-RPC」两层，UI 与外部 MCP 客户端
  * 都直接调用这里的 handler。返回结构统一为 `{ok, data, error}`，与旧链路一致。
  *
- * 计划总工具数 25（17 个原有 + JS 化补齐 8 个），按批次逐步填满：
+ * 计划总工具数 26，按批次逐步填满：
  *   批 A：env_check / device_list / sdk_dir
  *   批 B：device_start / device_stop / show_emulator
  *   批 C1：apk_inspect / apk_install / app_launch / file_push / file_pull
@@ -12,7 +12,10 @@
  *   批 C2b：sdk_install / ime_install
  *   批 D-1：screen（画面在掌测舱内查看）
  *   批 D-2：ui_dump / tap / swipe / input_text / keyevent / logcat
- *   批 E：onboarding_*
+ *   批 E：onboarding_state / onboarding_mark / onboarding_reset / avd_create
+ *
+ *   avd_create 是第 26 个：Python 版只在 GUI 内部有建 AVD 的能力（MCP 未暴露），
+ *   引导第 5 步要「创建并启动」，环境面板「模拟器实例」缺失项也要有出口，故正式提为工具。
  */
 
 import { loadConfig } from './core/config.js';
@@ -20,11 +23,14 @@ import { TestBayError, toErrorPayload } from './core/errors.js';
 import { cancelQueue, loadQueue, resetQueue, setLicenseConfirmed } from './core/sdk-queue.js';
 import { apkInstall, apkInspect } from './tools/apk.js';
 import { appLaunch } from './tools/app.js';
+import { createAvd } from './tools/avd.js';
 import { deviceList, deviceStart, deviceStop, showEmulator } from './tools/device.js';
 import { envCheck } from './tools/env.js';
 import { filePull, filePush } from './tools/file.js';
+import { markDone, onboardingState, planFor, reset } from './tools/onboarding.js';
 import { captureScreen } from './tools/screen.js';
 import { sdkDir } from './tools/sdk.js';
+import { installAdbKeyboard, installPackages } from './tools/sdk-install.js';
 import { sdkPlan } from './tools/sdk-plan.js';
 import { inputText, keyevent, logcat, swipe, tap, uiDump } from './tools/ui.js';
 
@@ -398,14 +404,107 @@ register({
   },
 });
 
-/** 尚未接入的工具 → 所属批次 */
-export const PENDING_TOOLS = {
-  cwz_sdk_install: 'C2',
-  cwz_ime_install: 'C2',
-  cwz_onboarding_state: 'E',
-  cwz_onboarding_mark: 'E',
-  cwz_onboarding_reset: 'E',
-};
+register({
+  name: 'cwz_sdk_install',
+  description: '按安装计划补齐 Android SDK 组件（下载/校验/解压/自动接受许可）；长任务，进度看 cwz_sdk_queue',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      report: { type: 'object', description: '环境体检结果；省略则现场跑一次体检' },
+      license_confirmed: { type: 'boolean', description: '是否确认自动接受 Android SDK 许可；省略沿用上次' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args, hooks) => {
+    const config = loadConfig();
+    const report = args?.report && typeof args.report === 'object' ? args.report : null;
+    // 用 planFor 而不是 resolveInstallPlan：它会把「必须等设备/第 5 步才处理」的项
+    // 剔出去（如无在线设备时的 ADBKeyboard），否则界面上显示 4 项、实际跑 5 项，
+    // 最后卡在装不了的那一项把整批判失败。
+    const plan = report ? planFor(report, config) : await sdkPlan(config, {});
+    const licenseConfirmed = typeof args?.license_confirmed === 'boolean' ? args.license_confirmed : undefined;
+    return installPackages(plan, {
+      config,
+      licenseConfirmed,
+      onEvent: hooks?.onEvent,
+      signal: hooks?.signal,
+    });
+  },
+});
+
+register({
+  name: 'cwz_ime_install',
+  description: '在在线设备上安装 ADBKeyboard 输入法并注册 IME（中文输入依赖它）',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      serial: { type: 'string', description: '设备序列号；省略用配置默认或唯一在线设备' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args, hooks) => {
+    const result = await installAdbKeyboard(loadConfig(), {
+      serial: args?.serial ?? null,
+      onEvent: hooks?.onEvent,
+      signal: hooks?.signal,
+    });
+    if (!result.ok) {
+      throw new TestBayError(
+        'E_ADBKEYBOARD_INSTALL',
+        result.error || '输入法安装失败',
+        `设备 ${result.serial}；包需能通过 adb install 安装，且 IME 名称与配置一致`,
+      );
+    }
+    return result;
+  },
+});
+
+register({
+  name: 'cwz_avd_create',
+  description: '用已安装的系统镜像创建一台模拟器实例（不下载任何东西；同名可复用）',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'AVD 名称，仅字母数字点下划线短横线' },
+      system_image: { type: 'string', description: '系统镜像，形如 android-31/google_apis_playstore/x86_64；省略用已装的第一项' },
+      device: { type: 'string', description: '设备型号，默认 pixel_6' },
+      replace: { type: 'boolean', description: '同名时直接复用而不是报错' },
+    },
+    required: ['name'],
+  },
+  handler: async (args) => createAvd(loadConfig(), args ?? {}),
+});
+
+register({
+  name: 'cwz_onboarding_state',
+  description: '首次引导状态与分类计划（哪些能自动装 / 哪些只能给指引）',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      report: { type: 'object', description: '环境体检结果；省略则现场跑一次体检' },
+      check: { type: 'boolean', description: '传 false 则不跑体检，只返回状态' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args) => onboardingState(loadConfig(), args ?? {}),
+});
+
+register({
+  name: 'cwz_onboarding_mark',
+  description: '标记首次引导已完成（幂等）',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  handler: async () => markDone(),
+});
+
+register({
+  name: 'cwz_onboarding_reset',
+  description: '重置首次引导，回到第 1 步',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  handler: async () => reset(),
+});
+
+/** 尚未接入的工具 → 所属批次（批 E 已全部接入，保留空表兼容调用方） */
+export const PENDING_TOOLS = {};
 
 /** MCP `tools/list` 用的元数据 */
 export function listTools() {
@@ -426,7 +525,8 @@ export function hasTool(name) {
  * 调用工具，永不抛异常（错误统一进 error 字段）。
  * @param {string} name
  * @param {Record<string, any>} [args]
- * @param {{onStage?: (stage: string) => void, signal?: AbortSignal}} [hooks] 长任务的阶段回调 / 取消信号
+ * @param {{onStage?: (stage: string) => void, onEvent?: (event: any) => void, signal?: AbortSignal}} [hooks]
+ *   长任务的阶段回调 / 细粒度事件（SDK 安装的下载与解压进度）/ 取消信号
  * @returns {Promise<{ok: boolean, data: any, error: {code: string, message: string, hint?: string, data?: any} | null}>}
  */
 export async function callTool(name, args = {}, hooks = {}) {

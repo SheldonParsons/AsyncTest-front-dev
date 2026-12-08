@@ -228,15 +228,17 @@ export async function envCheck(config) {
   java.path = config.java ?? null;
   java.home = config.javaHome ?? null;
 
+  // AVD 目录与 SDK 目录是两处：emulator 没装不代表没有实例。
+  // 先扫磁盘拿到真实情况，emulator 可用时再用它的输出补全（合并去重在 listAvds 内做）。
   /** @type {string[]} */
-  let avds = [];
+  let avds = avdsFromDisk(config);
   /** @type {Array<any>} */
   let devices = [];
   if (tools.emulator.ok) {
     try {
       avds = await listAvds(config);
     } catch {
-      avds = [];
+      /* 保留磁盘扫描结果 */
     }
   }
   if (tools.adb.ok) {
@@ -314,7 +316,7 @@ export async function envCheck(config) {
     envItem('system_image', 'Android 系统镜像', 'required', systemImages.length > 0, imagesDetail,
       '点「安装缺失组件」安装 Android 系统镜像'),
     envItem('avd', '模拟器实例', 'required', avds.length > 0, avds.join(', ') || '未找到 AVD',
-      '点设备栏「创建模拟器」，用已安装镜像创建一台'),
+      '用引导第 5 步或设备栏「创建模拟器」建一台（需先装好系统镜像）'),
   ];
   const recommended = [
     envItem('sdkmanager', 'SDK 命令行工具', 'recommended', sdkmanager.ok,

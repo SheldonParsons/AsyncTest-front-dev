@@ -10,6 +10,7 @@ import test from 'node:test';
 
 import {
   clearConfigCache,
+  Config,
   latestBuildTools,
   loadConfig,
   resolveSdkmanager,
@@ -114,4 +115,33 @@ test('saveSdkRoot 拒绝指向文件', () => {
 
   setStateDir(null);
   clearConfigCache();
+});
+
+test('sdkmanagerEnv 打开官方逃生门绕过 JDK 版本误判', () => {
+  const config = new Config({
+    sdkRoot: 'D:/sdk',
+    adb: '', emulator: '', aapt: '', sdkmanager: '',
+    java: 'D:/Java/jdk-17/bin/java.exe',
+    javaHome: 'D:/Java/jdk-17',
+    defaultAvd: '', adbKeyboardPackage: '', adbKeyboardIme: '',
+  });
+  const env = config.sdkmanagerEnv();
+  // 新版 sdkmanager.bat 按三位数比版本，17.0.5 会被误判成 17 < 170
+  assert.equal(env.SKIP_JDK_VERSION_CHECK, '1');
+  assert.equal(env.JAVA_HOME, 'D:/Java/jdk-17');
+  assert.ok(env.PATH.startsWith(`D:/Java/jdk-17/bin${path.delimiter}`));
+});
+
+test('sdkmanagerEnv 在带括号的 JAVA_HOME 上删掉它，只靠 PATH 找 java', () => {
+  const config = new Config({
+    sdkRoot: 'D:/sdk',
+    adb: '', emulator: '', aapt: '', sdkmanager: '',
+    java: 'C:/Program Files (x86)/Java/jdk-17/bin/java.exe',
+    javaHome: 'C:/Program Files (x86)/Java/jdk-17',
+    defaultAvd: '', adbKeyboardPackage: '', adbKeyboardIme: '',
+  });
+  const env = config.sdkmanagerEnv();
+  assert.equal(env.JAVA_HOME, undefined);
+  assert.equal(env.SKIP_JDK_VERSION_CHECK, '1');
+  assert.ok(env.PATH.startsWith(`C:/Program Files (x86)/Java/jdk-17/bin${path.delimiter}`));
 });
