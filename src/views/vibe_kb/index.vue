@@ -588,6 +588,24 @@ async function loadTree() {
   }
 }
 
+function encodeDocRoutePath(path: string): string {
+  return path.split('/').map((seg) => encodeURIComponent(seg)).join('/')
+}
+
+function decodeDocRoutePath(pathMatch: string | string[] | undefined): string {
+  const parts = Array.isArray(pathMatch) ? pathMatch : pathMatch ? [pathMatch] : []
+  return parts
+    .map((seg) => {
+      try {
+        return decodeURIComponent(String(seg))
+      } catch {
+        return String(seg)
+      }
+    })
+    .filter(Boolean)
+    .join('/')
+}
+
 async function selectDocument(path: string, rev: number | null = null, forceRaw = false) {
   if (!selectedProjectId.value || !path) return
   creating.value = false
@@ -604,7 +622,7 @@ async function selectDocument(path: string, rev: number | null = null, forceRaw 
     const targetHash = highlightRange.value
       ? `#L${highlightRange.value.start}${highlightRange.value.end > highlightRange.value.start ? `-L${highlightRange.value.end}` : ''}`
       : ''
-    const targetUrl = `/kb/${selectedProjectId.value}/doc/${path}`
+    const targetUrl = `/kb/${selectedProjectId.value}/doc/${encodeDocRoutePath(path)}`
     if (route.path !== targetUrl || route.query.rev !== targetQuery.rev || route.hash !== targetHash) {
       void router.replace({ path: targetUrl, query: targetQuery, hash: targetHash })
     }
@@ -688,7 +706,7 @@ function onLineNumberClick(lineNo: number, ev: MouseEvent) {
       ? `#L${highlightRange.value.start}-L${highlightRange.value.end}`
       : `#L${highlightRange.value.start}`
     void router.replace({
-      path: `/kb/${selectedProjectId.value}/doc/${currentDoc.value.path}`,
+      path: `/kb/${selectedProjectId.value}/doc/${encodeDocRoutePath(currentDoc.value.path)}`,
       query: { rev: String(currentDoc.value.rev) },
       hash,
     })
@@ -817,7 +835,7 @@ async function copyDeepLink() {
   const hash = highlightRange.value
     ? `#L${highlightRange.value.start}${highlightRange.value.end > highlightRange.value.start ? `-L${highlightRange.value.end}` : ''}`
     : ''
-  const link = `${window.location.origin}/kb/${selectedProjectId.value}/doc/${currentDoc.value.path}?rev=${currentDoc.value.rev}${hash}`
+  const link = `${window.location.origin}/kb/${selectedProjectId.value}/doc/${encodeDocRoutePath(currentDoc.value.path)}?rev=${currentDoc.value.rev}${hash}`
   await navigator.clipboard.writeText(link)
   copiedKey.value = 'link'
   window.setTimeout(() => { if (copiedKey.value === 'link') copiedKey.value = '' }, 1600)
@@ -862,8 +880,7 @@ function formatTime(iso: string): string {
 }
 
 async function syncFromRoute() {
-  const pathMatch = route.params.pathMatch
-  const docPath = Array.isArray(pathMatch) ? pathMatch.join('/') : String(pathMatch || '')
+  const docPath = decodeDocRoutePath(route.params.pathMatch as string | string[] | undefined)
   const revNum = route.query.rev ? Number(route.query.rev) : null
   const range = parseLineHash(route.hash)
   highlightRange.value = range

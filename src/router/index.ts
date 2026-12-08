@@ -85,8 +85,8 @@ const routes = [
     path: '/generator',
     name: 'generator',
     component: () => import('@/views/generator/index.vue')
-  },
-  ...vibeRoutes] : []),
+  }] : []),
+  ...vibeRoutes,
   {
     path: '/login',
     name: 'login',
@@ -290,7 +290,10 @@ router.beforeEach(async (to, from) => {
     return true
   }
   if (!to.meta.requiresVibeAuth || readLocalAuthToken()) return true
-  return { name: isElectron ? 'dashboard' : 'login' }
+  return {
+    name: isElectron ? 'dashboard' : 'login',
+    query: !isElectron && to.fullPath && to.fullPath !== '/' ? { redirect: to.fullPath } : {},
+  }
 })
 
 export default router;
