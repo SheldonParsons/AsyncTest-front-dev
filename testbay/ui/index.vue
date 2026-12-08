@@ -89,7 +89,9 @@
       <span class="tb-status-right">F5 刷新 · Ctrl+S 截图 · Ctrl+1~6 切换 Tab</span>
     </footer>
 
-    <div v-if="globalError" class="tb-toast" role="alert">{{ globalError }}</div>
+    <Transition name="tb-toast">
+      <div v-if="globalError" class="tb-toast" role="alert" title="点击立即关闭" @click="globalError = ''">{{ globalError }}</div>
+    </Transition>
 
     <OnboardingOverlay
       :visible="onboardingVisible"
@@ -118,7 +120,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import WinWindowControls from '@/components/layout/headers/WinWindowControls.vue';
 import type { CallResult, ScreenResult, TestbayApi, TestbayStatus } from './types';
@@ -180,6 +182,26 @@ const screenLoading = ref(false);
 const envError = ref('');
 const screenError = ref('');
 const globalError = ref('');
+/**
+ * 红条自动消失（3 秒）。
+ *
+ * 红条是 fixed 浮层，压在界面右下角，引导层展开时会挡到按钮。
+ * 它承载的都是「这一刻发生了什么」的提示，不是需要长期驻留的状态；
+ * 真正的持续性问题由环境面板 / 设备列表就地展示，所以定时清掉是安全的。
+ */
+const TOAST_TTL = 3000;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+watch(globalError, (value) => {
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (!value) return;
+  toastTimer = setTimeout(() => {
+    globalError.value = '';
+    toastTimer = null;
+  }, TOAST_TTL);
+});
 const logs = ref<LogEntry[]>([]);
 let logSeq = 0;
 const busyAvd = ref<string | null>(null);
@@ -203,8 +225,13 @@ let offEvent: (() => void) | null = null;
 const installCtl = useInstall(call, {
   onFinish: () => {
     // 装完（或失败）都补一次体检：成功要看新状态，失败要看还缺什么
-    void loadEnv();
     void loadDevices();
+    void loadEnv().then(() => {
+      // 体检完再重算一次计划：有些包（输入法）要等设备在线才装得上，
+      // 用户装完组件、起了模拟器之后，计划必须跟着改，否则界面还挂着旧结论
+      const report = envData.value as Record<string, unknown> | null;
+      void installCtl.prepare(report);
+    });
   },
 });
 
@@ -399,8 +426,12 @@ async function loadEnv() {
   envLoading.value = true;
   envError.value = '';
   const reply = await callWithRetry('cwz_env_check');
-  if (reply?.ok) envData.value = reply.data;
-  else if (reply) envError.value = reply.error?.message || '环境检查失败';
+  if (reply?.ok) {
+    envData.value = reply.data;
+    // 「装不了、需要你在系统里处理」那份清单是按上次体检算的。模拟器起来、
+    // 系统里开了硬件加速之后它会过时，复检时就跟着新报告重算，别一直挂着旧指引
+    void installCtl.refreshManual(reply.data as Record<string, unknown>);
+  } else if (reply) envError.value = reply.error?.message || '环境检查失败';
   envLoading.value = false;
   await loadStatus();
 }
@@ -428,8 +459,12 @@ async function changeSdkDir() {
 async function loadDevices() {
   deviceLoading.value = true;
   const reply = await callWithRetry('cwz_device_list');
-  if (reply?.ok) deviceData.value = reply.data as DeviceData;
-  else if (reply) globalError.value = reply.error?.message || '读取设备列表失败';
+  if (reply?.ok) {
+    deviceData.value = reply.data as DeviceData;
+    // 刷新成功就把上一次的设备类报错清掉：安装过程中 emulator 还没落地时
+    // 请求过一次，红框会一直挂着，即便后来装好了看起来仍像故障
+    globalError.value = '';
+  } else if (reply) globalError.value = reply.error?.message || '读取设备列表失败';
   deviceLoading.value = false;
 }
 
@@ -591,6 +626,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
   document.removeEventListener('visibilitychange', onVisibilityChange);
   if (tickTimer) clearInterval(tickTimer);
+  if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
   if (offStage) { offStage(); offStage = null; }
   if (offEvent) { offEvent(); offEvent = null; }
 });
@@ -630,7 +666,9 @@ onBeforeUnmount(() => {
 .tb-dot.busy { background: #3b82f6; animation: tb-pulse 1.2s ease-in-out infinite; }
 .tb-dot.bad { background: #dc2626; }
 /* 引导层 z-index 是 60，提示条要压在它上面，否则引导里出错用户看不到原因 */
-.tb-toast { position: fixed; z-index: 80; right: 20px; bottom: 54px; max-width: 360px; padding: 10px 14px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 12px; box-shadow: 0 8px 20px rgba(15,23,42,.1); }
+.tb-toast { position: fixed; z-index: 80; right: 20px; bottom: 54px; max-width: 360px; padding: 10px 14px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 12px; box-shadow: 0 8px 20px rgba(15,23,42,.1); cursor: pointer; }
+.tb-toast-enter-active, .tb-toast-leave-active { transition: opacity .22s ease, transform .22s ease; }
+.tb-toast-enter-from, .tb-toast-leave-to { opacity: 0; transform: translateY(6px); }
 @keyframes tb-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .tb-dot.busy { animation: none; } }
 </style>

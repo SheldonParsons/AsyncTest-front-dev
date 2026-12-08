@@ -114,9 +114,9 @@
         </template>
       </div>
 
-      <div v-if="manualItems.length" class="ep-manual">
+      <div v-if="visibleManualItems.length" class="ep-manual">
         <p>以下几项装不了，需要你在系统里处理：</p>
-        <div v-for="item in manualItems" :key="item.key" class="ep-manual-row">
+        <div v-for="item in visibleManualItems" :key="item.key" class="ep-manual-row">
           <TriangleAlert :size="12" class="tone-warn" />
           <span class="ep-manual-label">{{ item.label }}</span>
           <span class="ep-manual-action">{{ item.action || '按提示处理' }}</span>
@@ -203,6 +203,16 @@ const doneCount = computed(() => props.install?.doneCount.value ?? 0);
 const totalCount = computed(() => props.install?.totalCount.value ?? 0);
 const statuses = computed<Record<string, string>>(() => props.install?.statuses.value ?? {});
 const manualItems = computed(() => props.install?.manualItems.value ?? []);
+
+/**
+ * 「装不了」清单可能比体检结果旧：用户后来启动了模拟器、在系统里开了硬件加速，
+ * 那几条指引就过期了。以最新体检为准 —— 报告里已经 ok 的项不再提示，
+ * 否则会出现「全部绿了，下面还写着装不了」。
+ */
+const visibleManualItems = computed(() => {
+  const solved = new Set((props.data?.items ?? []).filter((item) => item.ok).map((item) => item.key));
+  return manualItems.value.filter((item) => !solved.has(item.key));
+});
 const installError = computed(() => props.install?.error.value ?? '');
 const installHint = computed(() => props.install?.hint.value ?? '');
 const elapsedText = computed(() => {

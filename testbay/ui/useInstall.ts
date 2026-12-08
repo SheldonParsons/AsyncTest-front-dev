@@ -150,10 +150,28 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     }
   }
 
+  /**
+   * 只刷新「装不了、需要你在系统里处理」的清单。
+   *
+   * 这份清单是**准备安装那一刻**的分类结论（有没有在线设备、硬件加速开没开）。
+   * 用户之后启动模拟器、在系统里打开 WHPX 都会让它过时，而界面上那几条指引会一直挂着，
+   * 看起来像「明明好了还说没装」。复检时跟着体检结果重算一遍。
+   */
+  async function refreshManual(report?: Record<string, unknown> | null) {
+    try {
+      const reply = await call('cwz_onboarding_state', report ? { report } : {});
+      if (!reply?.ok) return;
+      const data = reply.data as { plan?: { manual?: ManualItem[] } | null };
+      manualItems.value = data?.plan?.manual ?? [];
+    } catch {
+      /* 拉不到就保留旧清单，刷新失败不该把界面打崩 */
+    }
+  }
+
   /** 事件回调：接到主进程推来的安装事件 */
   function applyEvent(event: InstallEvent) {
     if (!event || typeof event.type !== 'string') return;
-    const pkg = event.package ?? '';
+    const pkg = planKeyOf(event.package ?? '');
     switch (event.type) {
       case 'package_start':
         if (pkg) {
@@ -212,6 +230,22 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     }
   }
 
+  /**
+   * 把「队列里的包名」对齐到「计划里的包名」。
+   *
+   * 计划阶段拿不到 build-tools 的版本（要问仓库），只能先写裸名 `build-tools`；
+   * 而安装时队列项会被改写成 `build-tools;35.0.0`，事件里的 package 也是带版本的。
+   * 两边按精确包名对账的话，那一行永远收不到 `package_done`，界面就卡在「等待中」。
+   * 所以按「计划包名 + `;`」前缀把事件归回计划里的那一项。
+   */
+  function planKeyOf(pkg: string): string {
+    if (!pkg) return pkg;
+    const hit = packages.value.find(
+      (item) => item.package === pkg || pkg.startsWith(`${item.package};`),
+    );
+    return hit?.package ?? pkg;
+  }
+
   /** 真正开始安装（长任务） */
   async function start(report?: Record<string, unknown> | null, licenseConfirmed = true) {
     if (running.value) return null;
@@ -237,12 +271,13 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
       }
       const data = reply.data as { items?: Array<{ package: string; status: string; error?: string | null }> } | null;
       for (const item of data?.items ?? []) {
-        if (item.status === 'done') statuses.value[item.package] = 'done';
+        const key = planKeyOf(item.package);
+        if (item.status === 'done') statuses.value[key] = 'done';
         else if (item.status === 'failed') {
-          statuses.value[item.package] = 'failed';
-          if (item.error) failures.value[item.package] = item.error;
-        } else if (item.status === 'cancelled') statuses.value[item.package] = 'cancelled';
-        else statuses.value[item.package] = 'waiting';
+          statuses.value[key] = 'failed';
+          if (item.error) failures.value[key] = item.error;
+        } else if (item.status === 'cancelled') statuses.value[key] = 'cancelled';
+        else statuses.value[key] = 'waiting';
       }
       const failed = (data?.items ?? []).some((item) => item.status === 'failed');
       phase.value = failed ? 'failed' : 'done';
@@ -289,6 +324,7 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     hasWork,
     reset,
     prepare,
+    refreshManual,
     start,
     cancel,
     applyEvent,

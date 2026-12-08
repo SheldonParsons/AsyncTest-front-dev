@@ -117,6 +117,62 @@ test('saveSdkRoot 拒绝指向文件', () => {
   clearConfigCache();
 });
 
+test('build-tools 晚于 config 装好时，同一个 config 的 aapt 也会跟到版本目录', () => {
+  // 复现：清理过 SDK 后首次启动 → build-tools 不存在 → 安装器随后才装进去。
+  // 定死路径会导致体检永远报「缺少 APK 解析工具」，且队列认定 build-tools 已装好不重试。
+  const root = tempDir('testbay-late-');
+  const state = tempDir('testbay-state-');
+  setStateDir(state);
+  fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify({ sdk_root: root }), 'utf8');
+  clearConfigCache();
+
+  const config = loadConfig();
+  assert.equal(config.aapt, path.join(root, 'build-tools', 'aapt.exe'));
+
+  fs.mkdirSync(path.join(root, 'build-tools', '35.0.0'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'build-tools', '35.0.0', 'aapt.exe'), '');
+
+  assert.equal(config.aapt, path.join(root, 'build-tools', '35.0.0', 'aapt.exe'));
+
+  setStateDir(null);
+  clearConfigCache();
+});
+
+test('cmdline-tools 晚于 config 装好时，同一个 config 的 sdkmanager 也会现场探测到', () => {
+  const root = tempDir('testbay-late-cli-');
+  const state = tempDir('testbay-state-');
+  setStateDir(state);
+  fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify({ sdk_root: root }), 'utf8');
+  clearConfigCache();
+
+  const config = loadConfig();
+  fs.mkdirSync(path.join(root, 'cmdline-tools', 'latest', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'cmdline-tools', 'latest', 'bin', 'sdkmanager.bat'), '');
+
+  assert.equal(
+    config.sdkmanager,
+    path.join(root, 'cmdline-tools', 'latest', 'bin', 'sdkmanager.bat'),
+  );
+
+  setStateDir(null);
+  clearConfigCache();
+});
+
+test('显式配置的 aapt 仍然优先于磁盘探测', () => {
+  const root = fakeSdk();
+  const custom = path.join(root, 'custom', 'aapt.exe');
+  fs.mkdirSync(path.dirname(custom), { recursive: true });
+  fs.writeFileSync(custom, '');
+
+  const config = new Config({
+    sdkRoot: root,
+    adb: '', emulator: '', aapt: custom, sdkmanager: '',
+    defaultAvd: '', adbKeyboardPackage: '', adbKeyboardIme: '',
+  });
+  assert.equal(config.aapt, custom);
+});
+
+
 test('sdkmanagerEnv 打开官方逃生门绕过 JDK 版本误判', () => {
   const config = new Config({
     sdkRoot: 'D:/sdk',

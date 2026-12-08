@@ -15,6 +15,7 @@ import test from 'node:test';
 
 import { setStateDir } from '../main/core/state.js';
 import {
+  deviceList,
   deviceStart,
   deviceStop,
   readOwned,
@@ -133,6 +134,38 @@ function useTempState(tag) {
   setStateDir(dir);
   return dir;
 }
+
+test('device_list 在 emulator 未安装时降级为磁盘扫描，不整页报错', async () => {
+  // 模拟器引擎还在下载时界面会刷新设备列表：过去这里会抛「找不到 emulator」，
+  // 红框一直挂到重启。设备列表只负责列东西，缺引擎由体检提示。
+  useTempState('no-emulator');
+  const tools = makeFakeTools();
+  const avdHome = path.join(tools.dir, 'avd-fallback');
+  fs.mkdirSync(path.join(avdHome, 'pixel.avd'), { recursive: true });
+  fs.writeFileSync(path.join(avdHome, 'pixel.ini'), '', 'utf8');
+
+  const config = makeConfig(tools, {
+    emulator: path.join(tools.dir, 'emulator-not-installed.exe'),
+    avdHome,
+  });
+
+  const result = await deviceList(config);
+  assert.deepEqual(result.avds, ['pixel']);
+  assert.ok(Array.isArray(result.devices));
+});
+
+test('device_list 在 adb 未安装时降级为空设备列表，不整页报错', async () => {
+  // 全新 SDK 目录下 adb 还没落地，首屏就会查一次设备列表。
+  // 查询接口不该因此抛错（那会在界面弹「找不到可执行文件 adb.exe」的红框），
+  // 缺 adb 由环境体检提示。
+  useTempState('no-adb');
+  const tools = makeFakeTools();
+  const config = makeConfig(tools, { adb: path.join(tools.dir, 'adb-not-installed.exe') });
+
+  const result = await deviceList(config);
+  assert.deepEqual(result.devices, []);
+  assert.ok(Array.isArray(result.avds));
+});
 
 test('device_start 遇到不存在的 AVD 抛 E_DEVICE_NOT_FOUND', async () => {
   useTempState('missing-avd');

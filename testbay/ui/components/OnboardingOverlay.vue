@@ -284,7 +284,12 @@ const startError = ref('');
 
 const requiredItems = computed(() => props.envData?.items.filter((i) => i.level === 'required') ?? []);
 const installReady = computed(() => Boolean(props.envData?.ok));
-const manualItems = computed(() => props.install.manualItems.value);
+const manualItems = computed(() => {
+  // 与环境面板同一条规则：体检已经 ok 的项不该再算「装不了」。
+  // 否则用户装完组件、起了模拟器，这一步还要求他勾选已知晓。
+  const solved = new Set((props.envData?.items ?? []).filter((i) => i.ok).map((i) => i.key));
+  return props.install.manualItems.value.filter((item) => !solved.has(item.key));
+});
 const autoItems = computed(() => {
   // 第 3 步的「可自动安装」= 安装计划里的包对应的体检项
   const keys = new Set(props.install.packages.value.map((item) => item.env_key));

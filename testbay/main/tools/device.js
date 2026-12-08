@@ -15,7 +15,7 @@ import path from 'node:path';
 import { TestBayError } from '../core/errors.js';
 import { adbRead, adbWrite, getAvdName, listDevices, listLocks, pidAlive } from '../core/adb.js';
 import { removeFile, safeSegment, stateDir } from '../core/state.js';
-import { listAvds } from './env.js';
+import { listAvds, avdsFromDisk } from './env.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -56,10 +56,26 @@ export async function avdNameForDevice(config, serial) {
 
 /**
  * `cwz_device_list`：AVD 列表 + 在线设备 + 写锁。
+ *
+ * 这是「看现状」的查询，不是操作：任何一件工具没装都不该整页失败。
+ * - 缺 emulator.exe → `-list-avds` 跑不了，降级成磁盘扫描（AVD 目录客观存在）
+ * - 缺 adb.exe → 一台设备都列不出来，降级成空列表
+ *
+ * 缺什么由环境体检负责提示，查询接口只如实返回「现在能看到什么」。
  */
 export async function deviceList(config) {
-  const avds = await listAvds(config);
-  const devices = await listDevices(config);
+  let avds;
+  try {
+    avds = await listAvds(config);
+  } catch {
+    avds = avdsFromDisk(config);
+  }
+  let devices = [];
+  try {
+    devices = await listDevices(config);
+  } catch {
+    devices = [];
+  }
   for (const item of devices) {
     item.avd = await avdNameForDevice(config, item.serial);
   }

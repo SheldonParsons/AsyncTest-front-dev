@@ -64,7 +64,9 @@ export function avdsFromDisk(config) {
       names.push(path.basename(entry.name, '.avd'));
     }
   }
-  return names.sort();
+  // 一台 AVD 在磁盘上是 `xxx.ini` + `xxx.avd` 成对的，两个分支都会命中同一个名字，
+  // 不去重会让「模拟器实例」显示成 `mvp_test, mvp_test`
+  return [...new Set(names)].sort();
 }
 
 /** AVD 列表：emulator 输出与磁盘扫描合并去重 */

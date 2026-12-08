@@ -102,6 +102,9 @@ test('resolveAvdmanager：优先用 sdkmanager 同目录的 avdmanager', () => {
   fs.mkdirSync(bin, { recursive: true });
   const exe = process.platform === 'win32' ? 'avdmanager.bat' : 'avdmanager';
   fs.writeFileSync(path.join(bin, exe), '');
+  // 真实 cmdline-tools 里 sdkmanager 与 avdmanager 同目录共存；Config 的 sdkmanager
+  // 现在按磁盘实时解析（显式路径不存在会回退探测），造数据要跟真实布局一致
+  fs.writeFileSync(path.join(bin, process.platform === 'win32' ? 'sdkmanager.bat' : 'sdkmanager'), '');
   fs.mkdirSync(path.join(root, 'cmdline-tools', 'latest', 'bin'), { recursive: true });
   fs.writeFileSync(path.join(root, 'cmdline-tools', 'latest', 'bin', exe), '');
 

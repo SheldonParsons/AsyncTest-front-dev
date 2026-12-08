@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import { runTool, tailText } from '../core/adb.js';
 import { TestBayError } from '../core/errors.js';
-import { installedSystemImages, listAvds } from './env.js';
+import { avdsFromDisk, installedSystemImages, listAvds } from './env.js';
 
 const NAME_RE = /^[A-Za-z0-9._-]+$/;
 
@@ -129,7 +129,8 @@ export async function createAvd(config, options = {}) {
   try {
     existing = await listAvds(config);
   } catch {
-    existing = [];
+    // emulator 还没装时 `-list-avds` 跑不起来，但 AVD 目录里可能已有同名实例
+    existing = avdsFromDisk(config);
   }
   if (existing.includes(name)) {
     // replace 交给调用方决定（引导里同名直接复用，不弹错）

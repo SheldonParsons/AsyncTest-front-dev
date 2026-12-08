@@ -45,9 +45,10 @@ export class Config {
     this.sdkRoot = fields.sdkRoot;
     this.adb = fields.adb;
     this.emulator = fields.emulator;
-    this.aapt = fields.aapt;
-    /** @type {string | null} */
-    this.sdkmanager = fields.sdkmanager ?? null;
+    /** @type {string | null} 显式配置的 aapt；为空则按磁盘现状实时解析 */
+    this._explicitAapt = fields.aapt || null;
+    /** @type {string | null} 显式配置的 sdkmanager；为空则按磁盘现状实时解析 */
+    this._explicitSdkmanager = fields.sdkmanager || null;
     /** @type {string | null} */
     this.java = fields.java ?? null;
     /** @type {string | null} */
@@ -61,6 +62,37 @@ export class Config {
     this.adbKeyboardIme = fields.adbKeyboardIme;
     /** @type {Record<string, string>} */
     this.raw = fields.raw ?? {};
+  }
+
+  /**
+   * APK 解析工具：最新 build-tools 下的 aapt.exe。
+   *
+   * **不能在建 config 时算一次就定死。** 清理过 SDK 后首次启动时 build-tools 目录
+   * 还不存在，`latestBuildTools()` 只能给出 `<sdk>/build-tools/aapt.exe` 这个约定
+   * 路径；随后安装器把包落到 `<sdk>/build-tools/<版本>/aapt.exe`，缓存里的旧路径
+   * 永远指不到文件 —— 表现就是「build-tools 明明装好了，体检却一直说缺少 APK 解析
+   * 工具」，而队列以磁盘为真相认它 done，于是既不重装也修不好。每次访问都重新解析
+   * 才跟得上磁盘变化（读两个目录，代价可以忽略）。显式配置仍然优先。
+   * @returns {string}
+   */
+  get aapt() {
+    return existingPath(this._explicitAapt) || latestBuildTools(this.sdkRoot);
+  }
+
+  set aapt(value) {
+    this._explicitAapt = value || null;
+  }
+
+  /**
+   * SDK 命令行工具：同理，cmdline-tools 可能正是本次安装才装进去的。
+   * @returns {string | null}
+   */
+  get sdkmanager() {
+    return resolveSdkmanager(this.sdkRoot, this._explicitSdkmanager);
+  }
+
+  set sdkmanager(value) {
+    this._explicitSdkmanager = value || null;
   }
 
   /** 模拟器 / 一般 adb 命令的环境变量（对齐 `emulator_env()`） */
@@ -300,7 +332,6 @@ export function loadConfig(options = {}) {
     const { java, javaHome } = resolveJava(raw);
     const adb = existingPath(raw.adb) || path.join(sdkRoot, 'platform-tools', 'adb.exe');
     const emulator = existingPath(raw.emulator) || path.join(sdkRoot, 'emulator', 'emulator.exe');
-    const aapt = existingPath(raw.aapt) || latestBuildTools(sdkRoot);
     const avdHome = existingDir(raw.avd_home)
       || existingDir(process.env.ANDROID_AVD_HOME)
       || path.join(os.homedir(), '.android', 'avd');
@@ -309,8 +340,10 @@ export function loadConfig(options = {}) {
       sdkRoot,
       adb,
       emulator,
-      aapt,
-      sdkmanager: resolveSdkmanager(sdkRoot, raw.sdkmanager),
+      // aapt / sdkmanager 只透传**显式配置**，没配就交给 Config 的 getter 实时解析：
+      // 这两个组件的真实路径依赖「装完才有」的版本子目录，不能在 loadConfig 时定死
+      aapt: raw.aapt,
+      sdkmanager: raw.sdkmanager,
       java,
       javaHome,
       avdHome,
