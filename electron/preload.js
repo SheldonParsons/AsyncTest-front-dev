@@ -1,101 +1,10 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-// These are deliberately explicit channels.  Agent-private frames must not
-// travel through the legacy generic `send/invoke` bridge.
-const vibeLocalFiles = {
-    pick: ({ accountId } = {}) => ipcRenderer.invoke('vibeAgent:localFilePick', {
-        ...(accountId ? { account_id: accountId } : {}),
-    }),
-    preview: ({ refId, accountId }) => ipcRenderer.invoke('vibeAgent:localFilePreview', {
-        ref_id: refId,
-        ...(accountId ? { account_id: accountId } : {}),
-    }),
-};
-
-const vibeTrace = {
-    create: (payload) => ipcRenderer.invoke('vibeAgent:traceCreate', payload),
-    append: (payload) => ipcRenderer.invoke('vibeAgent:traceAppend', payload),
-    finish: (payload) => ipcRenderer.invoke('vibeAgent:traceFinish', payload),
-    list: (payload) => ipcRenderer.invoke('vibeAgent:traceList', payload),
-    detail: (payload) => ipcRenderer.invoke('vibeAgent:traceDetail', payload),
-    payload: (payload) => ipcRenderer.invoke('vibeAgent:tracePayload', payload),
-    export: (payload) => ipcRenderer.invoke('vibeAgent:traceExport', payload),
-    remove: (payload) => ipcRenderer.invoke('vibeAgent:traceRemove', payload),
-    upload: (payload) => ipcRenderer.invoke('vibeAgent:traceUpload', payload),
-    resume: (payload) => ipcRenderer.invoke('vibeAgent:traceResume', payload),
-    waitUpload: (payload) => ipcRenderer.invoke('vibeAgent:traceUploadWait', payload),
-    uploadStatus: (payload) => ipcRenderer.invoke('vibeAgent:traceUploadStatus', payload),
-    onUploadStatus: (callback) => {
-        if (typeof callback !== 'function') throw new TypeError('vibeAgent.trace.onUploadStatus callback 必须是函数');
-        void ipcRenderer.invoke('vibeAgent:traceSubscribe').catch(() => {});
-        const handler = (_event, payload) => callback(payload);
-        ipcRenderer.on('vibeAgent:trace-upload-status', handler);
-        return () => ipcRenderer.removeListener('vibeAgent:trace-upload-status', handler);
-    },
-};
-
 contextBridge.exposeInMainWorld('electronAPI', {
     toggleTrafficLights: (visible) => ipcRenderer.send('set-traffic-lights', visible),
     openExternal: (url) => ipcRenderer.send('open-url', url),
     send: (channel, data) => ipcRenderer.send(channel, data),
     invoke: (channel, data) => ipcRenderer.invoke(channel, data),
-
-    vibeAgent: {
-        readiness: {
-            check: () => ipcRenderer.invoke('vibeAgent:readinessCheck'),
-            export: () => ipcRenderer.invoke('vibeAgent:readinessExport'),
-        },
-        // Local mode starts the Agent directly in Electron Main. The renderer only
-        // supplies a validated start descriptor; provider credentials are
-        // injected by Main and never exposed through this API.
-        startLocal: ({ run, start_payload: startPayload, provider_id: providerId, local_context: localContext, local_file_refs: localFileRefs }) =>
-            ipcRenderer.invoke('vibeAgent:startLocal', {
-                run,
-                start_payload: startPayload,
-                ...(providerId ? { provider_id: providerId } : {}),
-                ...(localContext ? { local_context: localContext } : {}),
-                ...(localFileRefs ? { local_file_refs: localFileRefs } : {}),
-            }),
-        recoverableLocal: (payload = {}) => ipcRenderer.invoke('vibeAgent:recoverableLocal', payload),
-        recoverPending: (payload = {}) => ipcRenderer.invoke('vibeAgent:recoverPending', payload),
-        recoverLocal: ({ runId, accountId, projectId, sessionId, response, local_context: localContext }) =>
-            ipcRenderer.invoke('vibeAgent:recoverLocal', {
-                run_id: runId,
-                account_id: accountId,
-                ...(projectId ? { project_id: projectId } : {}),
-                ...(sessionId ? { session_id: sessionId } : {}),
-                response,
-                ...(localContext ? { local_context: localContext } : {}),
-            }),
-        attach: ({ runId, accountId }) => ipcRenderer.invoke('vibeAgent:attach', { runId, accountId }),
-        respond: ({ runId, accountId, pendingId, response }) =>
-            ipcRenderer.invoke('vibeAgent:respond', { runId, accountId, pendingId, response }),
-        cancel: ({ runId, accountId, turnId, sessionId }) =>
-            ipcRenderer.invoke('vibeAgent:cancel', { runId, accountId, turnId, sessionId }),
-        status: ({ runId, accountId }) => ipcRenderer.invoke('vibeAgent:status', { runId, accountId }),
-        list: (payload = {}) => ipcRenderer.invoke('vibeAgent:list', payload),
-        logout: ({ accountId } = {}) => ipcRenderer.invoke('vibeAgent:logout', {
-            ...(accountId ? { account_id: accountId } : {}),
-        }),
-        localFiles: vibeLocalFiles,
-        trace: vibeTrace,
-        sessions: {
-            create: (payload) => ipcRenderer.invoke('vibeAgent:sessionCreate', payload),
-            manifest: (payload) => ipcRenderer.invoke('vibeAgent:sessionManifest', payload),
-            list: (payload) => ipcRenderer.invoke('vibeAgent:sessionList', payload),
-            events: (payload) => ipcRenderer.invoke('vibeAgent:sessionEvents', payload),
-            append: (payload) => ipcRenderer.invoke('vibeAgent:sessionAppend', payload),
-            update: (payload) => ipcRenderer.invoke('vibeAgent:sessionUpdate', payload),
-            updateTitle: (payload) => ipcRenderer.invoke('vibeAgent:sessionTitle', payload),
-            remove: (payload) => ipcRenderer.invoke('vibeAgent:sessionRemove', payload),
-        },
-        onEvent: (callback) => {
-            if (typeof callback !== 'function') throw new TypeError('vibeAgent.onEvent callback 必须是函数');
-            const handler = (_event, payload) => callback(payload);
-            ipcRenderer.on('vibeAgent:event', handler);
-            return () => ipcRenderer.removeListener('vibeAgent:event', handler);
-        },
-    },
 
     on: (channel, callback) => {
         const subscription = (event, ...args) => callback(event, ...args);

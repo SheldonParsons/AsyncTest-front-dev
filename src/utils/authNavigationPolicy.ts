@@ -14,6 +14,8 @@ export interface AuthRouteLocation {
 }
 
 const VIBE_PROTECTED_PATHS = new Set([
+  '/kb',
+  '/kb/mcp',
   '/vibe/knowledge',
   '/vibe/browser',
   '/vibe/settings',
@@ -27,7 +29,7 @@ function firstQueryValue(value: RouteQueryValue): string {
 }
 
 export function isVibePath(path: string): boolean {
-  return path === '/vibe' || path.startsWith('/vibe/')
+  return path === '/kb' || path.startsWith('/kb/') || path === '/vibe' || path.startsWith('/vibe/')
 }
 
 export function isVibeWindowKey(value: RouteQueryValue): boolean {
@@ -45,7 +47,7 @@ export function isLocalMindContext(path: string, query: RouteQueryLike = {}): bo
 }
 
 export function isProtectedVibePath(path: string): boolean {
-  return VIBE_PROTECTED_PATHS.has(path)
+  return VIBE_PROTECTED_PATHS.has(path) || path.startsWith('/kb/')
 }
 
 export function isAuthenticationFailure(status: unknown, payload: any): boolean {
@@ -64,12 +66,6 @@ export function vibeWelcomeQuery(query: RouteQueryLike = {}): Record<string, str
 }
 
 export function unauthenticatedLocation(context: AuthNavigationContext): AuthRouteLocation {
-  if (context.forceVibe || isVibeContext(context.path, context.query)) {
-    return {
-      name: 'vibeWorkbench',
-      query: vibeWelcomeQuery(context.query),
-    }
-  }
   return {
     name: context.electron ? 'dashboard' : 'login',
   }

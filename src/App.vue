@@ -27,7 +27,7 @@ import {
 
 const upHeaderZIndex = ref(false);
 const isElectron = import.meta.env.VITE_IS_ELECTRON === 'true';
-const isVibeWorkbench = computed(() => route.path === '/vibe' || route.path.startsWith('/vibe/'));
+const isVibeWorkbench = computed(() => route.path === '/kb' || route.path.startsWith('/kb/') || route.path === '/vibe' || route.path.startsWith('/vibe/'));
 const isMainWindow = computed(() => !isVibeWorkbench.value && (route.query.windowKey || 'main') === 'main');
 const toastRef = ref()
 const commonHeaderRef = ref()
