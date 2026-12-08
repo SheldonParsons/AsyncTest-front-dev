@@ -13,6 +13,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { createInstallRunner } from '../main/tools/sdk-install.js';
+import { setStateDir } from '../main/core/state.js';
 import { makeZip } from './fixtures/zip.js';
 
 function tempSdk() {
@@ -33,6 +34,11 @@ const CMDLINE_ZIP = makeZip([
   { name: 'cmdline-tools/bin/sdkmanager.bat', content: Buffer.from('@echo off\r\n'), method: 0 },
   { name: 'cmdline-tools/bin/avdmanager.bat', content: Buffer.from('@echo off\r\n'), method: 0 },
   { name: 'cmdline-tools/lib/sdkmanager-classpath.jar', content: Buffer.from('jar-bytes'), method: 8 },
+]);
+
+const JRE_ZIP = makeZip([
+  { name: 'jdk-17.0.13+11-jre/bin/java.exe', content: Buffer.from('stub-java'), method: 0 },
+  { name: 'jdk-17.0.13+11-jre/release', content: Buffer.from('JAVA_VERSION="17"'), method: 8 },
 ]);
 
 /** 默认注入：仓库 XML 固定、下载就写一份合法 zip、校验恒过 */
@@ -64,6 +70,36 @@ test('installOne(cmdline-tools) 完成自举并清掉临时包', async () => {
   assert.equal(fs.existsSync(path.join(dir, 'cmdline-tools', 'latest', 'bin', 'sdkmanager.bat')), true);
   assert.equal(fs.existsSync(path.join(dir, 'cmdline-tools', 'latest', 'lib', 'sdkmanager-classpath.jar')), true);
   assert.equal(fs.existsSync(path.join(dir, '.tmp', 'sdk-cmdline-tools.zip')), false, '下载的 zip 要清掉');
+});
+
+test('installOne(jre) 走专线把 JRE 装进状态目录，不碰 sdkmanager', async () => {
+  const dir = tempSdk();
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'testbay-runner-state-'));
+  setStateDir(state);
+  try {
+    const runner = createInstallRunner(makeConfig(dir), baseOverrides({
+      resolveArchive: async () => ({
+        url: 'https://example.invalid/jre.zip',
+        checksum: 'abc',
+        kind: 'sha256',
+        name: 'jre.zip',
+      }),
+      downloadFile: async (url, dest) => {
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, JRE_ZIP);
+        return { path: dest, bytes: JRE_ZIP.length, total: JRE_ZIP.length };
+      },
+    }));
+
+    const result = await runner.installOne('jre', {});
+    assert.equal(result.ok, true);
+    const javaRel = process.platform === 'win32' ? 'bin/java.exe' : 'bin/java';
+    assert.equal(fs.existsSync(path.join(state, 'jre', ...javaRel.split('/'))), true);
+    // JRE 不该被塞进 SDK 目录
+    assert.equal(fs.existsSync(path.join(dir, 'jre')), false);
+  } finally {
+    setStateDir(null);
+  }
 });
 
 test('目标目录已存在时不覆盖', async () => {

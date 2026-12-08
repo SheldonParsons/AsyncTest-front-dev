@@ -19,6 +19,14 @@ import { TestBayError } from './errors.js';
 const MAX_REDIRECTS = 5;
 const IDLE_TIMEOUT_MS = 30_000;
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
+/**
+ * 默认 User-Agent。
+ *
+ * Node 的 http 客户端默认**不发** UA，而部分镜像站（清华 TUNA 就是）会对空 UA
+ * 直接回 403 —— 表现为「明明浏览器/curl 能下，程序里 403」，很难查。带上一个
+ * 明确的 UA 既能过掉这类拦截，也方便服务端定位流量来源。调用方可以覆盖。
+ */
+const DEFAULT_UA = 'cwz-testbay/1.0 (+electron)';
 
 /** 取消检查统一出口，省得每处都写 signal?.aborted */
 function throwIfAborted(signal) {
@@ -153,7 +161,7 @@ export async function downloadFile(url, dest, options = {}) {
   const ctx = {
     part,
     offset,
-    headers: options.headers ?? {},
+    headers: { 'User-Agent': DEFAULT_UA, ...(options.headers ?? {}) },
     onProgress: options.onProgress,
     signal: options.signal,
   };

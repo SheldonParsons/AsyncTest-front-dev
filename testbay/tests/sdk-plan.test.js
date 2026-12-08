@@ -69,12 +69,15 @@ test('localBuildToolsVersion 读 build-tools 目录下的最高版本', () => {
   assert.equal(localBuildToolsVersion(path.join(root, 'nope')), null);
 });
 
-test('没有 Java 时整份计划被 blocked，不列任何包', () => {
+test('没有 Java 时把 JRE 排到计划第一项，不再整体 blocked', () => {
+  // sdkmanager 是 Java 程序，但掌测舱自己能装 Temurin 17：
+  // 干净机上应该「先装 JRE 再装 SDK」，而不是给一句「没有可用的 Java」就停住。
   const plan = resolveInstallPlan(reportOf({ java: false }), fakeConfig());
-  assert.equal(plan.ok, false);
-  assert.equal(plan.blocked.code, 'E_SDK_JAVA_MISSING');
-  assert.match(plan.blocked.hint, /Java|JAVA_HOME/);
-  assert.deepEqual(plan.packages, []);
+  assert.equal(plan.ok, true);
+  assert.equal(plan.blocked, null);
+  assert.equal(plan.packages[0].package, 'jre');
+  assert.equal(plan.packages[0].env_key, 'java');
+  assert.match(plan.packages[0].label, /Java/);
   assert.equal(plan.default_system_image, DEFAULT_SYSTEM_IMAGE);
 });
 

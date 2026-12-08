@@ -25,7 +25,13 @@ export const DEFAULT_SYSTEM_IMAGE = 'system-images;android-31;google_apis_playst
 export const ADBKEYBOARD_PACKAGE = 'adbkeyboard';
 
 /** 安装顺序：先有 sdkmanager 才能装别的，系统镜像最后（最大） */
-export const PACKAGE_ORDER = ['cmdline-tools', 'platform-tools', 'emulator', 'build-tools', 'system-images'];
+/**
+ * 安装顺序。
+ *
+ * `jre` 排第一：它是 sdkmanager 的运行前提（没有它一个 SDK 包都装不了），
+ * 但它不是 sdkmanager 包 —— 走安装器里的专线，也不参与磁盘存在性判定。
+ */
+export const PACKAGE_ORDER = ['jre', 'cmdline-tools', 'platform-tools', 'emulator', 'build-tools', 'system-images'];
 
 /** 需要跑的状态（running 说明上次被打断，要重跑） */
 export const RUNNABLE_STATUSES = new Set(['pending', 'failed', 'cancelled', 'running']);

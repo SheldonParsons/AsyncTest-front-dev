@@ -30,6 +30,16 @@ export function stateDir() {
 }
 
 /**
+ * 掌测舱自装 JRE 的落地目录。
+ *
+ * 放在状态目录而不是 SDK 目录：JRE 是「程序运行依赖」，用户换 SDK 目录时
+ * 不该被逼着重新下一遍 40MB。
+ */
+export function jreDir() {
+  return path.join(stateDir(), 'jre');
+}
+
+/**
  * 读 JSON；文件不存在或内容损坏时返回 fallback（与 Python 的静默回退一致）。
  * @param {string} filePath
  * @param {any} [fallback]

@@ -17,6 +17,7 @@ import { loadConfig } from '../core/config.js';
 import { runTool } from '../core/adb.js';
 import { ADBKEYBOARD_PACKAGE, DEFAULT_SYSTEM_IMAGE, packageRank } from '../core/sdk-queue.js';
 import { envCheck } from './env.js';
+import { JRE_LABEL, JRE_PACKAGE } from './jre.js';
 
 const VERSION_RE = /^\d+(?:\.\d+){0,3}$/;
 const BUILD_TOOLS_RE = /\bbuild-tools[;/](\d+(?:\.\d+){1,3})(?![\d.\-])/;
@@ -136,22 +137,17 @@ export async function listedBuildToolsVersion(config, sdkmanagerPath = null) {
  */
 export function resolveInstallPlan(report, config) {
   const cfg = config ?? loadConfig();
-  if (!reportOk(report, 'java')) {
-    return {
-      ok: false,
-      blocked: {
-        code: 'E_SDK_JAVA_MISSING',
-        message: '没有可用的 Java，无法运行 sdkmanager',
-        hint: '先恢复安装包内的内置 JRE，或配置 java / JAVA_HOME 路径',
-      },
-      default_system_image: DEFAULT_SYSTEM_IMAGE,
-      packages: [],
-    };
-  }
 
   /** @type {Array<{package: string, env_key: string, label: string, reason: string}>} */
   const packages = [];
   const push = (pkg, envKey, label, reason) => packages.push({ package: pkg, env_key: envKey, label, reason });
+
+  // sdkmanager 是 Java 程序：没有 JRE 连 --list 都跑不了。
+  // 以前这里整体阻塞（E_SDK_JAVA_MISSING + 空计划），干净机只能空转；
+  // 现在掌测舱自己能把 Temurin 17 装上，所以 JRE 就是计划里的第一项。
+  if (!reportOk(report, 'java')) {
+    push(JRE_PACKAGE, 'java', JRE_LABEL, '未找到可用的 Java，sdkmanager 跑不起来');
+  }
 
   if (!reportOk(report, 'sdkmanager')) push('cmdline-tools', 'sdkmanager', 'SDK 命令行工具', '未找到可用的 sdkmanager');
   if (!reportOk(report, 'adb')) push('platform-tools', 'adb', 'ADB 平台工具', '未找到 adb');

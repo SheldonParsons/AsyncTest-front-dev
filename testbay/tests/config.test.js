@@ -13,6 +13,7 @@ import {
   Config,
   latestBuildTools,
   loadConfig,
+  resolveJava,
   resolveSdkmanager,
   saveSdkRoot,
   sdkRootFrom,
@@ -200,4 +201,49 @@ test('sdkmanagerEnv 在带括号的 JAVA_HOME 上删掉它，只靠 PATH 找 jav
   assert.equal(env.JAVA_HOME, undefined);
   assert.equal(env.SKIP_JDK_VERSION_CHECK, '1');
   assert.ok(env.PATH.startsWith(`C:/Program Files (x86)/Java/jdk-17/bin${path.delimiter}`));
+});
+
+/** 在状态目录里造一份「装好的」JRE */
+function fakeBundledJre(state) {
+  const home = path.join(state, 'jre');
+  fs.mkdirSync(path.join(home, 'bin'), { recursive: true });
+  const exe = path.join(home, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
+  fs.writeFileSync(exe, '');
+  fs.writeFileSync(path.join(home, 'release'), 'JAVA_VERSION="17"');
+  return { home, exe };
+}
+
+test('掌测舱自装的 JRE 排在 Android Studio / JAVA_HOME 之前被认出来', () => {
+  const state = tempDir('testbay-jre-home-');
+  const { home, exe } = fakeBundledJre(state);
+  setStateDir(state);
+
+  const found = resolveJava({});
+  assert.equal(found.java, exe);
+  assert.equal(found.javaHome, home);
+
+  setStateDir(null);
+});
+
+test('config 建于装 JRE 之前时，sdkmanagerEnv 会现场探测到新装的 JRE', () => {
+  // 这条是干净机的关键路径：config 是安装开始前 loadConfig 出来的（java=null），
+  // 装完 JRE 后同一个 config 对象还得能起 sdkmanager，否则第二个包必失败。
+  const state = tempDir('testbay-jre-live-');
+  setStateDir(state);
+  const config = new Config({
+    sdkRoot: state,
+    adb: '', emulator: '', aapt: '', sdkmanager: '',
+    java: null,
+    javaHome: null,
+    defaultAvd: '', adbKeyboardPackage: '', adbKeyboardIme: '',
+  });
+  assert.equal(config.java, null);
+
+  const { home } = fakeBundledJre(state);
+
+  const env = config.sdkmanagerEnv();
+  assert.ok(env.PATH.startsWith(`${path.join(home, 'bin')}${path.delimiter}`));
+  assert.equal(env.SKIP_JDK_VERSION_CHECK, '1');
+
+  setStateDir(null);
 });

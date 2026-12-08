@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { TestBayError } from './errors.js';
-import { readJsonStrict, stateDir, writeJsonAtomic } from './state.js';
+import { jreDir, readJsonStrict, stateDir, writeJsonAtomic } from './state.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** 包内默认配置，内容与 Python `core/config.json` 一致 */
@@ -120,9 +120,15 @@ export class Config {
    */
   sdkmanagerEnv() {
     const env = this.emulatorEnv();
-    const javaBin = this.java ? path.dirname(this.java) : (this.javaHome ? path.join(this.javaHome, 'bin') : null);
+    // 自装 JRE 可能是本次安装才落地的，config 里的 java 还停在构造时的 null。
+    // 现场再探一次（命中不到才 spawn `where java`，代价可忽略），
+    // 否则装完 JRE 的下一个包仍然起不来 sdkmanager。
+    const live = this.java
+      ? { java: this.java, javaHome: this.javaHome }
+      : resolveJava(this.raw);
+    const javaBin = live.java ? path.dirname(live.java) : (live.javaHome ? path.join(live.javaHome, 'bin') : null);
     if (javaBin) env.PATH = `${javaBin}${path.delimiter}${env.PATH ?? ''}`;
-    if (this.javaHome && /[()]/.test(this.javaHome)) delete env.JAVA_HOME;
+    if (live.javaHome && /[()]/.test(live.javaHome)) delete env.JAVA_HOME;
     env.SKIP_JDK_VERSION_CHECK = '1';
     return env;
   }
@@ -273,8 +279,8 @@ function javaHomeOf(java) {
 }
 
 /**
- * Java 定位：显式 java > 显式 java_home > Android Studio JBR > JAVA_HOME > PATH。
- * Electron 版没有包内 JRE，跳过 Python 的 `_bundled_jre_home`。
+ * Java 定位：显式 java > 显式 java_home > 掌测舱自装 JRE > Android Studio JBR > JAVA_HOME > PATH。
+ * Electron 版没有包内 JRE，自装的那份落在状态目录（见 `tools/jre.js`）。
  * @returns {{java: string | null, javaHome: string | null}}
  */
 export function resolveJava(raw) {
@@ -286,6 +292,8 @@ export function resolveJava(raw) {
   /** @type {string[]} */
   const homes = [];
   if (raw.java_home) homes.push(expandPath(raw.java_home));
+  // 掌测舱自己装的那份排在 IDE 之前：它随本程序一起管理，版本可控
+  homes.push(jreDir());
   homes.push(path.join(programFiles, 'Android', 'Android Studio', 'jbr'));
   if (localAppData) homes.push(path.join(localAppData, 'Programs', 'Android Studio', 'jbr'));
   if (process.env.JAVA_HOME) homes.push(path.resolve(process.env.JAVA_HOME));

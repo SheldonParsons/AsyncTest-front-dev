@@ -37,6 +37,7 @@ import {
 import { stateDir } from '../core/state.js';
 import { extractZip } from '../core/zip.js';
 import { fetchRepositoryXml, parseCmdlineToolsArchive } from './sdk-repository.js';
+import { JRE_PACKAGE, installJre, jreHome } from './jre.js';
 import { FALLBACK_BUILD_TOOLS, localBuildToolsVersion, listedBuildToolsVersion } from './sdk-plan.js';
 
 const OUTPUT_TAIL_LINES = 40;
@@ -59,7 +60,8 @@ const TESTBAY_ROOT = path.resolve(HERE, '..', '..');
 
 /** 这两个包不依赖 sdkmanager 的许可（cmdline-tools 自举 / 输入法走 adb install） */
 function needsLicenses(pkg) {
-  return pkg !== ADBKEYBOARD_PACKAGE && pkg !== 'cmdline-tools';
+  // JRE 是 sdkmanager 的前置条件，装它的时候 sdkmanager 根本还不存在
+  return pkg !== ADBKEYBOARD_PACKAGE && pkg !== 'cmdline-tools' && pkg !== JRE_PACKAGE;
 }
 
 /**
@@ -429,6 +431,7 @@ export function createInstallRunner(config, overrides = {}) {
      * @returns {Promise<{ok: boolean, error?: string, tail?: string[], cancelled?: boolean}>}
      */
     async installOne(pkg, ctx = {}) {
+      if (pkg === JRE_PACKAGE) return installJre({ ...ctx, home: jreHome() }, d);
       if (pkg === ADBKEYBOARD_PACKAGE) return installAdbKeyboard(config, ctx, d);
       if (pkg === 'cmdline-tools') {
         await bootstrapCmdlineTools(config, ctx, d);

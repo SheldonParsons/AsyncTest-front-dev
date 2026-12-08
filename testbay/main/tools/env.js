@@ -303,6 +303,10 @@ export async function envCheck(config) {
     : (disk.error ?? '无法读取磁盘空间');
 
   const required = [
+    // Java 排第一：sdkmanager 是 Java 程序，没有它后面每一项都装不了。
+    // 掌测舱能自己装（见 tools/jre.js），所以给「可自动安装」而不是手动指引。
+    envItem('java', 'Java 运行环境', 'required', java.ok,
+      java.version || java.error || '', '点「安装缺失组件」自动装 JRE 17，或配置 java / JAVA_HOME'),
     envItem('adb', 'ADB 平台工具', 'required', tools.adb.ok,
       tools.adb.version || tools.adb.error || '', '补齐 Android SDK Platform-Tools'),
     envItem('emulator', '模拟器引擎', 'required', tools.emulator.ok,
@@ -323,8 +327,6 @@ export async function envCheck(config) {
   const recommended = [
     envItem('sdkmanager', 'SDK 命令行工具', 'recommended', sdkmanager.ok,
       sdkmanager.version || sdkmanager.error || '', '安装 Android SDK Command-line Tools'),
-    envItem('java', 'Java 运行环境', 'recommended', java.ok,
-      java.version || java.error || '', '配置 java / JAVA_HOME 路径，或用 Android Studio 自带 JBR'),
     envItem('adb_keyboard', 'ADBKeyboard 中文输入', 'recommended', keyboardReady,
       keyboardReady ? `已就绪 · ${serial}` : (keyboard.error || '未就绪'),
       '安装 ADBKeyboard 并确认 IME 已注册'),
