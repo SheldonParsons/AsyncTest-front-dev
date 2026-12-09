@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { PENDING_TOOLS, callTool, hasTool, listToolNames, listTools } from '../main/registry.js';
 
-test('批 A+B+C1+C2+D+E 已接入 26 个工具', () => {
+test('批 A+B+C1+C2+D+E+F 已接入 27 个工具', () => {
   const names = listToolNames();
   assert.deepEqual(names.sort(), [
     'cwz_apk_inspect',
@@ -23,6 +23,7 @@ test('批 A+B+C1+C2+D+E 已接入 26 个工具', () => {
     'cwz_ime_install',
     'cwz_input_text',
     'cwz_keyevent',
+    'cwz_location_mock',
     'cwz_logcat',
     'cwz_onboarding_mark',
     'cwz_onboarding_reset',

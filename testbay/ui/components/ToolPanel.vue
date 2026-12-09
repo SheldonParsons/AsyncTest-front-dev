@@ -84,6 +84,35 @@
         </div>
         <p v-if="actionResult" class="tp-meta" role="status">{{ actionResult }}</p>
       </div>
+
+      <div class="tp-card">
+        <div class="tp-card-head">
+          <h4>定位模拟</h4>
+          <span v-if="locState" class="tp-badge" :class="locBadge.cls">{{ locBadge.text }}</span>
+        </div>
+        <div class="tp-tip">
+          <strong>点一次就长期有效</strong>
+          <span>注入后坐标一直留在模拟器里，直到你再次注入或重启模拟器。不用挑时机、不用先切页面，点完直接去操作 app 就行。</span>
+        </div>
+        <label class="tp-field">
+          <span>城市预设（选中后填入坐标，可再改）</span>
+          <select v-model="locCity" @change="applyCity">
+            <option value="">手动输入</option>
+            <option v-for="item in CITY_OPTIONS" :key="item.key" :value="item.key">{{ item.label }}</option>
+          </select>
+        </label>
+        <div class="tp-row">
+          <input v-model.number="locLat" type="number" step="0.000001" placeholder="纬度" />
+          <input v-model.number="locLon" type="number" step="0.000001" placeholder="经度" />
+        </div>
+        <div class="tp-row">
+          <button class="tp-btn tp-btn-primary" type="button" :disabled="busy || !hasDevice" @click="injectLocation">
+            {{ locRunning ? '注入中…' : '注入定位' }}
+          </button>
+          <span class="tp-hint">重启模拟器后需要重新注入</span>
+        </div>
+        <p v-if="locResult" class="tp-meta" :class="{ 'is-bad': locState === 'bad' }" role="status">{{ locResult }}</p>
+      </div>
     </div>
 
     <div class="tp-card tp-logcat">
@@ -108,7 +137,7 @@
 import { computed, ref, watch } from 'vue';
 
 type DeviceItem = { serial: string; state: string; [key: string]: unknown };
-type CallResult = { ok: boolean; data: any; error: { code: string; message: string } | null };
+type CallResult = { ok: boolean; data: any; error: { code: string; message: string; hint?: string } | null };
 type CallFn = (name: string, args?: Record<string, unknown>) => Promise<CallResult | null>;
 type UiNode = {
   text?: string; resource_id?: string; content_desc?: string; class?: string;
@@ -137,6 +166,44 @@ const lines = ref(200);
 const filter = ref('');
 const clear = ref(false);
 const logLines = ref<string[]>([]);
+
+/**
+ * 城市预设：只用于把坐标填进输入框，注入时传的是 lat/lon。
+ * 取值与 `testbay/main/tools/location.js` 的 `CITY_PRESETS` 保持一致，新增城市时两处一起改。
+ */
+const CITY_OPTIONS = [
+  { key: 'zhuhai', label: '珠海', lat: 22.253092, lon: 113.531662 },
+  { key: 'guangzhou', label: '广州', lat: 23.1291, lon: 113.264398 },
+  { key: 'shenzhen', label: '深圳', lat: 22.543099, lon: 114.057868 },
+  { key: 'foshan', label: '佛山', lat: 23.021478, lon: 113.121435 },
+  { key: 'dongguan', label: '东莞', lat: 23.020673, lon: 113.751799 },
+  { key: 'changsha', label: '长沙', lat: 28.228209, lon: 112.938814 },
+  { key: 'wuhan', label: '武汉', lat: 30.592849, lon: 114.305539 },
+  { key: 'chongqing', label: '重庆', lat: 29.56301, lon: 106.551556 },
+  { key: 'hefei', label: '合肥', lat: 31.820591, lon: 117.227219 },
+  { key: 'zhengzhou', label: '郑州', lat: 34.7466, lon: 113.6254 },
+  { key: 'beijing', label: '北京', lat: 39.9042, lon: 116.407396 },
+  { key: 'shanghai', label: '上海', lat: 31.2304, lon: 121.473701 },
+];
+
+const locCity = ref('zhuhai');
+const locLat = ref<number | null>(22.253092);
+const locLon = ref<number | null>(113.531662);
+const locRunning = ref(false);
+const locState = ref<'' | 'applied' | 'queued' | 'bad'>('');
+const locResult = ref('');
+
+/**
+ * 徽标三态。
+ * `queued` 不是失败：provider 空闲时 dumpsys 读不到回读值，坐标其实已经写进去了。
+ * 用琥珀色而不是红色，避免让人以为要重试。
+ */
+const locBadge = computed(() => {
+  if (locState.value === 'applied') return { text: '已生效', cls: 'is-ok' };
+  if (locState.value === 'queued') return { text: '已下发', cls: 'is-warn' };
+  if (locState.value === 'bad') return { text: '失败', cls: 'is-bad' };
+  return { text: '', cls: '' };
+});
 
 const hasDevice = computed(() => props.devices.length > 0);
 
@@ -213,6 +280,60 @@ function keyevent() {
   void run('cwz_keyevent', { key: key.value }, () => { actionResult.value = `已发送 ${key.value}`; }, '按键失败');
 }
 
+function applyCity() {
+  const picked = CITY_OPTIONS.find((item) => item.key === locCity.value);
+  if (!picked) return;
+  locLat.value = picked.lat;
+  locLon.value = picked.lon;
+  locResult.value = '';
+  locState.value = '';
+}
+
+/**
+ * 注入定位。
+ *
+ * 后端只下发一次就返回（注入持久生效），所以这里没有倒计时、也不传 wait。
+ * 结果分三态：回读确认（已生效）/ 已下发待生效 / 真失败。
+ */
+async function injectLocation() {
+  const lat = Number(locLat.value);
+  const lon = Number(locLon.value);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    locState.value = 'bad';
+    locResult.value = '请填写经纬度，或选一个城市预设';
+    return;
+  }
+
+  busy.value = true;
+  locRunning.value = true;
+  locState.value = '';
+  locResult.value = '注入中…';
+  try {
+    const reply = await props.call('cwz_location_mock', withSerial({ lat, lon }));
+    if (reply?.ok) {
+      const data = reply.data ?? {};
+      const applied = data.applied ?? {};
+      if (data.state === 'applied') {
+        locState.value = 'applied';
+        locResult.value = `已生效并回读确认：${applied.lat},${applied.lon}（精度 ${applied.accuracy ?? '-'} m）`;
+      } else if (data.state === 'already') {
+        locState.value = 'applied';
+        locResult.value = `模拟器本就在 ${applied.lat},${applied.lon}，已重新下发`;
+      } else {
+        locState.value = 'queued';
+        locResult.value = '已下发。坐标已写入模拟器，app 下次请求定位时就会用这个位置——持久有效，不用重试。';
+      }
+    } else {
+      const error = reply?.error;
+      locState.value = 'bad';
+      locResult.value = error?.hint ? `${error.message}：${error.hint}` : (error?.message ?? '注入失败');
+    }
+  } finally {
+    busy.value = false;
+    locRunning.value = false;
+  }
+}
+
 async function readLogcat() {
   busy.value = true;
   actionResult.value = '';
@@ -242,8 +363,8 @@ async function readLogcat() {
 .tp-actions { display: flex; align-items: center; gap: 8px; }
 .tp-field { display: flex; flex-direction: column; gap: 5px; }
 .tp-field > span { font-size: 11px; color: #6b7280; }
-.tp-field input, .tp-row input, .tp-row select { height: 30px; padding: 0 9px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 11px; font-family: inherit; color: #1f2937; background: #fff; min-width: 0; }
-.tp-field input:focus, .tp-row input:focus, .tp-row select:focus { outline: 2px solid rgba(16,185,129,.35); outline-offset: 1px; border-color: #10b981; }
+.tp-field input, .tp-field select, .tp-row input, .tp-row select { height: 30px; padding: 0 9px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 11px; font-family: inherit; color: #1f2937; background: #fff; min-width: 0; }
+.tp-field input:focus, .tp-field select:focus, .tp-row input:focus, .tp-row select:focus { outline: 2px solid rgba(16,185,129,.35); outline-offset: 1px; border-color: #10b981; }
 .tp-group { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px dashed #e5e7eb; }
 .tp-group strong { font-size: 11px; color: #6b7280; font-weight: 600; }
 .tp-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -254,6 +375,15 @@ async function readLogcat() {
 .tp-btn { height: 30px; padding: 0 9px; border-radius: 8px; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .tp-btn:disabled { opacity: .5; cursor: not-allowed; }
 .tp-btn-ghost { border: 1px solid #d1d5db; background: #fff; color: #1f2937; }
+.tp-btn-primary { border: 1px solid #059669; background: #10b981; color: #fff; }
+.tp-badge { flex: none; padding: 1px 6px; border-radius: 5px; font-size: 10px; font-weight: 600; }
+.tp-badge.is-ok { background: #d1fae5; color: #065f46; }
+.tp-badge.is-warn { background: #fef3c7; color: #92400e; }
+.tp-badge.is-bad { background: #fee2e2; color: #991b1b; }
+.tp-hint { font-size: 10px; color: #9ca3af; }
+.tp-tip { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 8px; background: #fffbeb; border: 1px solid #fde68a; }
+.tp-tip strong { font-size: 11px; font-weight: 600; color: #92400e; }
+.tp-tip span { font-size: 10px; line-height: 1.55; color: #a16207; }
 .tp-tree { display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow: auto; padding: 6px; background: #f9fafb; border-radius: 8px; }
 .tp-node { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 7px; border: 0; border-radius: 6px; background: transparent; text-align: left; cursor: pointer; font-family: inherit; }
 .tp-node:hover { background: #ecfdf5; }
@@ -262,6 +392,7 @@ async function readLogcat() {
 .tp-node small { flex: none; font-size: 9px; color: #9ca3af; }
 .tp-empty { margin: 0; font-size: 11px; color: #9ca3af; }
 .tp-meta { margin: 0; font-size: 11px; color: #065f46; }
+.tp-meta.is-bad { color: #991b1b; }
 .tp-output { max-height: 220px; overflow: auto; margin: 0; padding: 9px 10px; border-radius: 8px; background: #0f172a; color: #d1fae5; font-size: 10px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
 @media (max-width: 760px) { .tp-grid { grid-template-columns: 1fr; } }
 </style>

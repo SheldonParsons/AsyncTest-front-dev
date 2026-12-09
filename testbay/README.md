@@ -17,7 +17,7 @@ testbay/
 ├── DEPENDENCIES.md      外部环境依赖清单（合并交付核心，必读）
 ├── main/                主进程侧（被 Electron 直接 import，不经 Vite）
 │   ├── index.js         模块入口：initTestbayMain() / cleanupTestbay()
-│   ├── registry.js      工具注册表（24 个工具，按批次填满）
+│   ├── registry.js      工具注册表（27 个工具，按批次填满）
 │   ├── ipc.js           IPC handler：call/status/stop/screen/pickFile/mcpConfig
 │   ├── mcp-config.js    外部 Agent 的 MCP 配置生成
 │   ├── mcp-server.js    MCP stdio 服务（Electron 自带 Node 启动）
@@ -43,7 +43,7 @@ testbay/
 3. `electron/main.js` — 两行 import/init
 4. `electron/preload.js` — 暴露 `electronAPI.testbay`
 
-## 当前进度（批 E 引导与安装入口已交付）
+## 当前进度（批 F 定位模拟已交付）
 
 | 批次 | 内容 | 状态 |
 |---|---|---|
@@ -55,8 +55,9 @@ testbay/
 | D-1 | 设备启动窗口形态修正（带窗口、无控制台黑框）+ `screen` 截图 | 已完成 |
 | D-2 | `ui_dump` / `tap` / `swipe` / `input_text` / `keyevent` / `logcat` | 已完成 |
 | E | 六步引导、安装入口、`avd_create`、`onboarding_*` | 已完成（打包验收待做） |
+| F | `location_mock` 定位模拟：工具 + 界面卡片 + 城市预设 | 已完成（成功路径待手验） |
 
-**26 个工具全部接入**，`PENDING_TOOLS` 为空。`cwz_avd_create` 是第 26 个：Python 版只在 GUI 内部能建 AVD（MCP 未暴露），引导第 5 步要「创建并启动」，故正式提为工具。
+**27 个工具全部接入**，`PENDING_TOOLS` 为空。`cwz_avd_create` 是第 26 个：Python 版只在 GUI 内部能建 AVD（MCP 未暴露），引导第 5 步要「创建并启动」，故正式提为工具。`cwz_location_mock` 是第 27 个，Python 版完全没有，见下节。
 
 ## 首次引导与「一键补齐」
 
@@ -131,6 +132,47 @@ SDK 安装的细粒度事件走 `testbay:event` 通道（`download` / `output` /
 - **中文输入必须走 ADBKeyboard**：Android 的 `input text` 只吃 ASCII 子集，中文会被静默吞掉。检测到非 ASCII 或文本含 `%s` 字面量就切 ADBKeyboard 广播，用完恢复原输入法；ADBKeyboard 没装则报 `E_ENV_MISSING` 并提示先装
 - **空格写成 `%s`**：`input text` 遇到空格只输入第一个词，这是 adb 的老坑
 - **控件树自己解析**：`uiautomator dump` 的输出只有 `<hierarchy>` / `<node>` 两种标签，为它引一个通用 XML 解析器不划算。手写扫描器会跟踪引号状态，不会被属性值里的 `>` 骗到提前截断
+
+## 定位模拟（批 F）
+
+模拟器默认没有 GPS。强依赖定位的业务 app（如格力云派工）在**提交前的本地校验**里直接拦「当前定位信息异常，请确保网络通畅」——看起来像网络问题，实际是定位为空，请求根本没发出去。`cwz_location_mock` 就是把这个坑封成工具。
+
+```jsonc
+// cwz_location_mock
+{ "city": "zhuhai" }                              // 12 个城市预设
+{ "lat": 22.253092, "lon": 113.531662 }           // 或直接给坐标（与 city 同传时以 lat/lon 为准）
+{ "wait": 5, "serial": "emulator-5554" }          // wait 默认 0，见下
+```
+
+**注入是持久的**：调一次就长期有效，直到再次调本工具或模拟器重启。不需要先切页面、不用卡时机、也不会几秒后失效。
+
+返回里的 `state` 是三态，**只有 `error` 才是失败**：
+
+| `state` | 含义 | 要不要重试 |
+|---|---|---|
+| `applied` | 本次注入被回读确认（et 已刷新） | 不用 |
+| `already` | 模拟器此前就在该坐标，本次已重新下发 | 不用 |
+| `queued` | 已下发待生效。provider 空闲时 `dumpsys` 不刷新 `last location`，读不到回读值，**属正常** | 不用 |
+
+`wait` 默认 0（毫秒级返回）。传大于 0 时才会循环注入、尝试拿到回读强证据；一般不用传。
+`injected` / `providerActive` / `observed` 用于诊断。
+
+### Agent 调用顺序
+
+**不需要预热，直接调即可**——注入持久生效，调完立刻接着操作 app。只有 `error` 时才需要处理：`keyevent back` 退出当前页 → `tap` 重新进入 → 重调本工具。
+
+（早前版本要求「先 tap 进采集页、工具阻塞 30 秒等窗口」，那个设计基于错误的「5 秒窗口」判断，已废弃。）
+
+### 几条实测结论（决定了实现方式）
+
+- **`adb emu geo fix` 是经度在前**（`<lon> <lat>`），写反了照样返回 `OK`，坐标却静默落到错误位置 —— 所以不能信命令回显，只能回读校验
+- **注入是持久的**：14:58 注入珠海，15:07 再采集仍能拿到珠海省市区，坐标写进 emulator 后一直有效
+- **但 `dumpsys` 的 `last location` 只在 provider 活跃时刷新**：`ProviderRequest[OFF]` 时注入完立刻回读拿到的还是旧值，这不代表没生效 —— 所以回读只当强证据，读不到归 `queued` 而不是报错
+- **`satellites` 参数无效**（传 8 还是 12，dumpsys 恒为 0），所以不对外暴露，别指望用它骗校验
+- **坐标必须落在陆地**：注入海面会「GPS 有值、省市区为空」，腾讯定位 SDK 不报错但逆地理编码返回空
+- 只对 `emulator-*` 生效，真机直接报 `E_EMULATOR_REQUIRED`
+
+界面上是「工具」Tab 的第三张卡：城市下拉 + 经纬度 + 注入按钮 + 三态徽标（已生效 / 已下发 / 失败）。城市表在 UI 与 `main/tools/location.js` 各一份（UI 那份只负责填数，注入永远传 lat/lon），新增城市需两处同步。
 
 ## 测试
 

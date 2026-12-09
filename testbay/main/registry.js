@@ -4,7 +4,7 @@
  * JS 化后不再有「Python 子进程 + stdio JSON-RPC」两层，UI 与外部 MCP 客户端
  * 都直接调用这里的 handler。返回结构统一为 `{ok, data, error}`，与旧链路一致。
  *
- * 计划总工具数 26，按批次逐步填满：
+ * 计划总工具数 27，按批次逐步填满：
  *   批 A：env_check / device_list / sdk_dir
  *   批 B：device_start / device_stop / show_emulator
  *   批 C1：apk_inspect / apk_install / app_launch / file_push / file_pull
@@ -13,6 +13,7 @@
  *   批 D-1：screen（画面在掌测舱内查看）
  *   批 D-2：ui_dump / tap / swipe / input_text / keyevent / logcat
  *   批 E：onboarding_state / onboarding_mark / onboarding_reset / avd_create
+ *   批 F：location_mock（定位模拟，Python 版没有；模拟器默认无定位，强依赖定位的 app 会被本地校验拦死）
  *
  *   avd_create 是第 26 个：Python 版只在 GUI 内部有建 AVD 的能力（MCP 未暴露），
  *   引导第 5 步要「创建并启动」，环境面板「模拟器实例」缺失项也要有出口，故正式提为工具。
@@ -27,6 +28,7 @@ import { createAvd } from './tools/avd.js';
 import { deviceList, deviceStart, deviceStop, showEmulator } from './tools/device.js';
 import { envCheck } from './tools/env.js';
 import { filePull, filePush } from './tools/file.js';
+import { CITY_PRESETS, locationMock } from './tools/location.js';
 import { markDone, onboardingState, planFor, reset } from './tools/onboarding.js';
 import { captureScreen } from './tools/screen.js';
 import { sdkDir } from './tools/sdk.js';
@@ -272,6 +274,39 @@ register({
     filter: args?.filter ?? args?.filter_tag ?? null,
     clear: Boolean(args?.clear),
   }),
+});
+
+register({
+  name: 'cwz_location_mock',
+  description: '把模拟器 GPS 定位改到指定坐标（仅 Android 模拟器，真机不支持）。'
+    + '注入是持久的：调用一次即长期生效，直到再次调本工具或模拟器重启——'
+    + '不需要先切页面、不需要等 app 发起定位请求、也不会几秒后失效，'
+    + '拿到结果后直接继续操作 app 即可。'
+    + '返回值看 state：applied（本次注入已被系统回读确认）/ already（模拟器本就在该坐标）/ '
+    + 'queued（已下发待生效，provider 空闲时读不到回读值，属正常，不要重试）。'
+    + '只有 error 才是真失败——底层命令返回 OK 不代表成功，但 ok=true 就代表坐标已写入。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      city: {
+        type: 'string',
+        enum: Object.keys(CITY_PRESETS),
+        description: '城市预设，省去手填坐标（如 zhuhai）；与 lat/lon 同传时以 lat/lon 为准',
+      },
+      lat: { type: 'number', description: '纬度（十进制度），必须落在地面；珠海格力总部参考值 22.253092' },
+      lon: { type: 'number', description: '经度；珠海格力总部参考值 113.531662' },
+      alt: { type: 'number', description: '海拔米，默认 20；仅在定位引擎活跃时被写入' },
+      velocity: { type: 'number', description: '速度，单位节（knots），默认 5 ≈ 2.57 m/s；同上' },
+      wait: {
+        type: 'integer',
+        description: '最多等待回读确认的秒数，默认 0（立即返回）。一般不用传：'
+          + '注入本就持久生效，等待只为拿到「本次注入已被回读」的强证据',
+      },
+      serial: { type: 'string', description: '模拟器序列号，省略用唯一在线设备' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args) => locationMock(loadConfig(), args ?? {}),
 });
 
 register({
