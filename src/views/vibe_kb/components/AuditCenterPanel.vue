@@ -246,6 +246,39 @@
 
       <!-- SUB-TAB 3: MCP Tool Invocation Audit Logs -->
       <section v-else-if="subTab === 'mcp'" class="vb-audit-panel">
+        <!-- Live Audit Log Capacity Overview Bar (a80646 visibility before manual pruning) -->
+        <div v-if="mcpStorage" class="vb-storage-bar">
+          <div class="vb-storage-main">
+            <div class="vb-storage-head">
+              <Database :size="14" :stroke-width="2" />
+              <span class="vb-storage-title">审计日志存储现状</span>
+              <span class="vb-storage-metric vb-mono">
+                共 <strong>{{ mcpStorage.total_rows.toLocaleString() }}</strong> 条
+              </span>
+              <span class="vb-storage-metric vb-mono">
+                占用 <strong>{{ mcpStorage.table_bytes > 0 ? `${mcpStorage.table_mb.toFixed(2)} MB` : '< 0.01 MB' }}</strong>
+              </span>
+              <span v-if="mcpStorage.oldest_at" class="vb-storage-range vb-mono">
+                跨度 {{ formatDateShort(mcpStorage.oldest_at) }} ~ {{ formatDateShort(mcpStorage.newest_at) }}
+              </span>
+            </div>
+            <div class="vb-storage-buckets vb-mono">
+              <span class="vb-bucket-pill">30天前 <strong>{{ mcpStorage.older_than_30d.toLocaleString() }}</strong> 条</span>
+              <span class="vb-bucket-pill">90天前 <strong>{{ mcpStorage.older_than_90d.toLocaleString() }}</strong> 条</span>
+              <span class="vb-bucket-pill">180天前 <strong>{{ mcpStorage.older_than_180d.toLocaleString() }}</strong> 条</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="vb-btn vb-btn--danger vb-btn--sm"
+            :disabled="mcpStorage.total_rows === 0"
+            @click="openPruneModal"
+          >
+            <Trash2 :size="13" :stroke-width="2" />
+            <span>主动清理日志</span>
+          </button>
+        </div>
+
         <div class="vb-mcp-toolbar">
           <div class="vb-mcp-filter-row">
             <div class="vb-mcp-search">
@@ -300,7 +333,7 @@
           <span v-for="t in mcpLogsData.stats.by_tool" :key="t.tool_name" class="vb-tool-chip vb-mono">
             {{ t.tool_name }} <strong>{{ t.count }}</strong>
           </span>
-          <span class="vb-tool-tip">点击任意行可展开完整入参、耗时拆解与错误现场；下载包已自动脱敏（不含密钥/Token），可直接拷贝到外网给 AI 排查。</span>
+          <span class="vb-tool-tip">点击任意行可展开完整入参、耗时拆解与错误现场；支持导出完整 JSON / Markdown 排障包。</span>
         </div>
 
         <div v-if="loadingMcpLogs && !mcpLogs.length" class="vb-empty">加载 MCP 工具调用流水…</div>
@@ -569,6 +602,89 @@
       </template>
     </VibeModal>
 
+    <!-- Manual MCP Audit Log Prune Modal (a80646 exclusive) -->
+    <VibeModal
+      :open="pruneModal.open"
+      title="主动清理 MCP 审计日志"
+      subtitle="先实时预览精确待删条数，确认后再执行分批清理（不可撤销，不设自动清理）"
+      width="520px"
+      @close="pruneModal.open = false"
+    >
+      <div class="vb-prune-body">
+        <div v-if="mcpStorage" class="vb-prune-current vb-mono">
+          <span>当前总计 <strong>{{ mcpStorage.total_rows.toLocaleString() }}</strong> 条</span>
+          <span>表体积 <strong>{{ mcpStorage.table_mb.toFixed(2) }} MB</strong></span>
+          <span v-if="mcpStorage.oldest_at">最早 {{ formatDateShort(mcpStorage.oldest_at) }}</span>
+        </div>
+
+        <div class="vb-prune-presets">
+          <button
+            v-for="opt in prunePresets"
+            :key="opt.key"
+            type="button"
+            class="vb-preset-btn"
+            :class="{ 'is-active': pruneModal.preset === opt.key }"
+            @click="selectPrunePreset(opt.key)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+
+        <div v-if="pruneModal.preset === 'before_date'" class="vb-prune-date-row">
+          <label class="vb-prune-date-label" for="vb-prune-date-input">清理该日期之前的全部日志（不含当日）：</label>
+          <input
+            id="vb-prune-date-input"
+            v-model="pruneModal.beforeDate"
+            type="date"
+            class="vb-date-input vb-mono"
+            @change="runPrunePreview"
+          />
+        </div>
+
+        <div class="vb-prune-preview" :class="{ 'is-danger': (prunePreview?.matched_count || 0) > 0 }">
+          <div v-if="prunePreviewLoading" class="vb-muted">正在统计待清理条数…</div>
+          <div v-else-if="prunePreviewError" class="vb-diag-err-msg">{{ prunePreviewError }}</div>
+          <template v-else-if="prunePreview">
+            <div class="vb-prune-preview-row">
+              <span>预计永久删除</span>
+              <strong class="vb-prune-del-num vb-mono">{{ (prunePreview.matched_count || 0).toLocaleString() }} 条</strong>
+            </div>
+            <div class="vb-prune-preview-row">
+              <span>清理后将保留</span>
+              <strong class="vb-mono">{{ prunePreview.remaining_count.toLocaleString() }} 条</strong>
+            </div>
+            <div v-if="prunePreview.cutoff_at" class="vb-prune-preview-sub vb-mono">
+              清理范围：创建时间早于 {{ formatTime(prunePreview.cutoff_at) }}
+            </div>
+            <div v-else-if="prunePreview.scope === 'all'" class="vb-prune-preview-sub">
+              清理范围：清空全部历史 MCP 调用审计日志
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <template #footer>
+        <button type="button" class="vb-btn" @click="pruneModal.open = false">取消</button>
+        <button
+          type="button"
+          class="vb-btn vb-btn--danger"
+          :disabled="pruningLogs || prunePreviewLoading || !prunePreview || (prunePreview.matched_count || 0) <= 0"
+          @click="confirmPruneLogs"
+        >
+          <Trash2 :size="13" :stroke-width="2" />
+          <span>
+            {{
+              pruningLogs
+                ? '清理中…'
+                : ((prunePreview?.matched_count || 0) > 0
+                    ? `确认永久清理 ${(prunePreview?.matched_count || 0).toLocaleString()} 条`
+                    : '当前范围无待清理记录')
+            }}
+          </span>
+        </button>
+      </template>
+    </VibeModal>
+
     <!-- Rollback / Resurrect Confirmation Modal -->
     <VibeModal
       :open="rollbackModal.open"
@@ -598,6 +714,7 @@ import {
   ArchiveRestore,
   CircleAlert,
   Copy,
+  Database,
   Download,
   FileDown,
   History,
@@ -606,6 +723,7 @@ import {
   Search,
   ShieldAlert,
   Terminal,
+  Trash2,
 } from '@/components/icons/lucide'
 import VibeInput from './VibeInput.vue'
 import VibeSelect, { type VibeSelectOption } from './VibeSelect.vue'
@@ -615,9 +733,11 @@ import {
   downloadMcpAuditDiagnostics,
   fetchMcpAuditLogs,
   fetchProjectAudit,
+  pruneMcpAuditLogs,
   revertKbDocument,
   type KbDeletedDocumentItem,
   type KbProjectAuditResponse,
+  type McpAuditPruneResponse,
   type KbRevisionItem,
   type McpAuditLogItem,
   type McpAuditLogsResponse,
@@ -880,6 +1000,91 @@ async function loadMcpLogs(reset = true) {
     errorMsg.value = err?.message || '加载 MCP 调用审计失败'
   } finally {
     loadingMcpLogs.value = false
+  }
+}
+
+const mcpStorage = computed(() => mcpLogsData.value?.storage || null)
+
+type PrunePresetKey = '180d' | '90d' | '30d' | 'before_date' | 'all'
+const prunePresets: Array<{ key: PrunePresetKey; label: string }> = [
+  { key: '180d', label: '清理 180 天前' },
+  { key: '90d', label: '清理 90 天前' },
+  { key: '30d', label: '清理 30 天前' },
+  { key: 'before_date', label: '指定日期之前' },
+  { key: 'all', label: '清空全部' },
+]
+
+const pruneModal = reactive<{ open: boolean; preset: PrunePresetKey; beforeDate: string }>({
+  open: false,
+  preset: '90d',
+  beforeDate: new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10),
+})
+const prunePreview = ref<McpAuditPruneResponse | null>(null)
+const prunePreviewLoading = ref(false)
+const prunePreviewError = ref('')
+const pruningLogs = ref(false)
+
+function formatDateShort(iso?: string | null): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function buildPrunePayload(dryRun: boolean): {
+  scope: 'older_than_days' | 'before_date' | 'all'
+  days?: number
+  before_date?: string
+  dry_run: boolean
+} {
+  if (pruneModal.preset === '180d') return { scope: 'older_than_days', days: 180, dry_run: dryRun }
+  if (pruneModal.preset === '90d') return { scope: 'older_than_days', days: 90, dry_run: dryRun }
+  if (pruneModal.preset === '30d') return { scope: 'older_than_days', days: 30, dry_run: dryRun }
+  if (pruneModal.preset === 'before_date') {
+    return { scope: 'before_date', before_date: pruneModal.beforeDate, dry_run: dryRun }
+  }
+  return { scope: 'all', dry_run: dryRun }
+}
+
+async function runPrunePreview() {
+  if (!props.canViewAudit) return
+  prunePreviewLoading.value = true
+  prunePreviewError.value = ''
+  try {
+    prunePreview.value = await pruneMcpAuditLogs(buildPrunePayload(true))
+  } catch (err: any) {
+    prunePreview.value = null
+    prunePreviewError.value = err?.message || '统计待清理条数失败'
+  } finally {
+    prunePreviewLoading.value = false
+  }
+}
+
+function openPruneModal() {
+  pruneModal.open = true
+  void runPrunePreview()
+}
+
+function selectPrunePreset(key: PrunePresetKey) {
+  pruneModal.preset = key
+  void runPrunePreview()
+}
+
+async function confirmPruneLogs() {
+  if (!props.canViewAudit || pruningLogs.value) return
+  pruningLogs.value = true
+  try {
+    const res = await pruneMcpAuditLogs(buildPrunePayload(false))
+    pruneModal.open = false
+    window.$toast?.({
+      title: `已清理 ${(res.deleted_count || 0).toLocaleString()} 条 MCP 审计日志，剩余 ${res.remaining_count.toLocaleString()} 条`,
+      type: 'success',
+    })
+    await loadMcpLogs(true)
+  } catch (err: any) {
+    window.$toast?.({ title: err?.message || '清理审计日志失败', type: 'error' })
+  } finally {
+    pruningLogs.value = false
   }
 }
 
@@ -1689,6 +1894,167 @@ watch(
   background: #f5f5f7;
   color: rgba(0, 0, 0, 0.48);
   font-size: 13px;
+}
+
+.vb-storage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 113, 227, 0.16);
+  background: linear-gradient(180deg, rgba(0, 113, 227, 0.04) 0%, rgba(245, 245, 247, 0.7) 100%);
+  flex-wrap: wrap;
+}
+
+.vb-storage-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vb-storage-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: #1d1d1f;
+}
+
+.vb-storage-title {
+  font-weight: 600;
+}
+
+.vb-storage-metric strong {
+  color: #0066cc;
+}
+
+.vb-storage-range {
+  font-size: 11.5px;
+  color: rgba(0, 0, 0, 0.52);
+}
+
+.vb-storage-buckets {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vb-bucket-pill {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  color: rgba(0, 0, 0, 0.68);
+}
+
+.vb-btn--danger {
+  background: #fff1f2;
+  color: #be123c;
+  border-color: rgba(190, 18, 60, 0.28);
+
+  &:hover:not(:disabled) {
+    background: #ffe4e6;
+    border-color: rgba(190, 18, 60, 0.45);
+  }
+}
+
+.vb-prune-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vb-prune-current {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f5f5f7;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.72);
+}
+
+.vb-prune-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vb-preset-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  background: #ffffff;
+  color: #1d1d1f;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+
+  &.is-active {
+    background: #0071e3;
+    border-color: #0071e3;
+    color: #ffffff;
+  }
+}
+
+.vb-prune-date-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vb-prune-date-label {
+  font-size: 12.5px;
+  color: rgba(0, 0, 0, 0.72);
+}
+
+.vb-date-input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  font-size: 12.5px;
+}
+
+.vb-prune-preview {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  &.is-danger {
+    border-color: rgba(190, 18, 60, 0.25);
+    background: #fff1f2;
+  }
+}
+
+.vb-prune-preview-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+
+.vb-prune-del-num {
+  color: #be123c;
+  font-size: 15px;
+}
+
+.vb-prune-preview-sub {
+  font-size: 11.5px;
+  color: rgba(0, 0, 0, 0.56);
+  margin-top: 2px;
 }
 
 .vb-spin {

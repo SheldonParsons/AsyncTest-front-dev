@@ -316,6 +316,17 @@ export interface McpAuditLogItem {
   created_at: string
 }
 
+export interface McpAuditStorageSummary {
+  total_rows: number
+  oldest_at: string | null
+  newest_at: string | null
+  table_bytes: number
+  table_mb: number
+  older_than_30d: number
+  older_than_90d: number
+  older_than_180d: number
+}
+
 export interface McpAuditLogsResponse {
   total: number
   has_more: boolean
@@ -326,7 +337,20 @@ export interface McpAuditLogsResponse {
     avg_latency_ms: number
     by_tool: Array<{ tool_name: string; count: number }>
   }
+  storage?: McpAuditStorageSummary
   logs: McpAuditLogItem[]
+}
+
+export interface McpAuditPruneResponse {
+  ok: boolean
+  dry_run: boolean
+  scope: 'older_than_days' | 'before_date' | 'all' | string
+  cutoff_at: string | null
+  total_before: number
+  matched_count?: number
+  deleted_count?: number
+  remaining_count: number
+  storage: McpAuditStorageSummary
 }
 
 export function encodeDocPath(path: string): string {
@@ -702,4 +726,13 @@ export async function downloadMcpAuditDiagnostics(
     blob: res.blob,
     filename: res.filename || fallbackName,
   }
+}
+
+export async function pruneMcpAuditLogs(payload: {
+  scope: 'older_than_days' | 'before_date' | 'all'
+  days?: number
+  before_date?: string
+  dry_run: boolean
+}): Promise<McpAuditPruneResponse> {
+  return harnessRequest<McpAuditPruneResponse>('POST', '/vibe-kb/mcp/audit-logs/prune', payload)
 }
