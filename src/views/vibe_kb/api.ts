@@ -34,6 +34,7 @@ export interface KbTreeDocument {
   summary: string
   tags: string[]
   rev: number
+  is_protected?: boolean
   updated_at: string
   raw_url: string
   outline?: KbOutlineItem[]
@@ -53,6 +54,19 @@ export interface KbTreeResponse {
   has_more: boolean
 }
 
+export interface KbDocumentImage {
+  asset_id: string
+  ref: string
+  alt: string
+  line: number
+  mime_type?: string
+  width?: number
+  height?: number
+  size_kb?: number
+  url?: string
+  missing?: boolean
+}
+
 export interface KbDocumentDetail {
   project_id: number
   path: string
@@ -63,6 +77,7 @@ export interface KbDocumentDetail {
   latest_rev: number
   is_latest: boolean
   is_deleted?: boolean
+  is_protected?: boolean
   updated_at?: string | null
   updated_by?: number
   updated_by_name?: string
@@ -72,6 +87,7 @@ export interface KbDocumentDetail {
   end_line: number
   content: string
   outline: KbOutlineItem[]
+  images?: KbDocumentImage[]
   raw_url: string
 }
 
@@ -521,6 +537,23 @@ export async function fetchKbDocument(
     withQuery(`/vibe-kb/projects/${projectId}/docs/${encodeDocPath(path)}`, {
       rev: rev || undefined,
     }),
+  )
+}
+
+export async function setKbDocumentProtection(
+  projectId: number,
+  path: string,
+  isProtected: boolean,
+): Promise<{ ok: boolean; project_id: number; path: string; rev: number; is_protected: boolean }> {
+  return harnessRequest('POST', `/vibe-kb/projects/${projectId}/protection/${encodeDocPath(path)}`, {
+    is_protected: isProtected,
+  })
+}
+
+export async function fetchKbAssetBlob(projectId: number, assetRef: string): Promise<Blob> {
+  return harnessBlobRequest(
+    'GET',
+    `/vibe-kb/projects/${projectId}/assets/${encodeURIComponent(assetRef)}`,
   )
 }
 

@@ -19,5 +19,5 @@ export {
   ArchiveRestore, GitCompareArrows, Columns2, PanelLeftClose, PanelLeftOpen,
   KeyRound, Clock, Filter, BarChart3, Zap, Code2, SplitSquareHorizontal,
   Minimize2, CheckCircle2, XCircle, AlertTriangle, Server, ShieldCheck,
-  FilePlus2, FolderTree, Undo2, Heading2, List, Table, Quote, Link,
+  FilePlus2, FolderTree, Undo2, Heading2, List, Table, Quote, Link, Lock, LockOpen,
 } from '@lucide/vue'

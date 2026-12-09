@@ -159,6 +159,13 @@
                 <div class="vb-doc-name">{{ node.doc.title }}</div>
                 <div v-if="node.doc.summary" class="vb-doc-sum">{{ node.doc.summary }}</div>
               </div>
+              <Lock
+                v-if="node.doc.is_protected"
+                :size="12"
+                :stroke-width="2.1"
+                class="vb-doc-lock-ico"
+                aria-label="已开启只读保护"
+              />
               <span class="vb-rev-chip vb-mono">r{{ node.doc.rev }}</span>
             </button>
           </div>
@@ -255,6 +262,24 @@
           </div>
 
           <div class="vb-doc-actions">
+            <button
+              v-if="currentDoc.is_latest && !currentDoc.is_deleted"
+              type="button"
+              class="vb-lock-pill"
+              :class="{ locked: Boolean(currentDoc.is_protected) }"
+              :disabled="togglingProtection"
+              :aria-label="currentDoc.is_protected ? '解除文档只读保护' : '开启文档只读保护'"
+              :title="
+                currentDoc.is_protected
+                  ? '已开启只读保护：AI/MCP 无法直接覆盖或删除，将被引导写 drafts/；点击可临时解锁'
+                  : '点击开启只读保护：防止 AI/MCP 误覆盖或误删核心规范'
+              "
+              @click="onToggleProtection"
+            >
+              <Lock v-if="currentDoc.is_protected" :size="13" :stroke-width="2.1" />
+              <LockOpen v-else :size="13" :stroke-width="1.9" />
+              <span>{{ currentDoc.is_protected ? '只读保护中' : '保护锁' }}</span>
+            </button>
             <button
               type="button"
               class="vb-icon-btn"
@@ -451,6 +476,8 @@ import {
   History,
   Link2,
   ListTree,
+  Lock,
+  LockOpen,
   PanelLeftClose,
   PanelLeftOpen,
   Quote,
@@ -468,10 +495,12 @@ import {
   buildKbShareLink,
   downloadKbRaw,
   encodeDocPath,
+  fetchKbAssetBlob,
   fetchKbDocument,
   fetchKbHistory,
   fetchKbTree,
   searchKb,
+  setKbDocumentProtection,
   type KbDocumentDetail,
   type KbRevisionItem,
   type KbSearchHit,
@@ -641,10 +670,90 @@ const rawLines = computed(() => {
   return text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l))
 })
 
+const togglingProtection = ref(false)
+const assetBlobUrls = ref<Record<string, string>>({})
+const assetLoadingKeys = new Set<string>()
+const KB_ASSET_REF_RE = /kb-asset:\/\/([A-Za-z0-9._-]+)/g
+
+function revokeAllAssetBlobUrls() {
+  for (const url of Object.values(assetBlobUrls.value)) {
+    try {
+      URL.revokeObjectURL(url)
+    } catch {
+      // ignore
+    }
+  }
+  assetBlobUrls.value = {}
+  assetLoadingKeys.clear()
+}
+
+async function hydrateDocAssets(doc: KbDocumentDetail | null) {
+  if (!doc || !props.projectId || !doc.content || !doc.content.includes('kb-asset://')) return
+  const refs = new Set<string>()
+  for (const m of doc.content.matchAll(KB_ASSET_REF_RE)) {
+    if (m[1]) refs.add(m[1])
+  }
+  for (const refName of refs) {
+    const cacheKey = `${props.projectId}:${refName}`
+    if (assetBlobUrls.value[cacheKey] || assetLoadingKeys.has(cacheKey)) continue
+    assetLoadingKeys.add(cacheKey)
+    fetchKbAssetBlob(props.projectId, refName)
+      .then((blob) => {
+        const objUrl = URL.createObjectURL(blob)
+        assetBlobUrls.value = { ...assetBlobUrls.value, [cacheKey]: objUrl }
+      })
+      .catch(() => {
+        // leave unresolved placeholder silently
+      })
+      .finally(() => {
+        assetLoadingKeys.delete(cacheKey)
+      })
+  }
+}
+
+async function onToggleProtection() {
+  if (!currentDoc.value || !props.projectId || togglingProtection.value) return
+  const nextLocked = !Boolean(currentDoc.value.is_protected)
+  togglingProtection.value = true
+  errorMsg.value = ''
+  try {
+    const res = await setKbDocumentProtection(props.projectId, currentDoc.value.path, nextLocked)
+    currentDoc.value = { ...currentDoc.value, is_protected: res.is_protected }
+    treeDocs.value = treeDocs.value.map((d) =>
+      d.path === res.path ? { ...d, is_protected: res.is_protected } : d,
+    )
+    notify(res.is_protected ? '已开启只读保护（AI 修改将被引导至 drafts/）' : '已解除只读保护')
+  } catch (err: any) {
+    errorMsg.value = err?.message || '切换文档保护状态失败'
+  } finally {
+    togglingProtection.value = false
+  }
+}
+
 const renderedHtml = computed(() => {
   const raw = currentDoc.value?.content ?? ''
-  return DOMPurify.sanitize(marked.parse(raw, { async: false }) as string)
+  if (!raw) return ''
+  const resolved = raw.includes('kb-asset://')
+    ? raw.replace(KB_ASSET_REF_RE, (full, refName: string) => {
+        const key = `${props.projectId}:${refName}`
+        return assetBlobUrls.value[key] || ''
+      })
+    : raw
+  return DOMPurify.sanitize(marked.parse(resolved, { async: false }) as string, {
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|blob|data:image\/):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
+  })
 })
+
+watch(
+  () => [props.projectId, currentDoc.value?.path, currentDoc.value?.rev] as const,
+  ([newPid], [oldPid]) => {
+    if (oldPid && newPid !== oldPid) {
+      revokeAllAssetBlobUrls()
+    }
+    void hydrateDocAssets(currentDoc.value)
+  },
+  { immediate: true },
+)
 
 function toggleFolder(folderPath: string) {
   const next = new Set(collapsedFolders.value)
@@ -959,6 +1068,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
+  revokeAllAssetBlobUrls()
 })
 
 defineExpose({
@@ -1650,6 +1760,59 @@ defineExpose({
     &:hover {
       text-decoration: underline;
     }
+  }
+
+  :deep(img) {
+    max-width: 100%;
+    height: auto;
+    border-radius: 10px;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    background: #f5f5f7;
+    margin: 12px 0;
+    display: block;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+  }
+}
+
+.vb-doc-lock-ico {
+  flex-shrink: 0;
+  color: #b45309;
+  margin-right: 4px;
+}
+
+.vb-lock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 980px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: #ffffff;
+  color: rgba(0, 0, 0, 0.72);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+
+  &:hover:not(:disabled) {
+    border-color: rgba(0, 0, 0, 0.24);
+    background: #f5f5f7;
+  }
+
+  &.locked {
+    border-color: rgba(180, 83, 9, 0.35);
+    background: rgba(245, 158, 11, 0.12);
+    color: #b45309;
+
+    &:hover:not(:disabled) {
+      background: rgba(245, 158, 11, 0.2);
+    }
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
   }
 }
 
