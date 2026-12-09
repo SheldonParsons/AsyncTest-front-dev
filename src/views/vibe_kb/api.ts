@@ -287,8 +287,11 @@ export interface McpAccessResponse {
 
 export interface McpAuditLogItem {
   id: number
+  request_id?: string
   project_id: number | null
   project_name: string
+  project_ids?: number[]
+  project_names?: string[]
   user_id: number
   user_name: string
   credential_id: number | null
@@ -299,8 +302,16 @@ export interface McpAuditLogItem {
   query_preview: string
   client_name: string
   client_version: string
+  user_agent?: string
+  client_ip?: string
+  mcp_protocol_version?: string
+  request_args?: Record<string, any>
+  response_summary?: Record<string, any>
+  response_bytes?: number
   ok: boolean
   error_code: string
+  error_message?: string
+  error_details?: Record<string, any>
   latency_ms: number
   created_at: string
 }
@@ -636,6 +647,8 @@ export async function fetchMcpAuditLogs(
     ok?: 'all' | 'true' | 'false'
     credential_id?: number
     project_id?: number
+    q?: string
+    min_latency_ms?: number
     limit?: number
     offset?: number
   } = {},
@@ -647,8 +660,46 @@ export async function fetchMcpAuditLogs(
       ok: params.ok && params.ok !== 'all' ? params.ok : undefined,
       credential_id: params.credential_id || undefined,
       project_id: params.project_id || undefined,
+      q: params.q?.trim() || undefined,
+      min_latency_ms: params.min_latency_ms && params.min_latency_ms > 0 ? params.min_latency_ms : undefined,
       limit: params.limit ?? 50,
       offset: params.offset ?? 0,
     }),
   )
+}
+
+export async function downloadMcpAuditDiagnostics(
+  params: {
+    format?: 'json' | 'md'
+    log_id?: number
+    tool_name?: string
+    ok?: 'all' | 'true' | 'false'
+    credential_id?: number
+    project_id?: number
+    q?: string
+    min_latency_ms?: number
+    limit?: number
+  } = {},
+): Promise<{ blob: Blob; filename: string }> {
+  const fmt = params.format === 'md' ? 'md' : 'json'
+  const res = await harnessBlobRequest(
+    withQuery('/vibe-kb/mcp/audit-logs/export', {
+      format: fmt,
+      log_id: params.log_id || undefined,
+      tool_name: params.tool_name && params.tool_name !== 'all' ? params.tool_name : undefined,
+      ok: params.ok && params.ok !== 'all' ? params.ok : undefined,
+      credential_id: params.credential_id || undefined,
+      project_id: params.project_id || undefined,
+      q: params.q?.trim() || undefined,
+      min_latency_ms: params.min_latency_ms && params.min_latency_ms > 0 ? params.min_latency_ms : undefined,
+      limit: params.limit ?? 100,
+    }),
+  )
+  const fallbackName = params.log_id
+    ? `vibe-kb-mcp-diagnostics-log-${params.log_id}.${fmt}`
+    : `vibe-kb-mcp-diagnostics.${fmt}`
+  return {
+    blob: res.blob,
+    filename: res.filename || fallbackName,
+  }
 }

@@ -246,68 +246,156 @@
 
       <!-- SUB-TAB 3: MCP Tool Invocation Audit Logs -->
       <section v-else-if="subTab === 'mcp'" class="vb-audit-panel">
-        <div class="vb-audit-filters vb-mcp-filters">
-          <VibeSelect v-model="mcpFilters.tool_name" :options="mcpToolOptions" size="sm" aria-label="按工具筛选" @change="loadMcpLogs(true)" />
-          <VibeSelect v-model="mcpFilters.ok" :options="mcpStatusOptions" size="sm" aria-label="按执行结果筛选" @change="loadMcpLogs(true)" />
-          <label class="vb-scope-only-chk">
-            <input v-model="mcpFilters.currentProjectOnly" type="checkbox" @change="loadMcpLogs(true)" />
-            <span>仅看当前项目</span>
-          </label>
-          <button type="button" class="vb-btn vb-btn--sm" :disabled="loadingMcpLogs" @click="loadMcpLogs(true)">
-            <RefreshCw :size="13" :stroke-width="2" :class="{ 'vb-spin': loadingMcpLogs }" />
-            <span>刷新</span>
-          </button>
+        <div class="vb-mcp-toolbar">
+          <div class="vb-mcp-filter-row">
+            <div class="vb-mcp-search">
+              <VibeInput
+                v-model="mcpFilters.q"
+                placeholder="搜索路径 / 检索词 / 错误码 / Request ID / 客户端…"
+                size="sm"
+                clearable
+                @enter="loadMcpLogs(true)"
+              >
+                <template #prefix>
+                  <Search :size="13" :stroke-width="2" />
+                </template>
+              </VibeInput>
+            </div>
+            <VibeSelect v-model="mcpFilters.tool_name" :options="mcpToolOptions" size="sm" aria-label="按工具筛选" @change="loadMcpLogs(true)" />
+            <VibeSelect v-model="mcpFilters.ok" :options="mcpStatusOptions" size="sm" aria-label="按执行结果筛选" @change="loadMcpLogs(true)" />
+            <VibeSelect v-model="mcpFilters.minLatencyMs" :options="mcpLatencyOptions" size="sm" aria-label="按耗时筛选" @change="loadMcpLogs(true)" />
+            <label class="vb-scope-only-chk">
+              <input v-model="mcpFilters.currentProjectOnly" type="checkbox" @change="loadMcpLogs(true)" />
+              <span>仅看当前项目</span>
+            </label>
+          </div>
+
+          <div class="vb-mcp-action-row">
+            <button
+              type="button"
+              class="vb-btn vb-btn--primary vb-btn--sm"
+              :disabled="Boolean(exportingDiagnostics) || !mcpLogs.length"
+              @click="handleDownloadDiagnostics('json')"
+            >
+              <Download :size="13" :stroke-width="2" />
+              <span>{{ exportingDiagnostics === 'json' ? '打包中…' : '下载 AI 排障包 (.json)' }}</span>
+            </button>
+            <button
+              type="button"
+              class="vb-btn vb-btn--sm"
+              :disabled="Boolean(exportingDiagnostics) || !mcpLogs.length"
+              @click="handleDownloadDiagnostics('md')"
+            >
+              <FileDown :size="13" :stroke-width="2" />
+              <span>{{ exportingDiagnostics === 'md' ? '导出中…' : '下载排障报告 (.md)' }}</span>
+            </button>
+            <button type="button" class="vb-btn vb-btn--sm" :disabled="loadingMcpLogs" @click="loadMcpLogs(true)">
+              <RefreshCw :size="13" :stroke-width="2" :class="{ 'vb-spin': loadingMcpLogs }" />
+              <span>刷新</span>
+            </button>
+          </div>
         </div>
 
         <div v-if="mcpLogsData?.stats.by_tool?.length" class="vb-tool-bar">
           <span v-for="t in mcpLogsData.stats.by_tool" :key="t.tool_name" class="vb-tool-chip vb-mono">
             {{ t.tool_name }} <strong>{{ t.count }}</strong>
           </span>
+          <span class="vb-tool-tip">点击任意行可展开完整入参、耗时拆解与错误现场；下载包已自动脱敏（不含密钥/Token），可直接拷贝到外网给 AI 排查。</span>
         </div>
 
         <div v-if="loadingMcpLogs && !mcpLogs.length" class="vb-empty">加载 MCP 工具调用流水…</div>
         <div v-else-if="!mcpLogs.length" class="vb-empty">暂无 MCP 工具调用审计日志（新发生的 MCP 工具调用将实时记录于此）。</div>
 
         <div v-else class="vb-table-wrap">
-          <table class="vb-table">
+          <table class="vb-table vb-table--interactive">
             <thead>
               <tr>
-                <th>时间</th>
+                <th>时间 / ReqID</th>
                 <th>工具</th>
-                <th>调用方 / 凭证</th>
-                <th>客户端</th>
-                <th>项目与目标</th>
-                <th>耗时</th>
+                <th>调用方 / 凭证名</th>
+                <th>客户端 / 来源</th>
+                <th>项目与目标 / 诊断摘要</th>
+                <th>耗时 / 体积</th>
                 <th>状态</th>
+                <th>排障</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="log in mcpLogs" :key="log.id">
-                <td class="vb-muted vb-mono">{{ formatTime(log.created_at) }}</td>
+              <tr
+                v-for="log in mcpLogs"
+                :key="log.id"
+                class="vb-clickable-row"
+                :class="{ 'is-error-row': !log.ok }"
+                @click="openMcpDetail(log)"
+              >
+                <td class="vb-muted vb-mono">
+                  <div>{{ formatTime(log.created_at) }}</div>
+                  <div v-if="log.request_id" class="vb-sub-tiny">{{ log.request_id }}</div>
+                </td>
                 <td><code class="vb-tool-pill vb-mono">{{ log.tool_name }}</code></td>
                 <td>
                   <div class="vb-strong">{{ log.user_name }}</div>
-                  <div class="vb-sub-mono vb-mono">{{ log.credential_name || log.token_prefix || '—' }}</div>
+                  <div class="vb-sub-mono vb-mono" :title="`凭证：${log.credential_name || '—'} (${log.token_prefix || '—'})`">
+                    凭证: {{ log.credential_name || '—' }}<span v-if="log.token_prefix"> · {{ log.token_prefix }}</span>
+                  </div>
                 </td>
                 <td class="vb-muted">
-                  <template v-if="log.client_name">
-                    {{ log.client_name }}<span v-if="log.client_version">/{{ log.client_version }}</span>
-                  </template>
-                  <span v-else>—</span>
+                  <div class="vb-client-primary">
+                    <template v-if="log.client_name">
+                      {{ log.client_name }}<span v-if="log.client_version">/{{ log.client_version }}</span>
+                    </template>
+                    <span v-else>—</span>
+                  </div>
+                  <div v-if="log.client_ip || (log.user_agent && log.user_agent !== `${log.client_name}/${log.client_version}`)" class="vb-sub-tiny vb-mono">
+                    {{ log.client_ip || log.user_agent }}
+                  </div>
                 </td>
                 <td>
-                  <div v-if="log.project_name || log.project_id" class="vb-strong">
-                    {{ log.project_name || `项目 #${log.project_id}` }}
+                  <div v-if="formatLogProjects(log)" class="vb-strong">
+                    {{ formatLogProjects(log) }}
                   </div>
                   <div class="vb-sub-mono vb-mono" :title="log.target_path || log.query_preview">
                     {{ log.target_path || log.query_preview || '—' }}
                   </div>
+                  <div v-if="buildRowDiagnosticTags(log).length" class="vb-diag-mini-tags">
+                    <span
+                      v-for="tag in buildRowDiagnosticTags(log)"
+                      :key="tag.text"
+                      class="vb-diag-tag"
+                      :class="tag.tone"
+                    >
+                      {{ tag.text }}
+                    </span>
+                  </div>
                 </td>
-                <td class="vb-mono">{{ log.latency_ms }} ms</td>
+                <td class="vb-mono">
+                  <div :class="{ 'vb-slow-ms': log.latency_ms >= 1000 }">{{ log.latency_ms }} ms</div>
+                  <div v-if="log.response_bytes" class="vb-sub-tiny">{{ formatBytes(log.response_bytes) }}</div>
+                </td>
                 <td>
                   <span class="vb-log-st" :class="log.ok ? 'is-ok' : 'is-err'">
                     {{ log.ok ? '成功' : (log.error_code || '失败') }}
                   </span>
+                </td>
+                <td @click.stop>
+                  <div class="vb-row-actions">
+                    <button
+                      type="button"
+                      class="vb-btn vb-btn--sm"
+                      @click="openMcpDetail(log)"
+                    >
+                      详情
+                    </button>
+                    <button
+                      type="button"
+                      class="vb-icon-action"
+                      aria-label="下载该条调用的排障 JSON"
+                      title="下载该条调用的排障包 (.json)"
+                      @click="handleDownloadDiagnostics('json', log.id)"
+                    >
+                      <Download :size="13" :stroke-width="2" />
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -325,6 +413,161 @@
         </div>
       </section>
     </div>
+
+    <!-- MCP Invocation Diagnostic Detail Modal -->
+    <VibeModal
+      :open="Boolean(selectedMcpLog)"
+      :title="selectedMcpLog ? `MCP 调用诊断 · ${selectedMcpLog.tool_name}` : 'MCP 调用诊断'"
+      :subtitle="selectedMcpLog ? `ReqID: ${selectedMcpLog.request_id || `#${selectedMcpLog.id}`} · ${formatTime(selectedMcpLog.created_at)} · ${selectedMcpLog.latency_ms} ms · ${formatBytes(selectedMcpLog.response_bytes || 0)}` : ''"
+      width="820px"
+      @close="selectedMcpLog = null"
+    >
+      <div v-if="selectedMcpLog" class="vb-diag-modal-body">
+        <!-- Metadata 4-card summary -->
+        <div class="vb-diag-meta-grid">
+          <div class="vb-diag-meta-card">
+            <span class="vb-diag-meta-lbl">调用方与凭证</span>
+            <strong class="vb-diag-meta-val">{{ selectedMcpLog.user_name }}</strong>
+            <span class="vb-diag-meta-sub vb-mono">凭证名: {{ selectedMcpLog.credential_name || '—' }} · {{ selectedMcpLog.token_prefix || '—' }}</span>
+          </div>
+          <div class="vb-diag-meta-card">
+            <span class="vb-diag-meta-lbl">客户端与网络</span>
+            <strong class="vb-diag-meta-val">
+              {{ selectedMcpLog.client_name || '—' }}<template v-if="selectedMcpLog.client_version">/{{ selectedMcpLog.client_version }}</template>
+            </strong>
+            <span class="vb-diag-meta-sub vb-mono">
+              IP: {{ selectedMcpLog.client_ip || '—' }} · 协议: {{ selectedMcpLog.mcp_protocol_version || '—' }}
+            </span>
+            <span v-if="selectedMcpLog.user_agent" class="vb-diag-meta-sub vb-mono" :title="selectedMcpLog.user_agent">
+              UA: {{ selectedMcpLog.user_agent }}
+            </span>
+          </div>
+          <div class="vb-diag-meta-card">
+            <span class="vb-diag-meta-lbl">项目与目标</span>
+            <strong class="vb-diag-meta-val">{{ formatLogProjects(selectedMcpLog) || '全授权范围 / 无指定项目' }}</strong>
+            <span class="vb-diag-meta-sub vb-mono">{{ selectedMcpLog.target_path || selectedMcpLog.query_preview || '—' }}</span>
+          </div>
+          <div class="vb-diag-meta-card">
+            <span class="vb-diag-meta-lbl">执行结果与响应体积</span>
+            <div class="vb-diag-status-line">
+              <span class="vb-log-st" :class="selectedMcpLog.ok ? 'is-ok' : 'is-err'">
+                {{ selectedMcpLog.ok ? '执行成功' : (selectedMcpLog.error_code || '执行异常') }}
+              </span>
+              <strong class="vb-mono">{{ selectedMcpLog.latency_ms }} ms</strong>
+            </div>
+            <span class="vb-diag-meta-sub vb-mono">响应载荷 {{ formatBytes(selectedMcpLog.response_bytes || 0) }}</span>
+          </div>
+        </div>
+
+        <!-- Stage Timings Waterfall (for kb_search) -->
+        <div v-if="selectedTimings.length" class="vb-diag-section">
+          <div class="vb-diag-sec-head">
+            <h4>检索分阶段耗时拆解</h4>
+            <span class="vb-mono vb-muted">
+              总计 {{ selectedMcpLog.response_summary?.timings_ms?.total_ms ?? selectedMcpLog.latency_ms }} ms
+            </span>
+          </div>
+          <div class="vb-waterfall-bar">
+            <div
+              v-for="seg in selectedTimings"
+              :key="seg.key"
+              class="vb-wf-seg"
+              :style="{ width: `${seg.pct}%`, background: seg.color }"
+              :title="`${seg.label}: ${seg.ms} ms`"
+            />
+          </div>
+          <div class="vb-waterfall-legend">
+            <span v-for="seg in selectedTimings" :key="seg.key" class="vb-wf-item vb-mono">
+              <i class="vb-wf-dot" :style="{ background: seg.color }" />
+              {{ seg.label }} <strong>{{ seg.ms }} ms</strong>
+            </span>
+          </div>
+          <div v-if="selectedMcpLog.response_summary?.recall_stats" class="vb-recall-strip vb-mono">
+            <span>词法召回 {{ selectedMcpLog.response_summary.recall_stats.lex_hits }}</span>
+            <span>精确命中 {{ selectedMcpLog.response_summary.recall_stats.exact_hits }}</span>
+            <span>向量召回 {{ selectedMcpLog.response_summary.recall_stats.vec_hits }}</span>
+            <span>Rerank {{ selectedMcpLog.response_summary.recall_stats.rerank_used ? '已生效' : '未启用' }}</span>
+            <span v-if="selectedMcpLog.response_summary.mode_used">模式 {{ selectedMcpLog.response_summary.mode_used }}</span>
+          </div>
+        </div>
+
+        <!-- Error / Degradation Diagnostic Box -->
+        <div
+          v-if="!selectedMcpLog.ok || selectedMcpLog.response_summary?.degraded || selectedMcpLog.response_summary?.recall_stats?.rerank_error"
+          class="vb-diag-err-box"
+        >
+          <div class="vb-diag-err-title">
+            <CircleAlert :size="14" :stroke-width="2" />
+            <span>
+              {{ !selectedMcpLog.ok ? `调用失败 (${selectedMcpLog.error_code || 'error'})` : '检索链路触发降级 / 精排异常' }}
+            </span>
+          </div>
+          <p v-if="selectedMcpLog.error_message" class="vb-diag-err-msg">{{ selectedMcpLog.error_message }}</p>
+          <p v-if="selectedMcpLog.response_summary?.degraded" class="vb-diag-err-msg">
+            Embedding 降级原因：{{ selectedMcpLog.response_summary.degraded }}
+          </p>
+          <p v-if="selectedMcpLog.response_summary?.recall_stats?.rerank_error" class="vb-diag-err-msg">
+            Rerank 异常：{{ selectedMcpLog.response_summary.recall_stats.rerank_error }}
+          </p>
+          <pre v-if="selectedMcpLog.error_details && Object.keys(selectedMcpLog.error_details).length" class="vb-json-pre vb-mono">{{ formatJson(selectedMcpLog.error_details) }}</pre>
+        </div>
+
+        <!-- Request Args JSON -->
+        <div class="vb-diag-section">
+          <div class="vb-diag-sec-head">
+            <h4>调用入参快照（Request Args）</h4>
+            <button type="button" class="vb-btn vb-btn--sm" @click="copyText(formatJson(selectedMcpLog.request_args || {}), '已复制入参 JSON')">
+              <Copy :size="12" :stroke-width="2" />
+              <span>复制</span>
+            </button>
+          </div>
+          <pre class="vb-json-pre vb-mono">{{ formatJson(selectedMcpLog.request_args || {}) }}</pre>
+        </div>
+
+        <!-- Response Summary JSON -->
+        <div class="vb-diag-section">
+          <div class="vb-diag-sec-head">
+            <h4>返回诊断摘要（Response Summary）</h4>
+            <button type="button" class="vb-btn vb-btn--sm" @click="copyText(formatJson(selectedMcpLog.response_summary || {}), '已复制返回摘要 JSON')">
+              <Copy :size="12" :stroke-width="2" />
+              <span>复制</span>
+            </button>
+          </div>
+          <pre class="vb-json-pre vb-mono">{{ formatJson(selectedMcpLog.response_summary || {}) }}</pre>
+        </div>
+      </div>
+
+      <template #footer>
+        <button
+          v-if="selectedMcpLog"
+          type="button"
+          class="vb-btn vb-btn--sm"
+          @click="copyText(formatJson(selectedMcpLog), '已复制单条完整排障 JSON')"
+        >
+          <Copy :size="13" :stroke-width="2" />
+          <span>复制 JSON</span>
+        </button>
+        <button
+          v-if="selectedMcpLog"
+          type="button"
+          class="vb-btn vb-btn--sm"
+          @click="handleDownloadDiagnostics('md', selectedMcpLog.id)"
+        >
+          <FileDown :size="13" :stroke-width="2" />
+          <span>下载 .md</span>
+        </button>
+        <button
+          v-if="selectedMcpLog"
+          type="button"
+          class="vb-btn vb-btn--primary vb-btn--sm"
+          @click="handleDownloadDiagnostics('json', selectedMcpLog.id)"
+        >
+          <Download :size="13" :stroke-width="2" />
+          <span>下载单条排障包 (.json)</span>
+        </button>
+        <button type="button" class="vb-btn vb-btn--sm" @click="selectedMcpLog = null">关闭</button>
+      </template>
+    </VibeModal>
 
     <!-- Rollback / Resurrect Confirmation Modal -->
     <VibeModal
@@ -354,6 +597,9 @@ import { computed, reactive, ref, watch } from 'vue'
 import {
   ArchiveRestore,
   CircleAlert,
+  Copy,
+  Download,
+  FileDown,
   History,
   RefreshCw,
   RotateCcw,
@@ -366,6 +612,7 @@ import VibeSelect, { type VibeSelectOption } from './VibeSelect.vue'
 import VibeModal from './VibeModal.vue'
 import VibeDiffViewer from './VibeDiffViewer.vue'
 import {
+  downloadMcpAuditDiagnostics,
   fetchMcpAuditLogs,
   fetchProjectAudit,
   revertKbDocument,
@@ -399,6 +646,8 @@ const expandedDiffs = ref<Set<string>>(new Set())
 
 const mcpLogsData = ref<McpAuditLogsResponse | null>(null)
 const mcpLogs = ref<McpAuditLogItem[]>([])
+const selectedMcpLog = ref<McpAuditLogItem | null>(null)
+const exportingDiagnostics = ref<'' | 'json' | 'md'>('')
 
 const filters = reactive({
   q: '',
@@ -407,8 +656,10 @@ const filters = reactive({
 })
 
 const mcpFilters = reactive({
+  q: '',
   tool_name: 'all',
   ok: 'all' as 'all' | 'true' | 'false',
+  minLatencyMs: 0,
   currentProjectOnly: false,
 })
 
@@ -453,6 +704,125 @@ const mcpStatusOptions: VibeSelectOption<'all' | 'true' | 'false'>[] = [
   { value: 'true', label: '仅成功' },
   { value: 'false', label: '仅异常/拒答' },
 ]
+
+const mcpLatencyOptions: VibeSelectOption<number>[] = [
+  { value: 0, label: '全部耗时' },
+  { value: 500, label: '慢调用 ≥ 500ms' },
+  { value: 1500, label: '极慢 ≥ 1500ms' },
+]
+
+const selectedTimings = computed(() => {
+  const t = selectedMcpLog.value?.response_summary?.timings_ms
+  if (!t || typeof t !== 'object') return []
+  const defs = [
+    { key: 'lexical_ms', label: '词法召回', color: '#0071e3' },
+    { key: 'vector_embed_ms', label: 'Query 向量编码', color: '#8b5cf6' },
+    { key: 'vector_search_ms', label: '向量检索', color: '#10b981' },
+    { key: 'rerank_ms', label: 'Rerank 精排', color: '#f59e0b' },
+    { key: 'hydrate_ms', label: '正文装载', color: '#64748b' },
+  ]
+  const raw = defs
+    .map((d) => ({ ...d, ms: Math.max(0, Number(t[d.key] || 0)) }))
+    .filter((d) => d.ms > 0)
+  const sum = raw.reduce((acc, item) => acc + item.ms, 0)
+  if (sum <= 0) return []
+  return raw.map((item) => ({
+    ...item,
+    pct: Math.max(4, Math.round((item.ms / sum) * 100)),
+  }))
+})
+
+function openMcpDetail(log: McpAuditLogItem) {
+  selectedMcpLog.value = log
+}
+
+function formatLogProjects(log: McpAuditLogItem): string {
+  if (log.project_names && log.project_names.length) {
+    if (log.project_names.length <= 2) return log.project_names.join('、')
+    return `${log.project_names.slice(0, 2).join('、')} 等 ${log.project_names.length} 个项目`
+  }
+  if (log.project_name) return log.project_name
+  if (log.project_id) return `项目 #${log.project_id}`
+  return ''
+}
+
+function buildRowDiagnosticTags(log: McpAuditLogItem): Array<{ text: string; tone: string }> {
+  const tags: Array<{ text: string; tone: string }> = []
+  const rs = log.response_summary || {}
+  if (log.tool_name === 'kb_search') {
+    if (typeof rs.hit_count === 'number') {
+      tags.push({ text: `命中 ${rs.hit_count} 条`, tone: rs.hit_count > 0 ? 'is-neutral' : 'is-warn' })
+    }
+    if (rs.degraded) tags.push({ text: '向量降级', tone: 'is-err' })
+    if (rs.recall_stats?.rerank_error) tags.push({ text: '精排异常', tone: 'is-err' })
+    if (Array.isArray(rs.missing_entities) && rs.missing_entities.length) {
+      tags.push({ text: `缺实体 ${rs.missing_entities.length}`, tone: 'is-warn' })
+    }
+  } else if (log.tool_name === 'kb_read') {
+    if (rs.rev) tags.push({ text: `rev ${rs.rev}`, tone: 'is-neutral' })
+    if (rs.truncated) tags.push({ text: '已截断', tone: 'is-warn' })
+  } else if (log.tool_name === 'kb_tree') {
+    if (typeof rs.total_docs === 'number') tags.push({ text: `${rs.total_docs} 篇`, tone: 'is-neutral' })
+  }
+  if (!log.ok && log.error_message) {
+    tags.push({ text: log.error_message.slice(0, 36), tone: 'is-err' })
+  }
+  return tags
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function formatJson(obj: any): string {
+  try {
+    return JSON.stringify(obj, null, 2)
+  } catch {
+    return String(obj)
+  }
+}
+
+async function copyText(text: string, toastTitle: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    window.$toast?.({ title: toastTitle, type: 'success' })
+  } catch {
+    window.$toast?.({ title: '复制失败，请手动选中复制', type: 'error' })
+  }
+}
+
+async function handleDownloadDiagnostics(format: 'json' | 'md', logId?: number) {
+  if (!props.canViewAudit) return
+  exportingDiagnostics.value = format
+  try {
+    const { blob, filename } = await downloadMcpAuditDiagnostics({
+      format,
+      log_id: logId,
+      tool_name: logId ? undefined : mcpFilters.tool_name,
+      ok: logId ? undefined : mcpFilters.ok,
+      project_id: !logId && mcpFilters.currentProjectOnly && props.projectId ? props.projectId : undefined,
+      q: logId ? undefined : mcpFilters.q.trim() || undefined,
+      min_latency_ms: logId ? undefined : mcpFilters.minLatencyMs || undefined,
+      limit: 100,
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    window.$toast?.({ title: `已导出排障文件：${filename}`, type: 'success' })
+  } catch (err: any) {
+    window.$toast?.({ title: err?.message || '下载排障包失败', type: 'error' })
+  } finally {
+    exportingDiagnostics.value = ''
+  }
+}
 
 function toggleExpandDiff(key: string | number) {
   const k = String(key)
@@ -499,6 +869,8 @@ async function loadMcpLogs(reset = true) {
       tool_name: mcpFilters.tool_name,
       ok: mcpFilters.ok,
       project_id: mcpFilters.currentProjectOnly && props.projectId ? props.projectId : undefined,
+      q: mcpFilters.q.trim() || undefined,
+      min_latency_ms: mcpFilters.minLatencyMs || undefined,
       limit: 50,
       offset,
     })
@@ -1007,6 +1379,285 @@ watch(
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.vb-mcp-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vb-mcp-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vb-mcp-search {
+  flex: 1 1 240px;
+  min-width: 200px;
+}
+
+.vb-mcp-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vb-tool-tip {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.vb-table--interactive tbody tr.vb-clickable-row {
+  cursor: pointer;
+  transition: background 0.14s ease;
+
+  &:hover {
+    background: rgba(0, 113, 227, 0.045);
+  }
+
+  &.is-error-row {
+    background: rgba(217, 45, 32, 0.03);
+
+    &:hover {
+      background: rgba(217, 45, 32, 0.065);
+    }
+  }
+}
+
+.vb-sub-tiny {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: rgba(0, 0, 0, 0.4);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vb-client-primary {
+  font-weight: 500;
+  color: #1d1d1f;
+  font-size: 12px;
+}
+
+.vb-slow-ms {
+  color: #c2410c;
+  font-weight: 700;
+}
+
+.vb-diag-mini-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.vb-diag-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-weight: 600;
+
+  &.is-neutral {
+    background: rgba(0, 0, 0, 0.06);
+    color: rgba(0, 0, 0, 0.62);
+  }
+
+  &.is-warn {
+    background: rgba(245, 158, 11, 0.14);
+    color: #b45309;
+  }
+
+  &.is-err {
+    background: rgba(217, 45, 32, 0.1);
+    color: #b42318;
+  }
+}
+
+.vb-icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: #ffffff;
+  color: rgba(0, 0, 0, 0.62);
+  cursor: pointer;
+
+  &:hover {
+    border-color: rgba(0, 113, 227, 0.4);
+    color: #0071e3;
+    background: rgba(0, 113, 227, 0.06);
+  }
+}
+
+.vb-diag-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 68vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.vb-diag-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.vb-diag-meta-card {
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: #f5f5f7;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.vb-diag-meta-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.vb-diag-meta-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d1d1f;
+  word-break: break-all;
+}
+
+.vb-diag-meta-sub {
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.54);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vb-diag-status-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.vb-diag-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.vb-diag-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  h4 {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #1d1d1f;
+  }
+}
+
+.vb-waterfall-bar {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: 980px;
+  overflow: hidden;
+  background: #ececef;
+  gap: 1px;
+}
+
+.vb-wf-seg {
+  height: 100%;
+  min-width: 4px;
+}
+
+.vb-waterfall-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11.5px;
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.vb-wf-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.vb-wf-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.vb-recall-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #f5f5f7;
+  font-size: 11.5px;
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.vb-diag-err-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(217, 45, 32, 0.06);
+  border: 1px solid rgba(217, 45, 32, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vb-diag-err-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #b42318;
+}
+
+.vb-diag-err-msg {
+  margin: 0;
+  font-size: 12.5px;
+  color: #7f1d1d;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vb-json-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #1d1d1f;
+  color: #e5e7eb;
+  font-size: 11.5px;
+  line-height: 1.5;
+  max-height: 210px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .vb-muted {
