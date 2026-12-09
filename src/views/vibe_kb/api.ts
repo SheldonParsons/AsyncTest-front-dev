@@ -537,10 +537,10 @@ export async function setKbDocumentProtection(
 }
 
 export async function fetchKbAssetBlob(projectId: number, assetRef: string): Promise<Blob> {
-  return harnessBlobRequest(
-    'GET',
+  const res = await harnessBlobRequest(
     `/vibe-kb/projects/${projectId}/assets/${encodeURIComponent(assetRef)}`,
   )
+  return res.blob
 }
 
 export async function upsertKbDocument(

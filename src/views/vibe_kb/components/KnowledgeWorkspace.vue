@@ -746,7 +746,8 @@ const renderedHtml = computed(() => {
 
 watch(
   () => [props.projectId, currentDoc.value?.path, currentDoc.value?.rev] as const,
-  ([newPid], [oldPid]) => {
+  ([newPid], oldVal) => {
+    const oldPid = oldVal?.[0]
     if (oldPid && newPid !== oldPid) {
       revokeAllAssetBlobUrls()
     }
