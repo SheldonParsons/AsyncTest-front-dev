@@ -1395,7 +1395,7 @@ import {
   X,
 } from '@/components/icons/lucide';
 import { useSaveFlow } from './indexChild/useSaveFlow';
-import { buildBranchSubtreeDoc, exportMindPreviewPng } from './exportPreview';
+import { buildBranchSubtreeDoc, buildFilteredSearchExportDoc, exportMindPreviewPng } from './exportPreview';
 import { exportMindSvg } from './exportSvg';
 import mindLogo from '@/mind/core/action_icon/mind.svg';
 import type { MindNodeRole } from './nodeStyles';
@@ -10523,74 +10523,10 @@ function getSearchResultsExportBaseName() {
   return sanitizeExportBaseName(`${getDocumentTitleForExport()}-${suffix}`);
 }
 
-function collectAncestorNodeIdsFromIndex(
-  startNodeId: string | null | undefined,
-  nextParentIndex: Map<string, { parentId: string; index: number }>
-) {
-  const ids: string[] = [];
-  let currentId = startNodeId ?? null;
-  while (currentId) {
-    ids.push(currentId);
-    const parentInfo = nextParentIndex.get(currentId);
-    currentId = parentInfo?.parentId ?? null;
-  }
-  return ids;
-}
-
 function buildSearchResultsExportDoc(resultNodeIds: string[]) {
   if (!props.doc) return null;
-  const exportDoc = toPlainDoc(props.doc);
-  ensureMultiMindDoc(exportDoc);
-  const activeMind = getActiveMind(exportDoc);
-  if (!activeMind) return null;
-  const nodes = activeMind.nodes as Record<string, any> | null | undefined;
-  if (!nodes) return null;
-  const parentIndex = buildParentIndex(nodes);
-  const includedNodeIds = new Set<string>();
-  for (const nodeId of resultNodeIds) {
-    if (!nodes[nodeId]) continue;
-    collectAncestorNodeIdsFromIndex(nodeId, parentIndex).forEach((ancestorId) => includedNodeIds.add(ancestorId));
-    collectSubtreeNodeIds(nodes, nodeId).forEach((descendantId) => includedNodeIds.add(descendantId));
-  }
-  const rootId = typeof activeMind.roots?.[0]?.rootId === 'string' ? activeMind.roots[0].rootId : null;
-  if (rootId && nodes[rootId]) includedNodeIds.add(rootId);
-  if (!includedNodeIds.size || (rootId && !includedNodeIds.has(rootId))) return null;
-
-  const nextNodes: Record<string, any> = {};
-  for (const nodeId of includedNodeIds) {
-    const node = nodes[nodeId];
-    if (!node) continue;
-    const clonedNode = JSON.parse(JSON.stringify(node));
-    const children = Array.isArray(clonedNode.children) ? clonedNode.children : [];
-    clonedNode.children = children.filter((childId: string) => typeof childId === 'string' && includedNodeIds.has(childId));
-    nextNodes[nodeId] = clonedNode;
-  }
-  if (rootId && !nextNodes[rootId]) return null;
-
   const exportTitle = `${getDocumentTitleForExport()} - ${searchPanelTab.value === 'text' ? '搜索结果' : '标记结果'}`;
-  activeMind.nodes = nextNodes;
-  activeMind.title = exportTitle;
-  activeMind.roots = Array.isArray(activeMind.roots)
-    ? activeMind.roots.filter((root: any) => typeof root?.rootId === 'string' && !!nextNodes[root.rootId])
-    : [];
-  activeMind.view = {
-    ...(activeMind.view ?? {}),
-    viewport: {},
-  };
-  const activeMindId = typeof activeMind.id === 'string' && activeMind.id ? activeMind.id : 'mind-1';
-  exportDoc.mind = {
-    ...(exportDoc.mind ?? {}),
-    activeMindId,
-    order: [activeMindId],
-    minds: {
-      [activeMindId]: activeMind,
-    },
-  };
-  exportDoc.manifest = {
-    ...(exportDoc.manifest ?? {}),
-    title: exportTitle,
-  };
-  return exportDoc;
+  return buildFilteredSearchExportDoc(props.doc, resultNodeIds, exportTitle);
 }
 
 async function exportPlainDocAsXmind(doc: any, defaultPath: string) {

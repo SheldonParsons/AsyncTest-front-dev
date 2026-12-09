@@ -1,7 +1,19 @@
 import { ref } from 'vue';
 import { getNodeSecrecy } from '@/mind/core/nodeContent';
 import { getInlineFont } from '@/mind/core/richText';
-import { ensureMindRoots, getActiveMind, toPlainDoc } from './actions/useDocUtils';
+import { collectSubtreeNodeIds } from '@/mind/core/commands/subtreeSnapshot';
+import {
+  getNodeBoundaries,
+  setNodeBoundaries,
+  type MindBoundaryMeta,
+} from '@/mind/core/boundaryMeta';
+import {
+  getNodeSummaries,
+  getRegularChildIds,
+  setNodeSummaries,
+  type MindSummaryMeta,
+} from '@/mind/core/summaryMeta';
+import { ensureMindRoots, ensureMultiMindDoc, getActiveMind, toPlainDoc } from './actions/useDocUtils';
 import { useEdges } from './actions/useEdges';
 import { useLayout, type Box, type LayoutBounds } from './actions/useLayout';
 import { getNodeImageWorldRect } from './imageInteraction';
@@ -388,7 +400,14 @@ export function buildBranchSubtreeDoc(sourceDoc: any, rootNodeId: string) {
   }
   const sourceLayout = activeBoard.roots?.[0]?.layout ?? { direction: 'right', hGap: 30, vGap: 10 };
   const subRelations = Array.isArray(activeBoard.relations)
-    ? activeBoard.relations.filter((rel: any) => collectedIds.has(rel?.fromNodeId) && collectedIds.has(rel?.toNodeId))
+    ? activeBoard.relations.filter(
+        (rel: any) =>
+          typeof rel?.fromNodeId === 'string' &&
+          typeof rel?.toNodeId === 'string' &&
+          rel.fromNodeId !== rel.toNodeId &&
+          collectedIds.has(rel.fromNodeId) &&
+          collectedIds.has(rel.toNodeId)
+      )
     : [];
 
   plain.mind = {
@@ -414,6 +433,229 @@ export function buildBranchSubtreeDoc(sourceDoc: any, rootNodeId: string) {
     },
   };
   return plain;
+}
+
+export function buildFilteredSearchExportDoc(
+  sourceDoc: any,
+  resultNodeIds: string[],
+  exportTitle: string
+) {
+  if (!sourceDoc) return null;
+  const exportDoc = toPlainDoc(sourceDoc);
+  ensureMultiMindDoc(exportDoc);
+  const activeMind = getActiveMind(exportDoc);
+  if (!activeMind) return null;
+  const nodes = activeMind.nodes as Record<string, any> | null | undefined;
+  if (!nodes) return null;
+
+  const rawRoots = Array.isArray(activeMind.roots) ? activeMind.roots : [];
+  const reachableNodeIds = new Set<string>();
+  const parentIndex = new Map<string, string>();
+  const visitReachable = (nodeId: string) => {
+    if (!nodeId || reachableNodeIds.has(nodeId)) return;
+    const node = nodes[nodeId];
+    if (!node) return;
+    reachableNodeIds.add(nodeId);
+    const regularChildren = getRegularChildIds(node);
+    for (const childId of regularChildren) {
+      if (!childId || !nodes[childId] || reachableNodeIds.has(childId)) continue;
+      parentIndex.set(childId, nodeId);
+      visitReachable(childId);
+    }
+    for (const summary of getNodeSummaries(node)) {
+      if (summary.endIndex >= regularChildren.length) continue;
+      const summaryNodeId = summary.summaryNodeId;
+      if (!summaryNodeId || !nodes[summaryNodeId] || reachableNodeIds.has(summaryNodeId)) continue;
+      parentIndex.set(summaryNodeId, nodeId);
+      visitReachable(summaryNodeId);
+    }
+  };
+  for (const root of rawRoots) {
+    if (typeof root?.rootId === 'string' && nodes[root.rootId]) {
+      visitReachable(root.rootId);
+    }
+  }
+
+  const includedNodeIds = new Set<string>();
+  for (const nodeId of resultNodeIds) {
+    if (typeof nodeId !== 'string' || !reachableNodeIds.has(nodeId)) continue;
+    let cursor: string | undefined = nodeId;
+    while (cursor) {
+      includedNodeIds.add(cursor);
+      cursor = parentIndex.get(cursor);
+    }
+    for (const descendantId of collectSubtreeNodeIds(nodes, nodeId)) {
+      if (reachableNodeIds.has(descendantId)) includedNodeIds.add(descendantId);
+    }
+  }
+
+  const rootId = typeof rawRoots[0]?.rootId === 'string' ? rawRoots[0].rootId : null;
+  if (rootId && reachableNodeIds.has(rootId)) includedNodeIds.add(rootId);
+  if (!includedNodeIds.size || (rootId && !includedNodeIds.has(rootId))) return null;
+
+  // Fixed-point closure for summaries:
+  // 1) If a parent retains >=1 child inside a summary's range, keep the summary subtree too.
+  // 2) If a summary node (or its descendant) itself matched search, retain its covered children so the summary range stays valid.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const snapshotIds = Array.from(includedNodeIds);
+    for (const nodeId of snapshotIds) {
+      const node = nodes[nodeId];
+      if (!node) continue;
+      const origChildren = getRegularChildIds(node);
+      for (const summary of getNodeSummaries(node)) {
+        if (!reachableNodeIds.has(summary.summaryNodeId)) continue;
+        if (summary.endIndex >= origChildren.length) continue;
+        const coveredChildIds = origChildren.slice(summary.startIndex, summary.endIndex + 1);
+        const hasKeptCoveredChild = coveredChildIds.some((cid) => includedNodeIds.has(cid));
+        const hasSummaryNode = includedNodeIds.has(summary.summaryNodeId);
+
+        if (hasKeptCoveredChild && !hasSummaryNode) {
+          for (const subId of collectSubtreeNodeIds(nodes, summary.summaryNodeId)) {
+            if (reachableNodeIds.has(subId) && !includedNodeIds.has(subId)) {
+              includedNodeIds.add(subId);
+              changed = true;
+            }
+          }
+        } else if (hasSummaryNode && !hasKeptCoveredChild) {
+          for (const cid of coveredChildIds) {
+            if (reachableNodeIds.has(cid) && !includedNodeIds.has(cid)) {
+              includedNodeIds.add(cid);
+              changed = true;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const nextNodes: Record<string, any> = {};
+  for (const nodeId of includedNodeIds) {
+    const node = nodes[nodeId];
+    if (!node) continue;
+    const clonedNode = JSON.parse(JSON.stringify(node));
+    const origChildren = getRegularChildIds(node);
+    const keptChildren: string[] = [];
+    const origToNewChildIdx = new Map<number, number>();
+    origChildren.forEach((childId, origIdx) => {
+      if (includedNodeIds.has(childId) && reachableNodeIds.has(childId)) {
+        origToNewChildIdx.set(origIdx, keptChildren.length);
+        keptChildren.push(childId);
+      }
+    });
+    clonedNode.children = keptChildren;
+
+    // Remap summaries against kept children and drop dangling/empty summaries.
+    const origSummaries = getNodeSummaries(node);
+    const nextSummaries: MindSummaryMeta[] = [];
+    for (const summary of origSummaries) {
+      if (!includedNodeIds.has(summary.summaryNodeId) || !reachableNodeIds.has(summary.summaryNodeId)) continue;
+      let minNew = Infinity;
+      let maxNew = -1;
+      for (let i = summary.startIndex; i <= summary.endIndex; i += 1) {
+        const mapped = origToNewChildIdx.get(i);
+        if (mapped !== undefined) {
+          if (mapped < minNew) minNew = mapped;
+          if (mapped > maxNew) maxNew = mapped;
+        }
+      }
+      if (minNew <= maxNew && maxNew < keptChildren.length) {
+        nextSummaries.push({
+          ...summary,
+          startIndex: minNew,
+          endIndex: maxNew,
+        });
+      }
+    }
+    setNodeSummaries(clonedNode, nextSummaries);
+
+    // Remap range boundaries against kept children; keep self boundaries intact.
+    const origBoundaries = getNodeBoundaries(node);
+    if (origBoundaries.length) {
+      const nextBoundaries: MindBoundaryMeta[] = [];
+      for (const boundary of origBoundaries) {
+        if (boundary.scope === 'self') {
+          nextBoundaries.push({ ...boundary });
+          continue;
+        }
+        let minNew = Infinity;
+        let maxNew = -1;
+        for (let i = boundary.startIndex; i <= boundary.endIndex; i += 1) {
+          const mapped = origToNewChildIdx.get(i);
+          if (mapped !== undefined) {
+            if (mapped < minNew) minNew = mapped;
+            if (mapped > maxNew) maxNew = mapped;
+          }
+        }
+        if (minNew <= maxNew && maxNew < keptChildren.length) {
+          nextBoundaries.push({
+            ...boundary,
+            startIndex: minNew,
+            endIndex: maxNew,
+          });
+        }
+      }
+      setNodeBoundaries(clonedNode, nextBoundaries);
+    }
+    if (keptChildren.length !== origChildren.length && clonedNode?.xmindMeta?.retained?.boundaries) {
+      delete clonedNode.xmindMeta.retained.boundaries;
+    }
+
+    nextNodes[nodeId] = clonedNode;
+  }
+  if (rootId && !nextNodes[rootId]) return null;
+
+  const nextRoots = rawRoots.filter((root: any) => typeof root?.rootId === 'string' && !!nextNodes[root.rootId]);
+  if (!nextRoots.length) return null;
+
+  // Final reachability guard: guarantee zero unreachable/orphan nodes and valid tree references.
+  const finalVisited = new Set<string>();
+  const walkFinal = (nodeId: string) => {
+    if (!nodeId || finalVisited.has(nodeId)) return;
+    const node = nextNodes[nodeId];
+    if (!node) return;
+    finalVisited.add(nodeId);
+    for (const childId of getRegularChildIds(node)) walkFinal(childId);
+    for (const summary of getNodeSummaries(node)) walkFinal(summary.summaryNodeId);
+  };
+  for (const root of nextRoots) walkFinal(root.rootId);
+  for (const nodeId of Object.keys(nextNodes)) {
+    if (!finalVisited.has(nodeId)) delete nextNodes[nodeId];
+  }
+  if (rootId && !nextNodes[rootId]) return null;
+
+  activeMind.nodes = nextNodes;
+  activeMind.title = exportTitle;
+  activeMind.roots = nextRoots;
+  activeMind.relations = Array.isArray(activeMind.relations)
+    ? activeMind.relations.filter(
+        (rel: any) =>
+          typeof rel?.fromNodeId === 'string' &&
+          typeof rel?.toNodeId === 'string' &&
+          rel.fromNodeId !== rel.toNodeId &&
+          !!nextNodes[rel.fromNodeId] &&
+          !!nextNodes[rel.toNodeId]
+      )
+    : [];
+  activeMind.view = {
+    ...(activeMind.view ?? {}),
+    viewport: {},
+  };
+  const activeMindId = typeof activeMind.id === 'string' && activeMind.id ? activeMind.id : 'mind-1';
+  exportDoc.mind = {
+    ...(exportDoc.mind ?? {}),
+    activeMindId,
+    order: [activeMindId],
+    minds: {
+      [activeMindId]: activeMind,
+    },
+  };
+  exportDoc.manifest = {
+    ...(exportDoc.manifest ?? {}),
+    title: exportTitle,
+  };
+  return exportDoc;
 }
 
 export async function exportMindHighResPng(
