@@ -15,4 +15,9 @@ export {
   Paintbrush, Link2, ListPlus, ShieldAlert, RotateCw,
   Keyboard, ExternalLink, Focus, Home, ArrowUp, ArrowDown,
   SquareDashed, Tags,
+  SlidersHorizontal, Sparkles, Database, Cpu, Eye, EyeOff, Terminal, FileCode2,
+  ArchiveRestore, GitCompareArrows, Columns2, PanelLeftClose, PanelLeftOpen,
+  KeyRound, Clock, Filter, BarChart3, Zap, Code2, SplitSquareHorizontal,
+  Minimize2, CheckCircle2, XCircle, AlertTriangle, Server, ShieldCheck,
+  FilePlus2, FolderTree, Undo2, Heading2, List, Table, Quote, Link,
 } from '@lucide/vue'

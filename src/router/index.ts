@@ -40,25 +40,43 @@ const vibeRoutes = [
     path: '/kb',
     name: 'vibeKbWorkspace',
     component: () => import('@/views/vibe_kb/index.vue'),
-    meta: { requiresVibeAuth: true }
+    meta: { requiresVibeAuth: true, vibeTab: 'workspace' }
   },
   {
     path: '/kb/mcp',
     name: 'vibeKbMcpSettings',
-    component: () => import('@/views/vibe_kb/McpSettings.vue'),
-    meta: { requiresVibeAuth: true }
+    component: () => import('@/views/vibe_kb/index.vue'),
+    meta: { requiresVibeAuth: true, vibeTab: 'mcp' }
+  },
+  {
+    path: '/kb/playground',
+    name: 'vibeKbPlayground',
+    component: () => import('@/views/vibe_kb/index.vue'),
+    meta: { requiresVibeAuth: true, vibeTab: 'playground' }
+  },
+  {
+    path: '/kb/retrieval',
+    name: 'vibeKbRetrieval',
+    component: () => import('@/views/vibe_kb/index.vue'),
+    meta: { requiresVibeAuth: true, vibeTab: 'retrieval' }
+  },
+  {
+    path: '/kb/audit',
+    name: 'vibeKbAudit',
+    component: () => import('@/views/vibe_kb/index.vue'),
+    meta: { requiresVibeAuth: true, vibeTab: 'audit' }
   },
   {
     path: '/kb/:projectId(\\d+)',
     name: 'vibeKbProject',
     component: () => import('@/views/vibe_kb/index.vue'),
-    meta: { requiresVibeAuth: true }
+    meta: { requiresVibeAuth: true, vibeTab: 'workspace' }
   },
   {
     path: '/kb/:projectId(\\d+)/doc/:pathMatch(.*)*',
     name: 'vibeKbDocument',
     component: () => import('@/views/vibe_kb/index.vue'),
-    meta: { requiresVibeAuth: true }
+    meta: { requiresVibeAuth: true, vibeTab: 'workspace' }
   }
 ]
 const routes = [

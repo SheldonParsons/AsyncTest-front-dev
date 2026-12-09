@@ -32,11 +32,23 @@ function normalizeBody(body: unknown) {
   return body != null ? JSON.parse(JSON.stringify(body)) : undefined
 }
 
+function sanitizeErrorString(raw: string, status?: number): string {
+  const trimmed = raw.trim()
+  if (/<\s*(?:!doctype|html|head|body|title|style|script)\b/i.test(trimmed)) {
+    if (status === 404) return '当前服务端尚未提供此接口（404），请重启或更新后端服务后重试'
+    if (status && status >= 500) return `服务端内部异常（HTTP ${status}），请查看后端日志`
+    return `服务端返回了非 JSON 响应（HTTP ${status || '未知'}），请确认后端版本一致`
+  }
+  return trimmed.slice(0, 300)
+}
+
 function errorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
+    const status = error.response?.status
     const data = error.response?.data
-    if (typeof data === 'string') return data
-    if (typeof data?.detail === 'string') return data.detail
+    if (typeof data === 'string') return sanitizeErrorString(data, status)
+    if (typeof data?.message === 'string' && data.message.trim()) return sanitizeErrorString(data.message, status)
+    if (typeof data?.detail === 'string') return sanitizeErrorString(data.detail, status)
     if (data?.detail) return JSON.stringify(data.detail)
     return error.message
   }
@@ -47,6 +59,7 @@ export interface HarnessRequestErrorFacts {
   status: number
   code: string
   retryable: boolean | null
+  details?: Record<string, unknown> | null
 }
 
 /**
@@ -57,6 +70,7 @@ export class HarnessRequestError extends Error implements HarnessRequestErrorFac
   readonly status: number
   readonly code: string
   readonly retryable: boolean | null
+  readonly details: Record<string, unknown> | null
 
   constructor(message: string, facts: Partial<HarnessRequestErrorFacts> = {}) {
     super(message)
@@ -64,16 +78,21 @@ export class HarnessRequestError extends Error implements HarnessRequestErrorFac
     this.status = Number.isFinite(facts.status) ? Number(facts.status) : 0
     this.code = String(facts.code || '')
     this.retryable = typeof facts.retryable === 'boolean' ? facts.retryable : null
+    this.details = facts.details && typeof facts.details === 'object' ? facts.details : null
   }
 }
 
 function requestErrorFacts(error: unknown): HarnessRequestErrorFacts {
-  if (!axios.isAxiosError(error)) return { status: 0, code: '', retryable: null }
+  if (!axios.isAxiosError(error)) return { status: 0, code: '', retryable: null, details: null }
   const data = error.response?.data
+  const code = typeof data?.code === 'string'
+    ? data.code
+    : (typeof data?.error === 'string' ? data.error : '')
   return {
     status: Number(error.response?.status || 0),
-    code: typeof data?.code === 'string' ? data.code : '',
+    code,
     retryable: typeof data?.retryable === 'boolean' ? data.retryable : null,
+    details: data?.details && typeof data.details === 'object' ? data.details : null,
   }
 }
 
