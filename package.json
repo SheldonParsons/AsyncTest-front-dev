@@ -74,6 +74,8 @@
       "dist/**/*",
       "electron/**/*",
       "testbay/**/*",
+      "!testbay/tests",
+      "!testbay/tests/**/*",
       "THIRD_PARTY_NOTICES.md",
       "src/mind/fontRegistry.js",
       "package.json",
