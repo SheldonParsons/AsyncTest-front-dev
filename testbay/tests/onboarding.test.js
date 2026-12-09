@@ -70,7 +70,11 @@ test('markDone 幂等：done=true 且停在最后一步', () => {
   assert.equal(first.done, true);
   assert.equal(first.step, STEPS);
   markDone();
-  assert.deepEqual(loadState(), first);
+  // `updated` 每次写入都取当前时间（精度到秒），两次调用跨秒边界必然不同 ——
+  // 幂等要断言的是 done/step，不是时间戳
+  const second = loadState();
+  assert.equal(second.done, first.done);
+  assert.equal(second.step, first.step);
 });
 
 test('reset 回到第 1 步且清掉 done', () => {

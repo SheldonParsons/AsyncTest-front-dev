@@ -93,6 +93,13 @@
       <div v-if="globalError" class="tb-toast" role="alert" title="点击立即关闭" @click="globalError = ''">{{ globalError }}</div>
     </Transition>
 
+    <EnvPrompt
+      :visible="envPromptVisible"
+      :missing="envPromptMissing"
+      @confirm="acceptEnvPrompt"
+      @dismiss="dismissEnvPrompt"
+    />
+
     <OnboardingOverlay
       :visible="onboardingVisible"
       :env-data="envData"
@@ -133,6 +140,7 @@ import ToolPanel from './components/ToolPanel.vue';
 import McpPanel from './components/McpPanel.vue';
 import LogPanel from './components/LogPanel.vue';
 import OnboardingOverlay from './components/OnboardingOverlay.vue';
+import EnvPrompt from './components/EnvPrompt.vue';
 import { useInstall } from './useInstall';
 
 // 类型统一在 ../types.d.ts 声明（JS 化时从主工程 vite-env.d.ts 迁出，补齐 pickFile/mcpConfig）
@@ -209,6 +217,17 @@ const stopping = ref(false);
 const stage = ref('');
 const elapsed = ref(0);
 const onboardingVisible = ref(false);
+/** 环境缺口提示框：缺必需组件时先问一句要不要进引导，不直接把人拽进去 */
+const envPromptVisible = ref(false);
+const envPromptMissing = ref<{ key: string; label: string }[]>([]);
+/**
+ * 本次运行是否已经提示过。
+ *
+ * 掌测舱窗口关闭是「隐藏」语义，渲染进程常驻，所以这个变量等于「这一次启动内」。
+ * 用户点了「稍后自己处理」是他的选择，不该被同一个缺口反复打扰；
+ * 但下次启动仍会提醒——环境缺件不该被静默忽略。
+ */
+let envPrompted = false;
 const imeInstalling = ref(false);
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 /** 阶段推送的退订函数（启动模拟器时主进程主动推 booting/bootanim/package/unlock/ui/ready） */
@@ -374,7 +393,6 @@ async function bootstrap() {
 
   if (bridgeReady) {
     await loadEnv();
-    await maybeStartOnboarding();
   } else {
     envLoading.value = false;
     envError.value = '掌测舱链路启动失败，点「刷新」重试';
@@ -383,19 +401,29 @@ async function bootstrap() {
 }
 
 /**
- * 首次启动自动弹引导。
+ * 体检发现缺必需组件时，先弹一次确认框。
  *
- * 只看状态文件里的 `done`，不看环境好坏 —— 环境齐的机器也要走一遍
- * 「检查 → 起模拟器」，否则用户不知道下一步该干嘛。已完成的用户永远不再打扰。
+ * 触发条件从「引导还没完成过」改成「当前确实缺必需件」：
+ * 环境齐的机器不该每次启动都被拦一遍，缺件的机器则必须被提醒。
+ * 一次运行只问一次，用户拒绝后不再重复弹。
  */
-async function maybeStartOnboarding() {
-  const reply = await quietCall('cwz_onboarding_state', { check: false });
-  if (!reply?.ok) return;
-  const state = reply.data as { done?: boolean } | null;
-  if (!state?.done) {
-    primeInstallForOnboarding();
-    onboardingVisible.value = true;
-  }
+function maybePromptEnv() {
+  if (envPrompted) return;
+  const report = envData.value as { items?: { key: string; label: string; level: string; ok: boolean }[] } | null;
+  const missing = (report?.items ?? []).filter((item) => item.level === 'required' && !item.ok);
+  if (!missing.length) return;
+  envPrompted = true;
+  envPromptMissing.value = missing.map((item) => ({ key: item.key, label: item.label }));
+  envPromptVisible.value = true;
+}
+
+function acceptEnvPrompt() {
+  envPromptVisible.value = false;
+  openOnboarding();
+}
+
+function dismissEnvPrompt() {
+  envPromptVisible.value = false;
 }
 
 /**
@@ -434,6 +462,7 @@ async function loadEnv() {
   } else if (reply) envError.value = reply.error?.message || '环境检查失败';
   envLoading.value = false;
   await loadStatus();
+  maybePromptEnv();
 }
 
 /** 更换 Android SDK 目录：主进程选目录 → MCP 持久化 → 重跑环境体检 */
