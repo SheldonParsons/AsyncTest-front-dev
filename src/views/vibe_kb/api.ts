@@ -54,19 +54,6 @@ export interface KbTreeResponse {
   has_more: boolean
 }
 
-export interface KbDocumentImage {
-  asset_id: string
-  ref: string
-  alt: string
-  line: number
-  mime_type?: string
-  width?: number
-  height?: number
-  size_kb?: number
-  url?: string
-  missing?: boolean
-}
-
 export interface KbDocumentDetail {
   project_id: number
   path: string
@@ -87,7 +74,6 @@ export interface KbDocumentDetail {
   end_line: number
   content: string
   outline: KbOutlineItem[]
-  images?: KbDocumentImage[]
   raw_url: string
 }
 
