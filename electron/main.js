@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, ipcMain, shell, clipboard, dialog } from 'electron';
+import { app, BrowserWindow, Menu, ipcMain, shell, clipboard, dialog, nativeImage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,6 @@ import { initProjectFilesMain } from './projectFiles.node.js';
 import { initLspMain, cleanupLsp } from './lsp/pyrightServer.js';
 import { initPythonRunnerMain, cleanupPythonRunner } from './pythonRunner.js';
 import { initTestbayMain, cleanupTestbay } from '../testbay/main/index.js';
-import { initVibeAgentMain } from './vibeAgent/ipcMain.node.js';
 import {
   handleMindMcpRendererProgress,
   handleMindMcpRendererReady,
@@ -98,9 +97,6 @@ let mindNodesClipboardPayload = null;
 let mindNodesClipboardText = null;
 let mindMcpBridge = null;
 let reportMain = null;
-let vibeAgentMain = null;
-let vibeAgentCleanupPromise = null;
-let vibeAgentCleanupComplete = false;
 
 // amind 主模块实例（必须由 initAmindMain 返回 openFileInWindow 等能力）
 let amindMain = null;
@@ -346,19 +342,63 @@ ipcMain.on('open-url', (event, url) => {
 });
 ipcMain.handle('ping', async () => 'pong');
 
+function normalizeClipboardPlainText(value) {
+  return typeof value === 'string' ? value.replace(/\r\n/g, '\n').replace(/\r/g, '\n') : '';
+}
+
 ipcMain.handle('clipboard:writeMindNodes', async (event, { text, payload } = {}) => {
   if (typeof payload !== 'string' || !payload) return false;
   const plainText = typeof text === 'string' ? text : '';
   clipboard.writeText(plainText);
-  mindNodesClipboardText = plainText;
+  mindNodesClipboardText = normalizeClipboardPlainText(plainText);
   mindNodesClipboardPayload = payload;
   return true;
 });
 
 ipcMain.handle('clipboard:readMindNodes', async () => {
   if (!mindNodesClipboardPayload) return null;
-  if (clipboard.readText() !== mindNodesClipboardText) return null;
+  if (normalizeClipboardPlainText(clipboard.readText()) !== mindNodesClipboardText) return null;
   return mindNodesClipboardPayload;
+});
+
+ipcMain.handle('clipboard:readMindPastePayload', async (event, options = {}) => {
+  const probeOnly = Boolean(options?.probeOnly);
+  const text = clipboard.readText() || '';
+  const hasNodePayload = Boolean(
+    mindNodesClipboardPayload && normalizeClipboardPlainText(text) === mindNodesClipboardText
+  );
+  const image = clipboard.readImage();
+  const hasImage = !image.isEmpty();
+  if (probeOnly) {
+    return {
+      hasContent: hasNodePayload || hasImage || text.trim().length > 0,
+      hasNodePayload,
+      hasImage,
+      hasText: text.trim().length > 0,
+    };
+  }
+  return {
+    nodePayload: hasNodePayload ? mindNodesClipboardPayload : null,
+    text,
+    hasImage,
+    imagePngBase64: hasImage ? image.toPNG().toString('base64') : null,
+  };
+});
+
+ipcMain.handle('clipboard:writePngImage', async (event, { bytes } = {}) => {
+  if (!bytes) return false;
+  const buffer = Buffer.isBuffer(bytes)
+    ? bytes
+    : bytes instanceof Uint8Array
+      ? Buffer.from(bytes)
+      : Array.isArray(bytes)
+        ? Buffer.from(bytes)
+        : null;
+  if (!buffer || !buffer.length) return false;
+  const image = nativeImage.createFromBuffer(buffer);
+  if (image.isEmpty()) return false;
+  clipboard.writeImage(image);
+  return true;
 });
 
 ipcMain.on('set-traffic-lights', (event, visible) => {
@@ -683,10 +723,17 @@ ipcMain.handle('wm:popupMenu', async (event, options = {}) => {
     };
     const buildMenuItems = (menuItems = []) =>
       menuItems.map((item) => {
+        if (item?.type === 'separator') {
+          return { type: 'separator' };
+        }
         const template = {
           label: item.label,
           enabled: item.enabled !== false,
         };
+        if (typeof item.accelerator === 'string' && item.accelerator.trim()) {
+          template.accelerator = item.accelerator.trim();
+          template.registerAccelerator = false;
+        }
         if (Array.isArray(item.submenu) && item.submenu.length) {
           template.submenu = Menu.buildFromTemplate(buildMenuItems(item.submenu));
         } else {
@@ -730,10 +777,6 @@ app.whenReady().then(async () => {
   initLspMain();
   initPythonRunnerMain();
   initTestbayMain();
-  vibeAgentMain = initVibeAgentMain({
-    windowManager,
-    isDevelopment: isDevelopmentRuntime,
-  });
 
   startupStage = '恢复待打开的文件';
   await flushPendingOpenQueue();
@@ -784,18 +827,6 @@ app.on('before-quit', (event) => {
   cleanupPythonRunner();
   cleanupTestbay();
   if (isQuitApproved || isQuittingForUpdate()) {
-    if (!vibeAgentCleanupComplete && vibeAgentMain) {
-      event.preventDefault();
-      if (!vibeAgentCleanupPromise) {
-        vibeAgentCleanupPromise = vibeAgentMain.cleanup()
-          .catch(() => undefined)
-          .finally(() => {
-            vibeAgentCleanupComplete = true;
-            app.quit();
-          });
-      }
-      return;
-    }
     mindMcpBridge?.close?.();
     void reportMain?.close?.();
     isQuitting = true;

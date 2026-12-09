@@ -24,10 +24,17 @@ export function createBatchPasteSubtreesCommand(
   const { targetParentId, insertIndex, clipboardItems, previousSelection } = options;
   const remappedItems = clipboardItems.map((item) => remapSubtreeSnapshot(item, context.createNodeId).snapshot);
   const pastedRootIds = remappedItems.map((item) => item.rootId);
+  let previousTargetCollapsed: boolean | undefined;
 
   function insert(nodes: MindNodes) {
     const parent = nodes[targetParentId];
     if (!parent) return;
+    if (previousTargetCollapsed === undefined) {
+      previousTargetCollapsed = Boolean(parent.collapsed);
+    }
+    if (parent.collapsed) {
+      parent.collapsed = false;
+    }
     parent.children = Array.isArray(parent.children) ? parent.children : [];
     remappedItems.forEach((snapshot, index) => {
       insertSubtreeSnapshot(nodes, snapshot);
@@ -45,6 +52,9 @@ export function createBatchPasteSubtreesCommand(
         const actualIndex = parent.children.indexOf(snapshot.rootId);
         if (actualIndex >= 0) parent.children.splice(actualIndex, 1);
       });
+      if (previousTargetCollapsed) {
+        parent.collapsed = true;
+      }
     }
     remappedItems.forEach((snapshot) => removeSubtreeSnapshot(nodes, snapshot));
   }

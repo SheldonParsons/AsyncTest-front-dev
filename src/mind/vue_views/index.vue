@@ -29,10 +29,14 @@
                         :can-export-xmind="!!docId && !saveState.isSaving"
                         :can-export-markdown="!!docId && !saveState.isSaving"
                         :can-export-json="!!docId && !saveState.isSaving"
+                        :can-export-png="!!docId && !saveState.isSaving"
+                        :can-export-svg="!!docId && !saveState.isSaving"
+                        :can-export-pdf="!!docId && !saveState.isSaving"
                         :recent-paths="recentPaths" @save="onSaveClick" @saveAs="onSaveAsClick"
                         @openFolder="onOpenFolderClick" @quickNew="onQuickNewClick" @openLocal="onOpenLocalClick"
                         @exportXmind="onExportXmindClick" @exportMarkdown="onExportMarkdownClick"
-                        @exportJson="onExportJsonClick"
+                        @exportJson="onExportJsonClick" @exportPng="onExportPngClick"
+                        @exportSvg="onExportSvgClick" @exportPdf="onExportPdfClick"
                         @openRecent="onOpenRecentClick" @menuOpen="loadRecentPaths" />
                     <span v-if="saveState.isSaving" class="mind-header-saving-indicator">保存中...</span>
                 </div>
@@ -62,6 +66,12 @@
                         <img class="mind-header-shortcut-icon" :src="sumIcon" alt="" />
                         <span class="mind-header-shortcut-label">概要</span>
                     </button>
+                    <button class="mind-header-shortcut-entry"
+                        :class="{ 'is-disabled': !nodeCountState.canCreateBoundary }" type="button"
+                        :disabled="!nodeCountState.canCreateBoundary" @click="onHeaderBoundaryClick">
+                        <SquareDashed class="mind-header-shortcut-icon" :size="16" :stroke-width="1.8" />
+                        <span class="mind-header-shortcut-label">外框</span>
+                    </button>
                 </div>
             </div>
             <div class="mind-header-panel-actions">
@@ -85,21 +95,115 @@
             </div>
         </MindHeader>
         <MindDocumentTabs :documents="documentTabs" :active-doc-id="activeDocumentId"
-            @activate="activateDocument" @close="closeDocumentTab" @new="onQuickNewClick" />
+            :can-reopen-closed="canReopenClosedTab"
+            @activate="activateDocument" @close="closeDocumentTab" @new="onQuickNewClick"
+            @toggle-pin="togglePinDocumentTab" @save="saveDocumentTab" @save-as="saveAsDocumentTab"
+            @export="exportDocumentTab" @open-folder="openFolderForDocumentTab"
+            @copy-path="copyFilePathForDocumentTab" @copy-name="copyFileNameForDocumentTab"
+            @close-others="closeOtherDocumentTabs" @close-right="closeRightDocumentTabs"
+            @close-saved="closeSavedDocumentTabs" @close-all="closeAllDocumentTabs"
+            @reopen-closed="reopenClosedDocumentTab" @reorder="reorderDocumentTabs" />
         <div v-if="openDocuments.length" class="mind-document-stage"
-            :class="{ 'is-first-document-active': activeDocumentId === openDocuments[0]?.docId }">
+            :class="{ 'is-first-document-active': activeDocumentId === documentTabs[0]?.docId }">
             <MindMain v-for="session in openDocuments" v-show="session.docId === activeDocumentId"
                 :key="session.docId" :ref="(element) => setMindMainRef(session.docId, element)"
                 class="mind-document-surface" :doc="session.doc" :filePath="session.filePath" :docId="session.docId"
                 :windowKey="getMindDocumentWindowKey(session.docId)" :active="session.docId === activeDocumentId"
+                :initial-dirty="session.recovered"
                 :show-search-panel="session.showSearchPanel" :show-format-panel="session.showFormatPanel"
+                :show-minimap="session.showMinimap"
                 @filePathChange="(value) => changeFilePath(session.docId, value)"
+                @docReloaded="(payload) => handleDocReloaded(session.docId, payload)"
                 @saveStateChange="(value) => updateSaveState(session.docId, value)"
                 @nodeCountChange="(value) => updateNodeCountState(session.docId, value)"
                 @toggleSearchPanel="toggleSearchPanelFor(session.docId)"
                 @toggleFormatPanel="toggleFormatPanelFor(session.docId)"
-                @scaleChange="(value) => onScaleChange(session.docId, value)">
+                @scaleChange="(value) => onScaleChange(session.docId, value)"
+                @viewModeChange="(value) => onViewModeChange(session.docId, value)">
             </MindMain>
+            <div v-if="activeExternalChangeNotice || visibleRecoveryDrafts.length" class="mind-floating-notices">
+                <div v-if="activeExternalChangeNotice" class="mind-status-banner mind-status-banner--warning" role="status">
+                    <div class="mind-status-banner-main">
+                        <span class="mind-status-banner-badge mind-status-banner-badge--warning" aria-hidden="true">
+                            <TriangleAlert :size="14" :stroke-width="2" />
+                        </span>
+                        <span class="mind-status-banner-text">
+                            <template v-if="activeExternalChangeNotice.missing">
+                                磁盘文件 <strong>{{ getNoticeFileName(activeExternalChangeNotice.filePath) }}</strong> 已被移动或删除
+                            </template>
+                            <template v-else>
+                                文件 <strong>{{ getNoticeFileName(activeExternalChangeNotice.filePath) }}</strong> 已在外部修改
+                            </template>
+                        </span>
+                    </div>
+                    <div class="mind-status-banner-actions">
+                        <button v-if="!activeExternalChangeNotice.missing" type="button"
+                            class="mind-status-banner-btn mind-status-banner-btn--primary"
+                            :disabled="isReloadingExternalChange"
+                            @click="reloadActiveDocumentFromDisk">
+                            <RefreshCw :size="13" :stroke-width="2" />
+                            <span>{{ isReloadingExternalChange ? '加载中...' : '重新加载' }}</span>
+                        </button>
+                        <button v-else type="button"
+                            class="mind-status-banner-btn mind-status-banner-btn--primary"
+                            @click="onSaveAsClick">
+                            <span>另存为...</span>
+                        </button>
+                        <button type="button" class="mind-status-banner-btn" @click="dismissActiveExternalChangeNotice">
+                            忽略
+                        </button>
+                    </div>
+                </div>
+                <div v-if="visibleRecoveryDrafts.length" class="mind-status-banner mind-status-banner--recovery" role="status">
+                    <div class="mind-status-banner-main">
+                        <span class="mind-status-banner-badge mind-status-banner-badge--recovery" aria-hidden="true">
+                            <History :size="14" :stroke-width="2" />
+                        </span>
+                        <span class="mind-status-banner-text">
+                            <template v-if="isPrimaryDraftForActiveFile">
+                                发现当前文件的未保存草稿
+                            </template>
+                            <template v-else>
+                                发现 {{ visibleRecoveryDrafts.length }} 份未保存草稿：<strong>{{ visibleRecoveryDrafts[0].title }}</strong>
+                            </template>
+                            <span v-if="visibleRecoveryDrafts[0].savedAt" class="mind-status-banner-meta">
+                                · {{ formatDraftSavedAt(visibleRecoveryDrafts[0].savedAt) }}
+                            </span>
+                        </span>
+                    </div>
+                    <div class="mind-status-banner-actions">
+                        <button type="button" class="mind-status-banner-btn mind-status-banner-btn--primary"
+                            @click="restoreRecoveryDraft(visibleRecoveryDrafts[0].recoveryId)">
+                            <RotateCcw :size="13" :stroke-width="2" />
+                            <span>恢复草稿</span>
+                        </button>
+                        <button type="button" class="mind-status-banner-btn"
+                            @click="discardRecoveryDraft(visibleRecoveryDrafts[0].recoveryId)">
+                            丢弃
+                        </button>
+                        <button v-if="visibleRecoveryDrafts.length > 1" type="button" class="mind-status-banner-btn"
+                            @click="recoveryBannerExpanded = !recoveryBannerExpanded">
+                            {{ recoveryBannerExpanded ? '收起' : `全部 ${visibleRecoveryDrafts.length}` }}
+                        </button>
+                        <button type="button" class="mind-status-banner-icon-btn" aria-label="暂时收起草稿提示"
+                            @click="recoveryBannerDismissed = true">
+                            <X :size="14" :stroke-width="2" />
+                        </button>
+                    </div>
+                    <div v-if="recoveryBannerExpanded && visibleRecoveryDrafts.length > 1" class="mind-recovery-draft-list">
+                        <div v-for="draft in visibleRecoveryDrafts" :key="draft.recoveryId" class="mind-recovery-draft-row">
+                            <span class="mind-recovery-draft-name" :title="draft.filePath || draft.title">{{ draft.title }}</span>
+                            <span class="mind-recovery-draft-meta">{{ formatDraftSavedAt(draft.savedAt) }} · {{ draft.nodeCount }} 主题</span>
+                            <div class="mind-recovery-draft-row-actions">
+                                <button type="button" class="mind-status-banner-btn mind-status-banner-btn--primary"
+                                    @click="restoreRecoveryDraft(draft.recoveryId)">恢复</button>
+                                <button type="button" class="mind-status-banner-btn"
+                                    @click="discardRecoveryDraft(draft.recoveryId)">丢弃</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
         <div v-else class="mind-empty-workspace">
             <img class="mind-empty-workspace-icon" :src="homeIcon" alt="" />
@@ -111,8 +215,14 @@
         </div>
         <MindFooter v-if="activeSession" class="mind-footer-container" :total-nodes="nodeCountState.totalNodes"
             :selected-nodes="nodeCountState.selectedNodes" :boards="mindBoards" :active-board-id="activeBoardId"
-            :has-local-file-binding="!!filePath" :scale="currentScale"
-            @switch-board="onSwitchBoard" @rename-board="onRenameBoard" @zoom-to="onZoomTo"></MindFooter>
+            :max-boards="MAX_MIND_BOARDS"
+            :has-local-file-binding="!!filePath" :scale="currentScale" :show-minimap="showMinimap"
+            :view-mode="activeViewMode"
+            @switch-board="onSwitchBoard" @rename-board="onRenameBoard" @add-board="onAddBoard"
+            @duplicate-board="onDuplicateBoard" @delete-board="onDeleteBoard"
+            @zoom-to="onZoomTo" @fit-to-canvas="onFitToCanvas" @center-on-root="onCenterOnRoot"
+            @expand-to-level="onExpandToLevel" @toggle-minimap="toggleMinimap"
+            @toggle-shortcuts="onToggleShortcuts" @set-view-mode="onSetViewMode"></MindFooter>
         <div v-else class="mind-empty-footer"></div>
         <UserProfileDialog ref="userProfileDialogRef" />
         <DialogAnimation ref="loginDialogRef" title="登录" bgtype="white" :showCancel="false" :showComfirm="false">
@@ -146,11 +256,12 @@ import childNodeIcon from '@/mind/core/action_icon/child_node.svg'
 import connectIcon from '@/mind/core/action_icon/connect.svg'
 import sumIcon from '@/mind/core/action_icon/sum.svg'
 import { DEBUG_NEW_MIND_SEED } from '@/mind/vue_views/main/constants'
-import { ensureMultiMindDoc, getActiveMind, getActiveMindId, listMindBoards } from '@/mind/vue_views/main/actions/useDocUtils'
+import { MAX_MIND_BOARDS, ensureMultiMindDoc, getActiveMind, getActiveMindId, listMindBoards } from '@/mind/vue_views/main/actions/useDocUtils'
 import { getNodePlainText } from '@/mind/core/nodeContent'
 import { ApiCheckProjectFileExists } from '@/api/project/index'
 import { ensureAmindFileName, getRemoteBinding, type MindRemoteBinding } from '@/mind/vue_views/remoteBinding'
-import { onMounted, onBeforeUnmount, ref, computed, nextTick } from 'vue';
+import { History, RefreshCw, RotateCcw, SquareDashed, TriangleAlert, X } from '@/components/icons/lucide'
+import { onMounted, onBeforeUnmount, ref, computed, nextTick, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useStore } from '@/store'
 import { ApiCheckPermissionStatus, ClearServerCookie } from '@/api/layout/cookies'
@@ -164,11 +275,21 @@ const store: any = useStore()
 type MindMainExpose = {
     saveDocument: () => Promise<boolean>;
     saveDocumentAs: () => Promise<boolean>;
+    reloadFromDisk?: () => Promise<boolean>;
+    applyRestoredDraft?: (nextDoc: any) => Promise<boolean>;
+    flushRecoveryDraftNow?: () => Promise<boolean>;
     exportXmind: () => Promise<boolean>;
     exportMarkdown: () => Promise<boolean>;
     exportJson: () => Promise<boolean>;
+    exportPng?: () => Promise<boolean>;
+    exportSvg?: () => Promise<boolean>;
+    exportPdf?: () => Promise<boolean>;
+    copyBranchAsImage?: (nodeId: string) => Promise<boolean>;
     switchMindBoard: (boardId: string) => Promise<boolean>;
     renameMindBoard: (boardId: string, title: string) => Promise<boolean>;
+    addMindBoard?: (title?: string) => Promise<boolean>;
+    duplicateMindBoard?: (boardId: string) => Promise<boolean>;
+    deleteMindBoard?: (boardId: string, options?: { skipConfirm?: boolean }) => Promise<boolean>;
     updateRemoteBindingState: (binding: MindRemoteBinding | null) => Promise<boolean>;
     saveToRemoteBindingTarget: (binding: MindRemoteBinding) => Promise<boolean>;
     refreshSaveStatePresentation: () => void;
@@ -176,18 +297,43 @@ type MindMainExpose = {
     triggerHeaderChildBranchAction: () => boolean;
     triggerHeaderRelationAction: () => boolean;
     triggerHeaderSummaryAction: () => boolean;
+    triggerHeaderBoundaryAction?: () => boolean;
     zoomTo: (scale: number) => void;
+    fitToCanvas?: () => void;
+    centerOnRoot?: () => void;
+    expandToLevel?: (level: number | 'all') => boolean;
+    toggleShortcutsModal?: () => void;
+    setViewMode?: (mode: 'canvas' | 'outliner') => void;
+    toggleViewMode?: () => void;
     handleMindMcpRequest: (method: string, params?: any) => Promise<any>;
     needsCloseConfirmation: () => boolean;
     requestDocumentClose: () => Promise<boolean>;
+};
+
+type RecoveryDraftItem = {
+    recoveryId: string;
+    docId: string | null;
+    filePath: string | null;
+    title: string;
+    savedAt: string | null;
+    nodeCount: number;
+};
+
+type ExternalChangeNotice = {
+    docId: string;
+    filePath: string;
+    missing: boolean;
+    signature: string;
 };
 
 type MindDocumentSession = {
     docId: string;
     filePath: string | null;
     doc: any;
+    recovered: boolean;
     showSearchPanel: boolean;
     showFormatPanel: boolean;
+    showMinimap: boolean;
     saveState: {
         isDirty: boolean;
         isSaving: boolean;
@@ -198,14 +344,44 @@ type MindDocumentSession = {
         selectedNodes: number;
         canCreateRelation: boolean;
         canCreateSummary: boolean;
+        canCreateBoundary?: boolean;
     };
     currentScale: number;
 };
 
 const openDocuments = ref<MindDocumentSession[]>([]);
 const activeDocumentId = ref<string | null>(null);
+const pinnedDocIds = ref<string[]>([]);
+const recentlyClosedFilePaths = ref<string[]>([]);
+const recoveryDrafts = ref<RecoveryDraftItem[]>([]);
+const recoveryBannerDismissed = ref(false);
+const recoveryBannerExpanded = ref(false);
+const externalChangeByDocId = ref<Record<string, ExternalChangeNotice>>({});
+const dismissedExternalSignatureByDocId = new Map<string, string>();
+const isReloadingExternalChange = ref(false);
+const visibleRecoveryDrafts = computed(() => {
+    if (recoveryBannerDismissed.value) return [];
+    const activePath = activeSession.value?.filePath?.toLowerCase() ?? null;
+    if (!activePath) return recoveryDrafts.value;
+    return [...recoveryDrafts.value].sort((left, right) => {
+        const leftMatches = left.filePath?.toLowerCase() === activePath ? 1 : 0;
+        const rightMatches = right.filePath?.toLowerCase() === activePath ? 1 : 0;
+        return rightMatches - leftMatches;
+    });
+});
+const isPrimaryDraftForActiveFile = computed(() => {
+    const primaryPath = visibleRecoveryDrafts.value[0]?.filePath?.toLowerCase() ?? null;
+    const activePath = activeSession.value?.filePath?.toLowerCase() ?? null;
+    return !!(primaryPath && activePath && primaryPath === activePath);
+});
+const activeExternalChangeNotice = computed(() => {
+    const id = activeDocumentId.value;
+    if (!id) return null;
+    return externalChangeByDocId.value[id] ?? null;
+});
 const windowKey = ref<any>(null);
 const mindMainRefs = new Map<string, MindMainExpose>();
+const mindMainRefsVersion = ref(0);
 const recentPaths = ref<string[]>([]);
 const activeSession = computed(() =>
     openDocuments.value.find((session) => session.docId === activeDocumentId.value) ?? null
@@ -235,12 +411,19 @@ const showFormatPanel = computed<boolean>({
         if (activeSession.value) activeSession.value.showFormatPanel = value;
     },
 });
+const showMinimap = computed<boolean>({
+    get: () => activeSession.value?.showMinimap ?? false,
+    set: (value) => {
+        if (activeSession.value) activeSession.value.showMinimap = value;
+    },
+});
 const saveState = computed(() => activeSession.value?.saveState ?? {
     isDirty: false,
     isSaving: false,
     displayName: '思维导图',
 });
 const mindMainRef = computed(() => {
+    void mindMainRefsVersion.value;
     return activeDocumentId.value ? mindMainRefs.get(activeDocumentId.value) ?? null : null;
 });
 const isLoggedIn = computed(() => { void vibeAuthState.status; return isSessionAuthorized(); });
@@ -261,12 +444,14 @@ let removeAuthLoginListener: (() => void) | null = null;
 let removeMcpRequestListener: (() => void) | null = null;
 let removeMcpDocUpdatedListener: (() => void) | null = null;
 let removeWorkspaceChangedListener: (() => void) | null = null;
+let removeDraftRestoredListener: (() => void) | null = null;
 let removeBeforeCloseListener: (() => void) | null = null;
 const nodeCountState = computed(() => activeSession.value?.nodeCountState ?? {
     totalNodes: 0,
     selectedNodes: 0,
     canCreateRelation: false,
     canCreateSummary: false,
+    canCreateBoundary: false,
 });
 const hasSelectedNodes = computed(() => nodeCountState.value.selectedNodes > 0);
 const isMac = computed(() => window.electronAPI?.platform === 'darwin');
@@ -274,12 +459,25 @@ const mindBoards = computed(() => listMindBoards(doc.value));
 const activeBoardId = computed(() => getActiveMindId(doc.value));
 const currentScale = computed(() => activeSession.value?.currentScale ?? 1);
 
-const documentTabs = computed(() => openDocuments.value.map((session) => ({
-    docId: session.docId,
-    label: session.saveState.displayName || session.doc?.manifest?.title || '思维导图',
-    isDirty: session.saveState.isDirty,
-    isSaving: session.saveState.isSaving,
-})));
+const documentTabs = computed(() => {
+    const pinnedSet = new Set(pinnedDocIds.value);
+    const items = openDocuments.value.map((session) => ({
+        docId: session.docId,
+        label: session.saveState.displayName || session.doc?.manifest?.title || '思维导图',
+        filePath: session.filePath,
+        isDirty: session.saveState.isDirty,
+        isSaving: session.saveState.isSaving,
+        isPinned: pinnedSet.has(session.docId),
+    }));
+    const pinned = items.filter((item) => item.isPinned);
+    const unpinned = items.filter((item) => !item.isPinned);
+    return [...pinned, ...unpinned];
+});
+
+const canReopenClosedTab = computed(() => {
+    const openPaths = new Set(openDocuments.value.map((session) => session.filePath).filter(Boolean));
+    return recentlyClosedFilePaths.value.some((targetPath) => !openPaths.has(targetPath));
+});
 
 function onScaleChange(targetDocId: string, scale: number) {
     const session = openDocuments.value.find((item) => item.docId === targetDocId);
@@ -325,14 +523,17 @@ function createDocumentSession(payload: any): MindDocumentSession | null {
     if (!nextDocId || !payload?.doc) return null;
     ensureMultiMindDoc(payload.doc);
     const nextFilePath = typeof payload.filePath === 'string' ? payload.filePath : null;
+    const isRecovered = payload.recovered === true;
     return {
         docId: nextDocId,
         filePath: nextFilePath,
         doc: payload.doc,
+        recovered: isRecovered,
         showSearchPanel: false,
         showFormatPanel: false,
+        showMinimap: false,
         saveState: {
-            isDirty: false,
+            isDirty: isRecovered,
             isSaving: false,
             displayName: getSessionDisplayName(nextFilePath, payload.doc),
         },
@@ -341,6 +542,7 @@ function createDocumentSession(payload: any): MindDocumentSession | null {
             selectedNodes: 0,
             canCreateRelation: false,
             canCreateSummary: false,
+            canCreateBoundary: false,
         },
         currentScale: 1,
     };
@@ -369,14 +571,25 @@ function applyWorkspaceSnapshot(snapshot: any) {
     activeDocumentId.value = nextSessions.some((session) => session.docId === nextActiveDocId)
         ? nextActiveDocId
         : nextSessions[0]?.docId ?? null;
+    let refsChanged = false;
     for (const storedDocId of [...mindMainRefs.keys()]) {
-        if (!nextSessions.some((session) => session.docId === storedDocId)) mindMainRefs.delete(storedDocId);
+        if (!nextSessions.some((session) => session.docId === storedDocId)) {
+            mindMainRefs.delete(storedDocId);
+            refsChanged = true;
+        }
     }
+    if (refsChanged) mindMainRefsVersion.value += 1;
+    const nextDocIdSet = new Set(nextSessions.map((session) => session.docId));
+    pinnedDocIds.value = pinnedDocIds.value.filter((id) => nextDocIdSet.has(id));
 }
 
 function setMindMainRef(targetDocId: string, element: any) {
-    if (element) mindMainRefs.set(targetDocId, element as MindMainExpose);
+    const next = (element as MindMainExpose | null) ?? null;
+    const prev = mindMainRefs.get(targetDocId) ?? null;
+    if (prev === next) return;
+    if (next) mindMainRefs.set(targetDocId, next);
     else mindMainRefs.delete(targetDocId);
+    mindMainRefsVersion.value += 1;
 }
 
 async function reportMindMcpRendererReady() {
@@ -402,7 +615,18 @@ async function activateDocument(targetDocId: string) {
     applyWorkspaceSnapshot(snapshot);
 }
 
-async function closeDocumentTab(targetDocId: string) {
+function rememberClosedFilePath(closedFilePath: string | null | undefined) {
+    if (!closedFilePath) return;
+    recentlyClosedFilePaths.value = [
+        closedFilePath,
+        ...recentlyClosedFilePaths.value.filter((item) => item !== closedFilePath),
+    ].slice(0, 10);
+}
+
+async function closeDocumentTab(targetDocId: string): Promise<boolean> {
+    const targetSession = openDocuments.value.find((session) => session.docId === targetDocId) ?? null;
+    if (!targetSession) return false;
+    const closedFilePath = targetSession.filePath;
     let controller = mindMainRefs.get(targetDocId) ?? null;
     if (!controller) {
         await nextTick();
@@ -413,9 +637,210 @@ async function closeDocumentTab(targetDocId: string) {
         await nextTick();
         controller = mindMainRefs.get(targetDocId) ?? controller;
     }
-    if (controller && !(await controller.requestDocumentClose())) return;
+    if (controller && !(await controller.requestDocumentClose())) return false;
+    pinnedDocIds.value = pinnedDocIds.value.filter((id) => id !== targetDocId);
     const snapshot = await window.electronAPI.amind.workspaceCloseDocument({ docId: targetDocId });
     applyWorkspaceSnapshot(snapshot);
+    rememberClosedFilePath(closedFilePath);
+    return true;
+}
+
+function togglePinDocumentTab(targetDocId: string) {
+    if (pinnedDocIds.value.includes(targetDocId)) {
+        pinnedDocIds.value = pinnedDocIds.value.filter((id) => id !== targetDocId);
+    } else {
+        pinnedDocIds.value = [...pinnedDocIds.value, targetDocId];
+    }
+}
+
+function reorderDocumentTabs(payload: { fromDocId: string; toDocId: string; position: 'before' | 'after' }) {
+    const { fromDocId, toDocId, position } = payload;
+    if (!fromDocId || !toDocId || fromDocId === toDocId) return;
+    const pinnedSet = new Set(pinnedDocIds.value);
+    const fromPinned = pinnedSet.has(fromDocId);
+    const toPinned = pinnedSet.has(toDocId);
+    if (fromPinned !== toPinned) return;
+
+    if (fromPinned) {
+        const nextPinned = pinnedDocIds.value.filter((id) => id !== fromDocId);
+        const targetIdx = nextPinned.indexOf(toDocId);
+        if (targetIdx < 0) return;
+        const insertIdx = position === 'after' ? targetIdx + 1 : targetIdx;
+        nextPinned.splice(insertIdx, 0, fromDocId);
+        pinnedDocIds.value = nextPinned;
+    }
+
+    const nextDocs = [...openDocuments.value];
+    const fromIdx = nextDocs.findIndex((session) => session.docId === fromDocId);
+    if (fromIdx < 0) return;
+    const [moved] = nextDocs.splice(fromIdx, 1);
+    const toIdx = nextDocs.findIndex((session) => session.docId === toDocId);
+    if (toIdx < 0) return;
+    const insertIdx = position === 'after' ? toIdx + 1 : toIdx;
+    nextDocs.splice(insertIdx, 0, moved);
+    openDocuments.value = nextDocs;
+
+    void window.electronAPI.amind.workspaceReorderDocuments?.({
+        docIds: openDocuments.value.map((session) => session.docId),
+    });
+}
+
+function switchRelativeDocumentTab(delta: number) {
+    const tabs = documentTabs.value;
+    if (tabs.length < 2 || !activeDocumentId.value) return;
+    const currentIndex = tabs.findIndex((item) => item.docId === activeDocumentId.value);
+    if (currentIndex < 0) return;
+    const nextIndex = (currentIndex + delta + tabs.length) % tabs.length;
+    const nextTab = tabs[nextIndex];
+    if (nextTab) void activateDocument(nextTab.docId);
+}
+
+function isEditableKeyboardTarget(target: EventTarget | null) {
+    if (!(target instanceof HTMLElement)) return false;
+    if (target.isContentEditable) return true;
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return !!target.closest('[contenteditable="true"], .mind-node-editor-overlay');
+}
+
+function handleWorkspaceKeyDown(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    const isMod = isMac.value ? event.metaKey : event.ctrlKey;
+    const lowerKey = event.key.toLowerCase();
+
+    // ⇧⌘T / Ctrl+Shift+T: Reopen recently closed tab
+    if (isMod && event.shiftKey && !event.altKey && lowerKey === 't') {
+        if (!canReopenClosedTab.value) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void reopenClosedDocumentTab();
+        return;
+    }
+
+    // ⌘N / Ctrl+N: New mind map tab (skip while typing in inputs/editors)
+    if (isMod && !event.shiftKey && !event.altKey && lowerKey === 'n') {
+        if (isEditableKeyboardTarget(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void onQuickNewClick();
+        return;
+    }
+
+    // Ctrl+Tab / Ctrl+Shift+Tab: Cycle open tabs
+    if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'Tab') {
+        if (documentTabs.value.length < 2) return;
+        event.preventDefault();
+        event.stopPropagation();
+        switchRelativeDocumentTab(event.shiftKey ? -1 : 1);
+        return;
+    }
+
+    // ⌥⌘← / ⌥⌘→ (macOS) or Ctrl+Alt+← / →: Switch previous/next tab
+    if (isMod && event.altKey && !event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+        if (documentTabs.value.length < 2) return;
+        event.preventDefault();
+        event.stopPropagation();
+        switchRelativeDocumentTab(event.key === 'ArrowLeft' ? -1 : 1);
+    }
+}
+
+async function closeMultipleDocumentTabs(targetDocIds: string[]) {
+    for (const targetDocId of targetDocIds) {
+        if (!openDocuments.value.some((session) => session.docId === targetDocId)) continue;
+        const closed = await closeDocumentTab(targetDocId);
+        if (!closed) break;
+    }
+}
+
+function closeOtherDocumentTabs(keepDocId: string) {
+    const targets = documentTabs.value
+        .filter((item) => item.docId !== keepDocId && !item.isPinned)
+        .map((item) => item.docId);
+    void closeMultipleDocumentTabs(targets);
+}
+
+function closeRightDocumentTabs(pivotDocId: string) {
+    const pivotIndex = documentTabs.value.findIndex((item) => item.docId === pivotDocId);
+    if (pivotIndex < 0) return;
+    const targets = documentTabs.value
+        .slice(pivotIndex + 1)
+        .filter((item) => !item.isPinned)
+        .map((item) => item.docId);
+    void closeMultipleDocumentTabs(targets);
+}
+
+function closeSavedDocumentTabs() {
+    const targets = documentTabs.value
+        .filter((item) => !item.isPinned && !item.isDirty)
+        .map((item) => item.docId);
+    void closeMultipleDocumentTabs(targets);
+}
+
+function closeAllDocumentTabs() {
+    const targets = documentTabs.value
+        .filter((item) => !item.isPinned)
+        .map((item) => item.docId);
+    void closeMultipleDocumentTabs(targets);
+}
+
+function saveDocumentTab(targetDocId: string) {
+    void mindMainRefs.get(targetDocId)?.saveDocument();
+}
+
+function saveAsDocumentTab(targetDocId: string) {
+    void mindMainRefs.get(targetDocId)?.saveDocumentAs();
+}
+
+function exportDocumentTab(payload: { docId: string; format: 'xmind' | 'markdown' | 'json' | 'png' }) {
+    const controller = mindMainRefs.get(payload.docId);
+    if (!controller) return;
+    if (payload.format === 'xmind') void controller.exportXmind();
+    else if (payload.format === 'markdown') void controller.exportMarkdown();
+    else if (payload.format === 'json') void controller.exportJson();
+    else if (payload.format === 'png') void controller.exportPng?.();
+}
+
+async function openFolderForDocumentTab(targetDocId: string) {
+    const session = openDocuments.value.find((item) => item.docId === targetDocId);
+    if (!session?.filePath) return;
+    const result = await window.electronAPI.amind.openFolder({ filePath: session.filePath });
+    if (!result?.ok) {
+        toast(result?.error || '打开文件目录失败');
+    }
+}
+
+async function copyTextWithToast(text: string, successLabel: string) {
+    try {
+        await navigator.clipboard.writeText(text);
+        toast(successLabel);
+    } catch {
+        toast('复制失败');
+    }
+}
+
+function copyFilePathForDocumentTab(targetDocId: string) {
+    const session = openDocuments.value.find((item) => item.docId === targetDocId);
+    if (!session?.filePath) return;
+    void copyTextWithToast(session.filePath, '已复制文件路径');
+}
+
+function copyFileNameForDocumentTab(targetDocId: string) {
+    const tab = documentTabs.value.find((item) => item.docId === targetDocId);
+    if (!tab) return;
+    const baseName = tab.label.replace(/\.amind$/iu, '') || '思维导图';
+    void copyTextWithToast(baseName, '已复制文件名');
+}
+
+async function reopenClosedDocumentTab() {
+    const openPaths = new Set(openDocuments.value.map((session) => session.filePath).filter(Boolean));
+    const nextIndex = recentlyClosedFilePaths.value.findIndex((targetPath) => !openPaths.has(targetPath));
+    if (nextIndex < 0) return;
+    const [targetPath] = recentlyClosedFilePaths.value.splice(nextIndex, 1);
+    try {
+        await window.electronAPI.amind.openFileInWindow({ filePath: targetPath });
+    } catch {
+        toast('原文件已移动或不存在，无法重新打开');
+    }
 }
 
 let handlingWorkspaceClose = false;
@@ -511,19 +936,37 @@ onMounted(async () => {
         removeWorkspaceChangedListener = window.electronAPI.on('amind:workspace-changed', (_event: any, payload: any) => {
             applyWorkspaceSnapshot(payload);
             void reportMindMcpRendererReady();
+            void loadRecoveryDrafts();
+        });
+        removeDraftRestoredListener = window.electronAPI.on('amind:draft-restored', async (_event: any, payload: any) => {
+            const targetDocId = typeof payload?.docId === 'string' ? payload.docId : '';
+            if (!targetDocId || !payload?.doc) return;
+            const session = openDocuments.value.find((item) => item.docId === targetDocId);
+            if (session) {
+                session.recovered = true;
+            }
+            await nextTick();
+            await mindMainRefs.get(targetDocId)?.applyRestoredDraft?.(payload.doc);
+            void loadRecoveryDrafts();
         });
         removeBeforeCloseListener = window.electronAPI.on('wm:before-close', (_event: any, payload: any) => {
             if (payload?.key !== windowKey.value) return;
             void handleWorkspaceBeforeClose(payload.key);
         });
     }
+    window.addEventListener('focus', handleWorkspaceWindowFocus);
+    window.addEventListener('keydown', handleWorkspaceKeyDown, true);
     const workspace = await window.electronAPI.amind.workspaceGet();
     applyWorkspaceSnapshot(workspace);
     await reportMindMcpRendererReady();
     await loadRecentPaths();
+    await loadRecoveryDrafts();
+    await checkActiveDocumentExternalChange();
 });
 
 onBeforeUnmount(() => {
+    window.removeEventListener('focus', handleWorkspaceWindowFocus);
+    window.removeEventListener('keydown', handleWorkspaceKeyDown, true);
     removeAuthLogoutListener?.();
     removeAuthLogoutListener = null;
     removeAuthLoginListener?.();
@@ -534,21 +977,166 @@ onBeforeUnmount(() => {
     removeMcpDocUpdatedListener = null;
     removeWorkspaceChangedListener?.();
     removeWorkspaceChangedListener = null;
+    removeDraftRestoredListener?.();
+    removeDraftRestoredListener = null;
     removeBeforeCloseListener?.();
     removeBeforeCloseListener = null;
 });
 
+watch(activeDocumentId, (nextId) => {
+    if (!nextId) return;
+    void checkExternalChangeForDoc(nextId);
+});
+
+function handleWorkspaceWindowFocus() {
+    void checkActiveDocumentExternalChange();
+    void loadRecoveryDrafts();
+}
+
+function getNoticeFileName(targetFilePath: string | null | undefined) {
+    if (!targetFilePath) return '当前文档';
+    return String(targetFilePath).split(/[\\/]/).filter(Boolean).pop() || targetFilePath;
+}
+
+function formatDraftSavedAt(value?: string | null) {
+    if (!value) return '刚刚';
+    const ts = Date.parse(value);
+    if (Number.isNaN(ts)) return '刚刚';
+    const diffMs = Math.max(0, Date.now() - ts);
+    const diffMin = Math.floor(diffMs / 60000);
+    if (diffMin < 1) return '刚刚';
+    if (diffMin < 60) return `${diffMin} 分钟前`;
+    const date = new Date(ts);
+    return `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function clearExternalChangeNotice(targetDocId: string) {
+    if (externalChangeByDocId.value[targetDocId]) {
+        const next = { ...externalChangeByDocId.value };
+        delete next[targetDocId];
+        externalChangeByDocId.value = next;
+    }
+    dismissedExternalSignatureByDocId.delete(targetDocId);
+}
+
+async function checkExternalChangeForDoc(targetDocId: string) {
+    const session = openDocuments.value.find((item) => item.docId === targetDocId);
+    if (!session?.filePath) {
+        clearExternalChangeNotice(targetDocId);
+        return;
+    }
+    try {
+        const status = await window.electronAPI.amind.checkExternalChange?.({ docId: targetDocId });
+        if (!status?.changed) {
+            clearExternalChangeNotice(targetDocId);
+            return;
+        }
+        const signature = `${status.missing ? 'missing' : status.diskMtimeMs ?? ''}:${status.diskSize ?? ''}`;
+        if (dismissedExternalSignatureByDocId.get(targetDocId) === signature) {
+            return;
+        }
+        externalChangeByDocId.value = {
+            ...externalChangeByDocId.value,
+            [targetDocId]: {
+                docId: targetDocId,
+                filePath: status.filePath || session.filePath,
+                missing: status.missing === true,
+                signature,
+            },
+        };
+    } catch {
+        // Ignore transient stat failures.
+    }
+}
+
+async function checkActiveDocumentExternalChange() {
+    if (!activeDocumentId.value) return;
+    await checkExternalChangeForDoc(activeDocumentId.value);
+}
+
+function dismissActiveExternalChangeNotice() {
+    const notice = activeExternalChangeNotice.value;
+    if (!notice) return;
+    dismissedExternalSignatureByDocId.set(notice.docId, notice.signature);
+    const next = { ...externalChangeByDocId.value };
+    delete next[notice.docId];
+    externalChangeByDocId.value = next;
+}
+
+async function reloadActiveDocumentFromDisk() {
+    const targetDocId = activeDocumentId.value;
+    if (!targetDocId || isReloadingExternalChange.value) return;
+    isReloadingExternalChange.value = true;
+    try {
+        const ok = await mindMainRefs.get(targetDocId)?.reloadFromDisk?.();
+        if (ok) {
+            clearExternalChangeNotice(targetDocId);
+            toast('已从磁盘重新加载最新内容');
+        }
+    } finally {
+        isReloadingExternalChange.value = false;
+    }
+}
+
+async function loadRecoveryDrafts() {
+    try {
+        const list = await window.electronAPI.amind.recoveryListDrafts?.();
+        recoveryDrafts.value = Array.isArray(list) ? list : [];
+        if (recoveryDrafts.value.length <= 1) {
+            recoveryBannerExpanded.value = false;
+        }
+    } catch {
+        recoveryDrafts.value = [];
+    }
+}
+
+async function restoreRecoveryDraft(recoveryId: string) {
+    try {
+        await window.electronAPI.amind.recoveryRestoreDraft?.({ recoveryId });
+        await loadRecoveryDrafts();
+        toast('已恢复未保存草稿，请按需保存');
+    } catch {
+        toast('恢复草稿失败');
+    }
+}
+
+async function discardRecoveryDraft(recoveryId: string) {
+    try {
+        await window.electronAPI.amind.recoveryClearDraft?.({ recoveryId });
+        await loadRecoveryDrafts();
+    } catch {
+        toast('丢弃草稿失败');
+    }
+}
+
 function changeFilePath(targetDocId: string, value: any) {
     const session = openDocuments.value.find((item) => item.docId === targetDocId);
     if (session) session.filePath = value ?? null;
+    clearExternalChangeNotice(targetDocId);
+}
+
+function handleDocReloaded(targetDocId: string, payload: { doc: any; filePath: string | null }) {
+    const session = openDocuments.value.find((item) => item.docId === targetDocId);
+    if (session) {
+        session.doc = payload.doc;
+        session.filePath = payload.filePath ?? session.filePath;
+        session.recovered = false;
+    }
+    clearExternalChangeNotice(targetDocId);
 }
 
 function updateSaveState(targetDocId: string, value: { isDirty: boolean; isSaving: boolean; displayName: string }) {
     const session = openDocuments.value.find((item) => item.docId === targetDocId);
-    if (session) session.saveState = value;
+    if (session) {
+        session.saveState = value;
+        if (!value.isDirty && !value.isSaving) {
+            session.recovered = false;
+            clearExternalChangeNotice(targetDocId);
+        }
+    }
 }
 
-function updateNodeCountState(targetDocId: string, value: { totalNodes: number; selectedNodes: number; canCreateSummary?: boolean; canCreateRelation?: boolean }) {
+function updateNodeCountState(targetDocId: string, value: { totalNodes: number; selectedNodes: number; canCreateSummary?: boolean; canCreateRelation?: boolean; canCreateBoundary?: boolean }) {
     const session = openDocuments.value.find((item) => item.docId === targetDocId);
     if (!session) return;
     session.nodeCountState = {
@@ -556,6 +1144,7 @@ function updateNodeCountState(targetDocId: string, value: { totalNodes: number; 
         selectedNodes: value.selectedNodes,
         canCreateSummary: value.canCreateSummary === true,
         canCreateRelation: value.canCreateRelation === true,
+        canCreateBoundary: value.canCreateBoundary === true,
     };
 }
 
@@ -573,6 +1162,10 @@ function onHeaderRelationClick() {
 
 function onHeaderSummaryClick() {
     mindMainRef.value?.triggerHeaderSummaryAction();
+}
+
+function onHeaderBoundaryClick() {
+    mindMainRef.value?.triggerHeaderBoundaryAction?.();
 }
 
 function toggleFormatPanel() {
@@ -618,6 +1211,18 @@ function onExportJsonClick() {
     void mindMainRef.value?.exportJson();
 }
 
+function onExportPngClick() {
+    void mindMainRef.value?.exportPng?.();
+}
+
+function onExportSvgClick() {
+    void mindMainRef.value?.exportSvg?.();
+}
+
+function onExportPdfClick() {
+    void mindMainRef.value?.exportPdf?.();
+}
+
 async function loadRecentPaths() {
     try {
         const recents = await window.electronAPI.amind.recents();
@@ -628,7 +1233,9 @@ async function loadRecentPaths() {
 }
 
 function toast(title: string) {
-    window.$toast({ title })
+    if (typeof window.$toast === 'function') {
+        window.$toast({ title })
+    }
 }
 
 function checkLoginStatus() {
@@ -825,6 +1432,55 @@ function onSwitchBoard(boardId: string) {
 function onRenameBoard(payload: { boardId: string; title: string }) {
     void mindMainRef.value?.renameMindBoard(payload.boardId, payload.title);
 }
+
+function onAddBoard() {
+    void mindMainRef.value?.addMindBoard?.();
+}
+
+function onDuplicateBoard(boardId: string) {
+    void mindMainRef.value?.duplicateMindBoard?.(boardId);
+}
+
+function onDeleteBoard(boardId: string) {
+    void mindMainRef.value?.deleteMindBoard?.(boardId);
+}
+
+function onFitToCanvas() {
+    mindMainRef.value?.fitToCanvas?.();
+}
+
+function onCenterOnRoot() {
+    mindMainRef.value?.centerOnRoot?.();
+}
+
+function onExpandToLevel(level: number | 'all') {
+    mindMainRef.value?.expandToLevel?.(level);
+}
+
+function toggleMinimap() {
+    showMinimap.value = !showMinimap.value;
+}
+
+function onToggleShortcuts() {
+    mindMainRef.value?.toggleShortcutsModal?.();
+}
+
+const viewModeByDocId = ref<Record<string, 'canvas' | 'outliner'>>({});
+const activeViewMode = computed<'canvas' | 'outliner'>(() => {
+    const id = activeDocumentId.value;
+    return (id && viewModeByDocId.value[id]) || 'canvas';
+});
+
+function onViewModeChange(targetDocId: string, mode: 'canvas' | 'outliner') {
+    viewModeByDocId.value[targetDocId] = mode;
+}
+
+function onSetViewMode(mode: 'canvas' | 'outliner') {
+    if (activeDocumentId.value) {
+        viewModeByDocId.value[activeDocumentId.value] = mode;
+    }
+    mindMainRef.value?.setViewMode?.(mode);
+}
 </script>
 
 <style lang="scss" scoped>
@@ -858,6 +1514,206 @@ function onRenameBoard(payload: { boardId: string; title: string }) {
     display: flex;
     flex-direction: column;
     border-radius: 10px;
+
+    .mind-floating-notices {
+        position: absolute;
+        top: 14px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 40;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        max-width: min(640px, calc(100% - 36px));
+        pointer-events: none;
+    }
+
+    .mind-status-banner {
+        pointer-events: auto;
+        width: fit-content;
+        max-width: 100%;
+        padding: 7px 8px 7px 10px;
+        border-radius: 14px;
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        background: rgba(255, 255, 255, 0.92);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        box-shadow:
+            0 12px 32px rgba(15, 23, 42, 0.1),
+            0 2px 6px rgba(15, 23, 42, 0.04),
+            inset 0 1px 0 rgba(255, 255, 255, 0.85);
+        color: #1e293b;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px 14px;
+        font-size: 12.5px;
+        line-height: 1.4;
+        box-sizing: border-box;
+        animation: mind-hud-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .mind-status-banner-badge {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 auto;
+    }
+
+    .mind-status-banner-badge--warning {
+        background: rgba(245, 158, 11, 0.14);
+        color: #b45309;
+    }
+
+    .mind-status-banner-badge--recovery {
+        background: rgba(37, 99, 235, 0.1);
+        color: #2563eb;
+    }
+
+    .mind-status-banner-main {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+
+    .mind-status-banner-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: #334155;
+    }
+
+    .mind-status-banner-text strong {
+        color: #0f172a;
+        font-weight: 600;
+    }
+
+    .mind-status-banner-meta {
+        color: #64748b;
+        font-weight: 400;
+    }
+
+    .mind-status-banner-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex: 0 0 auto;
+    }
+
+    .mind-status-banner-btn {
+        height: 27px;
+        padding: 0 10px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: #475569;
+        font-size: 12px;
+        font-weight: 500;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+    }
+
+    .mind-status-banner-btn:hover:not(:disabled) {
+        background: rgba(15, 23, 42, 0.06);
+        color: #0f172a;
+    }
+
+    .mind-status-banner-btn:disabled {
+        opacity: 0.55;
+        cursor: default;
+    }
+
+    .mind-status-banner-btn--primary {
+        background: #111418;
+        color: #ffffff;
+        padding: 0 11px;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+    }
+
+    .mind-status-banner-btn--primary:hover:not(:disabled) {
+        background: #252a31;
+        color: #ffffff;
+    }
+
+    .mind-status-banner-icon-btn {
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border: none;
+        border-radius: 8px;
+        background: transparent;
+        color: #64748b;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease;
+    }
+
+    .mind-status-banner-icon-btn:hover {
+        color: #0f172a;
+        background: rgba(15, 23, 42, 0.06);
+    }
+
+    .mind-recovery-draft-list {
+        flex: 1 0 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 4px 2px;
+        border-top: 1px solid rgba(15, 23, 42, 0.07);
+    }
+
+    .mind-recovery-draft-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .mind-recovery-draft-name {
+        flex: 1 1 auto;
+        min-width: 0;
+        font-weight: 600;
+        color: #0f172a;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .mind-recovery-draft-meta {
+        flex: 0 0 auto;
+        font-size: 11.5px;
+        color: #64748b;
+    }
+
+    .mind-recovery-draft-row-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex: 0 0 auto;
+    }
+
+    @keyframes mind-hud-enter {
+        from {
+            opacity: 0;
+            transform: translateY(-6px) scale(0.985);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+        }
+    }
 
     .mind-document-stage {
         position: relative;
@@ -948,8 +1804,8 @@ function onRenameBoard(payload: { boardId: string; title: string }) {
     }
 
     .mind-empty-footer {
-        height: 30px;
-        flex: 0 0 30px;
+        height: 38px;
+        flex: 0 0 38px;
     }
 
     .mind-header-user-section {

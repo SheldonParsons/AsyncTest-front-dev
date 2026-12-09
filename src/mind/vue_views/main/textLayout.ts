@@ -4,6 +4,8 @@ import { buildCanvasFont } from '@/mind/core/text/font';
 import { getDomTextBaselineMetrics } from '@/mind/core/text/domTextCalibration';
 import { buildDefaultNodeTextStyle } from './nodeStyles';
 import { measureNodeMarkerRow } from './nodeMarkers';
+import { measureNodeAccessories } from './nodeAccessories';
+import { getNodeLabelBandHeight, measureNodeLabelRowWidth } from './nodeLabels';
 import {
   measureNodeTextPlain,
   NODE_H_HARD_MAX,
@@ -60,6 +62,54 @@ export type TextVerticalMetrics = {
 
 const domTextTopOffsetCache = new Map<string, number>();
 const richTextLayoutKeyCache = new WeakMap<RichTextDocument, string>();
+let mindFontLayoutEpoch = 0;
+const mindFontEpochListeners = new Set<() => void>();
+
+export function getMindFontLayoutEpoch() {
+  return mindFontLayoutEpoch;
+}
+
+export function bumpMindFontLayoutEpoch() {
+  mindFontLayoutEpoch += 1;
+  textVerticalMetricsCache.clear();
+  domTextTopOffsetCache.clear();
+  mindFontEpochListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function subscribeMindFontLayoutEpoch(listener: () => void) {
+  mindFontEpochListeners.add(listener);
+  return () => {
+    mindFontEpochListeners.delete(listener);
+  };
+}
+
+let cachedGraphemeSegmenter: Intl.Segmenter | null | undefined;
+function segmentGraphemes(text: string): string[] {
+  if (!text) return [];
+  if (cachedGraphemeSegmenter === undefined) {
+    cachedGraphemeSegmenter =
+      typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+        ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+        : null;
+  }
+  if (!cachedGraphemeSegmenter) return Array.from(text);
+  const graphemes: string[] = [];
+  for (const item of cachedGraphemeSegmenter.segment(text)) {
+    graphemes.push(item.segment);
+  }
+  return graphemes;
+}
+
+const TAB_VISUAL_SPACES = '    ';
+function normalizeMeasurableCanvasText(text: string) {
+  return text.includes('\t') ? text.replace(/\t/g, TAB_VISUAL_SPACES) : text;
+}
 
 export type RichTextLineSegment = {
   text: string;
@@ -110,6 +160,7 @@ export type NodeVisualLayout = {
   textOffsetY: number;
   textHeight: number;
   markerInlineWidth: number;
+  accessoryInlineWidth: number;
 };
 
 export function isRichTextFullyEmpty(richText: RichTextDocument | null | undefined) {
@@ -144,14 +195,21 @@ function getUniformExplicitInlineMark<T extends keyof RichTextMarks>(
   return uniformValue;
 }
 
+export type NodeWidthStyleContext = {
+  doc?: any;
+  nodeId?: string | null;
+  markerInlineWidth?: number;
+};
+
 export function getNodeMinimumWidth(
   node: MindNodeLike | null | undefined,
   richText?: RichTextDocument,
-  image?: MindNodeImage | null
+  image?: MindNodeImage | null,
+  styleContext?: NodeWidthStyleContext
 ) {
   const activeRichText = richText ?? getNodeRichText(node);
   const activeImage = image ?? getNodeImage(node);
-  const oneCharMinWidth = Math.max(NODE_MIN_W, getNodeTextStyle(node).fontSizePx + NODE_PADDING_X);
+  const oneCharMinWidth = Math.max(NODE_MIN_W, getNodeTextStyle(node, styleContext).fontSizePx + NODE_PADDING_X);
   return Math.max(
     isRichTextFullyEmpty(activeRichText) && !activeImage ? EMPTY_NODE_MIN_W : NODE_MIN_W,
     oneCharMinWidth
@@ -161,9 +219,10 @@ export function getNodeMinimumWidth(
 export function getNodeMinimumContentWidth(
   node: MindNodeLike | null | undefined,
   richText?: RichTextDocument,
-  image?: MindNodeImage | null
+  image?: MindNodeImage | null,
+  styleContext?: NodeWidthStyleContext
 ) {
-  return Math.max(1, getNodeMinimumWidth(node, richText, image) - NODE_PADDING_X);
+  return Math.max(1, getNodeMinimumWidth(node, richText, image, styleContext) - NODE_PADDING_X);
 }
 
 function clamp(value: number, min: number, max: number) {
@@ -173,25 +232,25 @@ function clamp(value: number, min: number, max: number) {
 export function getNodePreferredContentWidth(
   node: MindNodeLike | null | undefined,
   richText?: RichTextDocument,
-  image?: MindNodeImage | null
+  image?: MindNodeImage | null,
+  styleContext?: NodeWidthStyleContext
 ) {
   const rawWidth = node?.style?.text?.widthPx;
   if (!Number.isFinite(rawWidth)) return null;
-  const minContentWidth = getNodeMinimumContentWidth(node, richText, image);
-  return clamp(
-    Math.round(rawWidth as number),
-    minContentWidth,
-    Math.max(minContentWidth, NODE_W_HARD_MAX - NODE_PADDING_X)
-  );
+  const minContentWidth = getNodeMinimumContentWidth(node, richText, image, styleContext);
+  const markerInlineWidth = Math.max(0, styleContext?.markerInlineWidth ?? 0);
+  const maxContentWidth = Math.max(minContentWidth, NODE_W_HARD_MAX - NODE_PADDING_X - markerInlineWidth);
+  return clamp(Math.round(rawWidth as number), minContentWidth, maxContentWidth);
 }
 
 export function resolveNodeContentWidthConstraint(
   node: MindNodeLike | null | undefined,
   richText?: RichTextDocument,
-  image?: MindNodeImage | null
+  image?: MindNodeImage | null,
+  styleContext?: NodeWidthStyleContext
 ) {
-  const minContentWidth = getNodeMinimumContentWidth(node, richText, image);
-  const preferredContentWidth = getNodePreferredContentWidth(node, richText, image);
+  const minContentWidth = getNodeMinimumContentWidth(node, richText, image, styleContext);
+  const preferredContentWidth = getNodePreferredContentWidth(node, richText, image, styleContext);
   if (preferredContentWidth != null) {
     return {
       maxWidth: preferredContentWidth,
@@ -199,8 +258,9 @@ export function resolveNodeContentWidthConstraint(
       preferredContentWidth,
     };
   }
+  const markerInlineWidth = Math.max(0, styleContext?.markerInlineWidth ?? 0);
   return {
-    maxWidth: NODE_CONTENT_MAX_W,
+    maxWidth: Math.min(NODE_CONTENT_MAX_W, Math.max(minContentWidth, NODE_W_HARD_MAX - NODE_PADDING_X - markerInlineWidth)),
     minContentWidth,
     preferredContentWidth: null,
   };
@@ -213,7 +273,7 @@ function bindVerticalMetricsFontsListener() {
   if (verticalMetricsFontsListenerBound || typeof document === 'undefined' || !document.fonts?.addEventListener) return;
   verticalMetricsFontsListenerBound = true;
   document.fonts.addEventListener('loadingdone', () => {
-    textVerticalMetricsCache.clear();
+    bumpMindFontLayoutEpoch();
   });
 }
 
@@ -423,7 +483,7 @@ export function measureNodeTextLayout(
     baseStyle.textAlign,
     baseStyle.letterSpacingPx,
   ].join('|');
-  const key = `${richTextKey}::${baseStyleKey}::${maxWidth}::${minContentWidth}`;
+  const key = `${mindFontLayoutEpoch}::${richTextKey}::${baseStyleKey}::${maxWidth}::${minContentWidth}`;
   const cached = cache?.get(key);
   if (cached) return cached;
 
@@ -448,7 +508,10 @@ export function measureNodeTextLayout(
     }
     const segment = createMeasuredSegment(ctx, token.text, token.marks, baseStyle);
     let appendPreview = previewRichLineAppend(ctx, currentLine, segment);
-    if (currentLine.segments.length > 0 && currentLine.width + appendPreview.addedWidth > maxWidth) {
+    // Match CSS Text L3 `white-space: pre-wrap`: trailing ASCII spaces hang at line end
+    // rather than wrapping onto the start of the next line.
+    const isHangingTrailingSpace = token.text === ' ' && currentLine.segments.length > 0;
+    if (!isHangingTrailingSpace && currentLine.segments.length > 0 && currentLine.width + appendPreview.addedWidth > maxWidth) {
       finalizeRichLine(currentLine, richLines, baseStyle.lineHeightPx);
       currentLine = createEmptyRichLine(token.align, baseStyle.lineHeightPx);
       appendPreview = previewRichLineAppend(ctx, currentLine, segment);
@@ -460,16 +523,35 @@ export function measureNodeTextLayout(
   finalizeRichLine(currentLine, richLines, baseStyle.lineHeightPx);
 
   const lines = richLines.map((line) => line.segments.map((segment) => segment.text).join(''));
-  const contentWidth = richLines.reduce((max, line) => Math.max(max, line.width), 0);
+  const contentWidth = richLines.reduce((max, line) => {
+    const lastSeg = line.segments[line.segments.length - 1];
+    let rightOverhang = 0;
+    if (lastSeg && lastSeg.text && (lastSeg.marks?.italic === true || (lastSeg.marks?.italic !== false && baseStyle.fontStyle === 'italic'))) {
+      ctx.save();
+      ctx.font = lastSeg.font;
+      const m = ctx.measureText(normalizeMeasurableCanvasText(lastSeg.text));
+      ctx.restore();
+      if (Number.isFinite(m.actualBoundingBoxRight)) {
+        rightOverhang = clamp(m.actualBoundingBoxRight - m.width, 0, 6);
+      }
+    }
+    return Math.max(max, line.width + rightOverhang);
+  }, 0);
   const lineHeight = richLines.reduce((max, line) => Math.max(max, line.height), baseStyle.lineHeightPx);
+  const totalLinesHeight = richLines.reduce((sum, line) => sum + line.height, 0);
+  const resolvedContentWidth = Math.min(
+    NODE_W_HARD_MAX - NODE_PADDING_X,
+    Math.max(minContentWidth, Math.ceil(contentWidth))
+  );
+  const resolvedContentHeight = Math.min(NODE_H_HARD_MAX, Math.max(lineHeight, totalLinesHeight));
 
   const layout = {
     lines,
     richLines,
     w: clamp(Math.max(minContentWidth, contentWidth) + NODE_PADDING_X, EMPTY_NODE_MIN_W, NODE_W_HARD_MAX),
-    h: clamp(Math.max(lineHeight, richLines.length * lineHeight) + NODE_PADDING_Y, NODE_LINE_HEIGHT + NODE_PADDING_Y, NODE_H_HARD_MAX),
-    contentWidth: Math.min(maxWidth, Math.max(minContentWidth, Math.ceil(contentWidth))),
-    contentHeight: Math.min(NODE_H_HARD_MAX, Math.max(lineHeight, richLines.length * lineHeight)),
+    h: clamp(resolvedContentHeight + NODE_PADDING_Y, NODE_LINE_HEIGHT + NODE_PADDING_Y, NODE_H_HARD_MAX),
+    contentWidth: resolvedContentWidth,
+    contentHeight: resolvedContentHeight,
     lineCount: richLines.length,
     lineHeight,
     wrapMode: 'anywhere' as const,
@@ -523,13 +605,21 @@ export function measureNodeVisualLayout(
 ): NodeVisualLayout {
   const richText = options?.richText ?? getNodeRichText(node);
   const baseStyle = getNodeTextStyle(node, options);
-  const widthConstraint = resolveNodeContentWidthConstraint(node, richText);
+  const image = getNodeImage(node);
+  const markerRow = measureNodeMarkerRow(node);
+  const markerIW = markerRow.inlineWidth;
+  const accessoryIW = measureNodeAccessories(node).inlineWidth;
+  const styleContext: NodeWidthStyleContext = {
+    doc: options?.doc,
+    nodeId: options?.nodeId,
+    markerInlineWidth: markerIW + accessoryIW,
+  };
+  const widthConstraint = resolveNodeContentWidthConstraint(node, richText, image, styleContext);
   const textLayout = measureNodeTextLayout(ctx, richText, cache, {
     maxWidth: options?.maxTextWidth ?? widthConstraint.maxWidth,
     baseStyle,
     minContentWidth: widthConstraint.minContentWidth,
   });
-  const image = getNodeImage(node);
   const textGeometry = computeNodeTextGeometry(ctx, textLayout, baseStyle, image);
 
   const shouldCollapseText = !!options?.collapseEmptyText && isRichTextFullyEmpty(richText) && !!image;
@@ -543,11 +633,13 @@ export function measureNodeVisualLayout(
     textGeometry.textGlyphHeight = 0;
   }
 
-  const markerRow = measureNodeMarkerRow(node);
-  const markerIW = markerRow.inlineWidth;
-  const minNodeWidth = getNodeMinimumWidth(node, richText, image);
+  const minNodeWidth = getNodeMinimumWidth(node, richText, image, styleContext);
+  const labelRowWidth = measureNodeLabelRowWidth(ctx, node);
   const width = clamp(
-    Math.max(textLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + markerIW,
+    Math.max(
+      Math.max(textLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + markerIW + accessoryIW,
+      labelRowWidth
+    ),
     minNodeWidth,
     NODE_W_HARD_MAX
   );
@@ -560,7 +652,8 @@ export function measureNodeVisualLayout(
       baseStyle.lineHeightPx + NODE_PADDING_Y,
       NODE_H_HARD_MAX
     );
-  const height = bodyHeight;
+  const labelBandHeight = getNodeLabelBandHeight(node);
+  const height = bodyHeight + labelBandHeight;
   return {
     textLayout,
     image,
@@ -571,6 +664,7 @@ export function measureNodeVisualLayout(
     textOffsetY,
     textHeight,
     markerInlineWidth: markerIW,
+    accessoryInlineWidth: accessoryIW,
   };
 }
 
@@ -594,10 +688,10 @@ function createInlineToken(text: string, marks: RichTextMarks): InlineToken {
 }
 
 function splitInlineToTokens(inline: RichTextInline): InlineToken[] {
-  const chars = Array.from(inline.text ?? '');
+  const chars = segmentGraphemes(inline.text ?? '');
   if (!chars.length) return [];
   return chars.map((char) =>
-    char === '\n'
+    char === '\n' || char === '\r\n' || char === '\r'
       ? { text: '\n', marks: { ...(inline.marks ?? {}) }, isNewline: true }
       : createInlineToken(char, { ...(inline.marks ?? {}) })
   );
@@ -614,7 +708,7 @@ function createMeasuredSegment(
   const font = getInlineFont(marks, fontFamily, fontSize, baseStyle.fontWeight, baseStyle.fontStyle);
   ctx.save();
   ctx.font = font;
-  const width = ctx.measureText(text).width;
+  const width = ctx.measureText(normalizeMeasurableCanvasText(text)).width;
   ctx.restore();
   return {
     text,
@@ -638,7 +732,7 @@ function areRichLineSegmentStylesEqual(a: RichTextLineSegment | undefined, b: Ri
 function measureRichSegmentTextWidth(ctx: CanvasRenderingContext2D, font: string, text: string) {
   ctx.save();
   ctx.font = font;
-  const width = ctx.measureText(text).width;
+  const width = ctx.measureText(normalizeMeasurableCanvasText(text)).width;
   ctx.restore();
   return width;
 }

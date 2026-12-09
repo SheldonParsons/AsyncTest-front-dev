@@ -3,7 +3,7 @@
   "description": "AsyncTest Platform",
   "author": "Sheldon <leesheldonparsons@gmail.com>",
   "private": true,
-  "version": "3.4.7",
+  "version": "3.7.3",
   "type": "module",
   "packageManager": "yarn@1.22.22",
   "engines": {
@@ -33,7 +33,7 @@
       }
     ],
     "releaseInfo": {
-      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 修复：删除或剪切带概要的分支后，可能留下不可见节点、影响文件导出的问题。\\n#### 修复：移动分支、撤销或重做时，概要内容和相关连线未能同步处理的问题。\\n#### 修复：历史用例文件含有未关联节点时，测试报告生成中断的问题。此类文件会保留原始 .amind 附件并给出说明，避免丢失内容。\\n#### 优化：选择原始 .amind 附件时直接使用原文件，不再进行不必要的 XMind 转换。\",\"publishDate\":\"2026-11-03\"}"
+      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 新增：Vibe 知识库 MCP 调用审计升级为诊断工作台，支持点击查看完整入参、检索分阶段耗时瀑布条、错误详情与来源溯源。\\n#### 新增：支持一键下载脱敏后的 AI 排障包（.json / .md，自动附带检索模型与全库向量快照，不含密钥/Token），方便内网导出至外网排查。\\n#### 优化：支持按关键词、Request ID、慢调用耗时（≥500ms / ≥1500ms）筛选 MCP 调用流水，并清晰区分凭证名与真实客户端信息。\\n#### 修复：补全 kb_search 审计记录的涉及项目名展示，以及思维导图搜索/标记结果筛选导出时外框与概要的完整性。\",\"publishDate\":\"2026-12-09\"}"
     },
     "publish": [
       {
@@ -78,14 +78,13 @@
       "!testbay/tests/**/*",
       "THIRD_PARTY_NOTICES.md",
       "src/mind/fontRegistry.js",
+      "src/mind/markerRegistry.js",
       "package.json",
       "src-rust/index.cjs",
       "src-rust/*.node"
     ],
     "asarUnpack": [
-      "**/*.node",
-      "electron/vibeAgent/transportRetry.node.js",
-      "electron/vibeAgent/runtime/**/*"
+      "**/*.node"
     ],
     "mac": {
       "icon": "build/icon.icns",
@@ -142,9 +141,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "0.84.4",
-    "@earendil-works/pi-ai": "0.84.4",
-    "@earendil-works/pi-coding-agent": "0.84.4",
     "@lucide/vue": "1.42.0",
     "cfb": "^1.2.2",
     "electron-log": "^5.4.3",
@@ -152,7 +148,6 @@
     "iconv-lite": "^0.4.24",
     "jszip": "3.10.1",
     "pdfjs-dist": "6.3.289",
-    "thinking-orbs": "0.3.1",
     "undici": "8.9.0",
     "xlsx": "0.18.5"
   },

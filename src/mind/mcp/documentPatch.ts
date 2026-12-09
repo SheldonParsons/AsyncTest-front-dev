@@ -26,6 +26,7 @@ export type MindDocumentPatchMutationOptions = {
   invalidateSubtreeHeightNodeIds: string[];
   addedNodeInfos: Array<{ nodeId: string; parentId: string | null }>;
   removedNodeIds: string[];
+  hiddenNodeIds?: string[];
   touchedParentIds: string[];
   forceFullEdgeRebuild: boolean;
   markDirty: false;
@@ -144,7 +145,6 @@ function withoutStructuralChildren(node: any) {
   delete copy.children;
   copy.text = getSemanticPlainText(node);
   delete copy.textLexical;
-  delete copy.richText;
   if (copy.image == null) delete copy.image;
   if (Array.isArray(copy.images) && copy.images.length === 0) delete copy.images;
   return copy;
@@ -280,6 +280,67 @@ function getActivePatchBoard(target: any, activeBoardId?: string | null) {
   return boardId ? boards[boardId] : null;
 }
 
+function buildParentIndex(nodes: Record<string, any>): Map<string, string> {
+  const parentByNodeId = new Map<string, string>();
+  for (const [parentId, node] of Object.entries(nodes)) {
+    for (const childId of Array.isArray((node as any)?.children) ? (node as any).children : []) {
+      if (typeof childId === 'string' && childId) parentByNodeId.set(childId, parentId);
+    }
+  }
+  for (const [nodeId, node] of Object.entries(nodes)) {
+    const parentId = getParentId(node);
+    if (parentId && !parentByNodeId.has(nodeId)) parentByNodeId.set(nodeId, parentId);
+  }
+  return parentByNodeId;
+}
+
+function findHighestCollapsedAncestor(
+  nodes: Record<string, any>,
+  parentByNodeId: Map<string, string>,
+  nodeId: string
+): string | null {
+  let highestCollapsed: string | null = null;
+  let currentId = parentByNodeId.get(nodeId);
+  const visited = new Set<string>([nodeId]);
+  while (currentId && !visited.has(currentId)) {
+    visited.add(currentId);
+    if (nodes[currentId]?.collapsed === true) {
+      highestCollapsed = currentId;
+    }
+    currentId = parentByNodeId.get(currentId);
+  }
+  return highestCollapsed;
+}
+
+/**
+ * Resolves a nodeId to itself if visible, or to its highest collapsed ancestor
+ * so playback/focus never auto-unfolds branches that MCP intentionally collapsed.
+ */
+export function resolveVisibleFocusNodeId(
+  target: any,
+  nodeId: string | null,
+  activeBoardId?: string | null
+): string | null {
+  if (!nodeId) return null;
+  const board = getActivePatchBoard(target, activeBoardId);
+  const nodes = getNodes(board);
+  if (!nodes[nodeId]) return null;
+  const parentByNodeId = buildParentIndex(nodes);
+  return findHighestCollapsedAncestor(nodes, parentByNodeId, nodeId) ?? nodeId;
+}
+
+function collectDescendantIds(nodes: Record<string, any>, rootId: string, out: Set<string>) {
+  const stack = [...(Array.isArray(nodes[rootId]?.children) ? nodes[rootId].children : [])];
+  while (stack.length) {
+    const id = stack.pop();
+    if (!id || out.has(id) || !nodes[id]) continue;
+    out.add(id);
+    if (Array.isArray(nodes[id]?.children)) {
+      for (const childId of nodes[id].children) stack.push(childId);
+    }
+  }
+}
+
 /**
  * Layout subtree heights are cached at every ancestor. Structural MCP edits must
  * invalidate the complete parent chain, matching the normal canvas add/delete flow.
@@ -291,17 +352,7 @@ export function includeMindDocumentPatchAncestorInvalidations(
 ): MindDocumentPatchMutationOptions {
   const board = getActivePatchBoard(target, activeBoardId);
   const nodes = getNodes(board);
-  const parentByNodeId = new Map<string, string>();
-
-  for (const [parentId, node] of Object.entries(nodes)) {
-    for (const childId of Array.isArray((node as any)?.children) ? (node as any).children : []) {
-      if (typeof childId === 'string' && childId) parentByNodeId.set(childId, parentId);
-    }
-  }
-  for (const [nodeId, node] of Object.entries(nodes)) {
-    const parentId = getParentId(node);
-    if (parentId) parentByNodeId.set(nodeId, parentId);
-  }
+  const parentByNodeId = buildParentIndex(nodes);
 
   const invalidations = new Set(options.invalidateSubtreeHeightNodeIds);
   const seeds = [
@@ -319,8 +370,28 @@ export function includeMindDocumentPatchAncestorInvalidations(
     }
   }
 
+  const hiddenNodeIds = new Set<string>(options.hiddenNodeIds ?? []);
+  for (const nodeId of invalidations) {
+    if (nodes[nodeId]?.collapsed === true) {
+      collectDescendantIds(nodes, nodeId, hiddenNodeIds);
+    }
+  }
+
+  const filteredEnsureVisible: string[] = [];
+  const seenEnsureVisible = new Set<string>();
+  for (const nodeId of options.ensureVisibleNodeIds) {
+    if (!nodes[nodeId]) continue;
+    const visibleId = findHighestCollapsedAncestor(nodes, parentByNodeId, nodeId) ?? nodeId;
+    if (!seenEnsureVisible.has(visibleId)) {
+      seenEnsureVisible.add(visibleId);
+      filteredEnsureVisible.push(visibleId);
+    }
+  }
+
   return {
     ...options,
+    ensureVisibleNodeIds: filteredEnsureVisible,
+    hiddenNodeIds: [...hiddenNodeIds],
     invalidateSubtreeHeightNodeIds: [...invalidations],
   };
 }

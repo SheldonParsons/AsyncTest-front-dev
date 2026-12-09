@@ -1,5 +1,7 @@
 import type { MindNodeLike } from '@/mind/core/nodeContent';
 import type { WorldRect } from './geom/rect';
+import { getNodeLabelBandHeight } from './nodeLabels';
+import { MIND_MARKER_GROUPS, getMindMarkerMeta } from '@/mind/markerRegistry.js';
 
 export const NODE_MARKER_GROUPS = [
   { key: 'level', label: '优先级' },
@@ -16,8 +18,11 @@ export type NodeMarkerItem = {
   groupKey: NodeMarkerGroupKey;
   groupLabel: string;
   name: string;
+  label?: string;
   src: string;
 };
+
+void MIND_MARKER_GROUPS;
 
 export const NODE_MARKER_ICON_SIZE_PX = 15;
 export const NODE_MARKER_GAP_PX = 4;
@@ -44,11 +49,13 @@ export const nodeMarkerGroups = NODE_MARKER_GROUPS.map((group) => {
     .sort(sortMarkerEntries)
     .map(([path, src]) => {
       const name = path.split('/').pop()?.replace('.svg', '') ?? path;
+      const key = `${group.key}:${name}`;
+      const meta = getMindMarkerMeta(key);
       return {
-        key: `${group.key}:${name}`,
+        key,
         groupKey: group.key,
         groupLabel: group.label,
-        name,
+        name: meta?.label ?? name,
         src,
       } satisfies NodeMarkerItem;
     });
@@ -87,7 +94,7 @@ export function resolveNodeMarkers(node: MindNodeLike | null | undefined) {
       const groupIndexA = NODE_MARKER_GROUPS.findIndex((group) => group.key === a.groupKey);
       const groupIndexB = NODE_MARKER_GROUPS.findIndex((group) => group.key === b.groupKey);
       if (groupIndexA !== groupIndexB) return groupIndexA - groupIndexB;
-      return a.name.localeCompare(b.name, undefined, NODE_MARKER_CHAR_COLLATOR);
+      return a.key.localeCompare(b.key, undefined, NODE_MARKER_CHAR_COLLATOR);
     });
 }
 
@@ -135,8 +142,15 @@ export function measureNodeMarkerRow(node: MindNodeLike | null | undefined) {
   };
 }
 
-export function getNodeBodyWorldRect(_node: MindNodeLike | null | undefined, rect: WorldRect): WorldRect {
-  return rect;
+export function getNodeBodyWorldRect(node: MindNodeLike | null | undefined, rect: WorldRect): WorldRect {
+  const labelBandH = getNodeLabelBandHeight(node);
+  if (labelBandH <= 0) return rect;
+  return {
+    x1: rect.x1,
+    y1: rect.y1,
+    x2: rect.x2,
+    y2: Math.max(rect.y1 + 20, rect.y2 - labelBandH),
+  };
 }
 
 export function getNodeMarkerRowStartX(node: MindNodeLike | null | undefined, bodyRect: WorldRect) {

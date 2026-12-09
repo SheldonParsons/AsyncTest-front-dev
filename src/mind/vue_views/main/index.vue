@@ -1,197 +1,12 @@
 <template>
   <div class="main-layout">
-    <div v-if="showSearchPanel" class="search-panel-shell" @pointerdown.stop @mousedown.stop @click.stop>
-      <aside class="search-panel">
-        <div class="search-panel-header">
-          <button class="search-panel-tab" :class="{ 'is-active': searchPanelTab === 'text' }" type="button"
-            @click="searchPanelTab = 'text'">
-            文本
-          </button>
-          <button class="search-panel-tab" :class="{ 'is-active': searchPanelTab === 'mark' }" type="button"
-            @click="searchPanelTab = 'mark'">
-            标记
-          </button>
-        </div>
-        <div class="search-panel-body">
-          <div v-if="searchPanelTab === 'text'" class="search-pane">
-            <section class="search-query-card">
-              <input id="mind-search-text-input" v-model="searchTextQuery" class="search-query-input" type="text"
-                placeholder="查找内容" autocomplete="off" spellcheck="false" @keydown.stop />
-              <input v-model="searchReplaceText" class="search-query-input" type="text" placeholder="替换为"
-                autocomplete="off" spellcheck="false" @keydown.stop />
-              <div class="search-action-row">
-                <button class="search-action-button" type="button" :disabled="!canReplaceSelectedSearchResult"
-                  @click="replaceSelectedSearchResult">
-                  替换
-                </button>
-                <button class="search-action-button" type="button" :disabled="!canReplaceAllSearchResults"
-                  @click="replaceAllSearchResults">
-                  全部替换
-                </button>
-              </div>
-            </section>
-
-            <div class="search-results-meta">
-              <div class="search-results-meta-main">
-                <span v-if="searchTextResultCountLabel" class="search-results-count">{{ searchTextResultCountLabel }}</span>
-              </div>
-              <div class="search-results-actions">
-                <div ref="searchExportDropdownRef" class="search-export-dropdown"
-                  :class="{ 'is-open': searchExportDropdownOpen }">
-                  <button class="search-export-trigger" type="button" :disabled="isExportingSearchResults"
-                    @click.stop="toggleSearchExportDropdown">
-                    <span class="search-export-trigger-label">格式</span>
-                    <span class="search-export-trigger-value">{{ currentSearchExportFormatOption.label }}</span>
-                    <span class="search-export-trigger-caret" aria-hidden="true"></span>
-                  </button>
-                  <transition name="search-export-menu">
-                    <div v-if="searchExportDropdownOpen" class="search-export-menu" @click.stop>
-                      <button v-for="option in SEARCH_EXPORT_FORMAT_OPTIONS" :key="option.value"
-                        class="search-export-option" :class="{ 'is-active': searchExportFormat === option.value }"
-                        type="button" @click.stop="selectSearchExportFormat(option.value)">
-                        <span class="search-export-option-title">{{ option.label }}</span>
-                        <span class="search-export-option-check" aria-hidden="true">{{ searchExportFormat === option.value ? '✓' :
-                          '' }}</span>
-                      </button>
-                    </div>
-                  </transition>
-                </div>
-                <button class="search-action-button search-export-button" type="button"
-                  :disabled="!canExportCurrentSearchResults" @click="exportCurrentSearchResults">
-                  {{ isExportingSearchResults ? '导出中...' : '导出' }}
-                </button>
-              </div>
-            </div>
-
-            <div v-if="searchTextResults.length" class="search-result-shell">
-              <div ref="searchResultScrollRef" class="search-result-list-shell" @scroll.passive="updateSearchResultScrollMetrics">
-                <div class="search-result-list">
-                  <button v-for="(result, index) in searchTextResults" :key="result.nodeId" class="search-result-item"
-                    :class="{ 'is-active': selectedSearchResultNodeId === result.nodeId }" type="button"
-                    @click="onSearchTextResultClick(result.nodeId)">
-                    <span class="search-result-order">{{ index + 1 }}</span>
-                    <span class="search-result-text" :data-empty="result.singleLineText ? 'false' : 'true'">{{
-                      result.singleLineText }}</span>
-                  </button>
-                </div>
-              </div>
-              <div ref="searchResultHorizontalScrollbarRef" v-show="searchResultScrollMetrics.showHorizontal"
-                class="search-panel-scrollbar search-panel-scrollbar-x"
-                @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('horizontal', $event)">
-                <div class="search-panel-scrollbar-thumb"
-                  :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'horizontal', 'is-disabled': !searchResultScrollMetrics.horizontalScrollable }"
-                  :style="{
-                    width: `${searchResultScrollMetrics.horizontalThumbSize}px`,
-                    transform: `translateX(${searchResultScrollMetrics.horizontalThumbOffset}px)`,
-                  }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('horizontal', $event)" />
-              </div>
-              <div ref="searchResultVerticalScrollbarRef" v-show="searchResultScrollMetrics.showVertical"
-                class="search-panel-scrollbar search-panel-scrollbar-y"
-                @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('vertical', $event)">
-                <div class="search-panel-scrollbar-thumb"
-                  :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'vertical', 'is-disabled': !searchResultScrollMetrics.verticalScrollable }"
-                  :style="{
-                    height: `${searchResultScrollMetrics.verticalThumbSize}px`,
-                    transform: `translateY(${searchResultScrollMetrics.verticalThumbOffset}px)`,
-                  }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('vertical', $event)" />
-              </div>
-            </div>
-
-            <div v-else-if="searchTextEmptyState" class="search-empty-state">
-              {{ searchTextEmptyState }}
-            </div>
-          </div>
-
-          <div v-else class="search-pane">
-            <div class="search-marker-groups">
-              <section v-for="group in markerPanelGroups" :key="group.key" class="marker-group">
-                <h3 class="marker-group-title">{{ group.label }}</h3>
-                <div class="marker-grid">
-                  <button v-for="marker in group.items" :key="marker.key" class="marker-tile search-marker-tile"
-                    :class="{ 'is-selected': searchMarkerKeys.includes(marker.key) }" type="button" :title="marker.name"
-                    @click="onSearchMarkerTileClick(marker.key)">
-                    <img class="marker-tile-icon" :src="marker.src" :alt="marker.name" />
-                  </button>
-                </div>
-              </section>
-            </div>
-
-            <div class="search-results-meta">
-              <div class="search-results-meta-main">
-                <span v-if="searchMarkerResultCountLabel" class="search-results-count">{{ searchMarkerResultCountLabel }}</span>
-                <span v-if="selectedSearchMarkerSummary" class="search-results-chip">{{ selectedSearchMarkerSummary }}</span>
-              </div>
-              <div class="search-results-actions">
-                <div ref="searchExportDropdownRef" class="search-export-dropdown"
-                  :class="{ 'is-open': searchExportDropdownOpen }">
-                  <button class="search-export-trigger" type="button" :disabled="isExportingSearchResults"
-                    @click.stop="toggleSearchExportDropdown">
-                    <span class="search-export-trigger-label">格式</span>
-                    <span class="search-export-trigger-value">{{ currentSearchExportFormatOption.label }}</span>
-                    <span class="search-export-trigger-caret" aria-hidden="true"></span>
-                  </button>
-                  <transition name="search-export-menu">
-                    <div v-if="searchExportDropdownOpen" class="search-export-menu" @click.stop>
-                      <button v-for="option in SEARCH_EXPORT_FORMAT_OPTIONS" :key="option.value"
-                        class="search-export-option" :class="{ 'is-active': searchExportFormat === option.value }"
-                        type="button" @click.stop="selectSearchExportFormat(option.value)">
-                        <span class="search-export-option-title">{{ option.label }}</span>
-                        <span class="search-export-option-check" aria-hidden="true">{{ searchExportFormat === option.value ? '✓' :
-                          '' }}</span>
-                      </button>
-                    </div>
-                  </transition>
-                </div>
-                <button class="search-action-button search-export-button" type="button"
-                  :disabled="!canExportCurrentSearchResults" @click="exportCurrentSearchResults">
-                  {{ isExportingSearchResults ? '导出中...' : '导出' }}
-                </button>
-              </div>
-            </div>
-
-            <div v-if="searchMarkerResults.length" class="search-result-shell">
-              <div ref="searchResultScrollRef" class="search-result-list-shell" @scroll.passive="updateSearchResultScrollMetrics">
-                <div class="search-result-list">
-                  <button v-for="(result, index) in searchMarkerResults" :key="result.nodeId" class="search-result-item"
-                    :class="{ 'is-active': primarySelectedNodeId === result.nodeId }" type="button"
-                    @click="focusSearchResultNode(result.nodeId)">
-                    <span class="search-result-order">{{ index + 1 }}</span>
-                    <span class="search-result-text" :data-empty="result.singleLineText ? 'false' : 'true'">{{
-                      result.singleLineText }}</span>
-                  </button>
-                </div>
-              </div>
-              <div ref="searchResultHorizontalScrollbarRef" v-show="searchResultScrollMetrics.showHorizontal"
-                class="search-panel-scrollbar search-panel-scrollbar-x"
-                @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('horizontal', $event)">
-                <div class="search-panel-scrollbar-thumb"
-                  :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'horizontal', 'is-disabled': !searchResultScrollMetrics.horizontalScrollable }"
-                  :style="{
-                    width: `${searchResultScrollMetrics.horizontalThumbSize}px`,
-                    transform: `translateX(${searchResultScrollMetrics.horizontalThumbOffset}px)`,
-                  }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('horizontal', $event)" />
-              </div>
-              <div ref="searchResultVerticalScrollbarRef" v-show="searchResultScrollMetrics.showVertical"
-                class="search-panel-scrollbar search-panel-scrollbar-y"
-                @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('vertical', $event)">
-                <div class="search-panel-scrollbar-thumb"
-                  :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'vertical', 'is-disabled': !searchResultScrollMetrics.verticalScrollable }"
-                  :style="{
-                    height: `${searchResultScrollMetrics.verticalThumbSize}px`,
-                    transform: `translateY(${searchResultScrollMetrics.verticalThumbOffset}px)`,
-                  }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('vertical', $event)" />
-              </div>
-            </div>
-
-            <div v-else-if="searchMarkerEmptyState" class="search-empty-state">
-              {{ searchMarkerEmptyState }}
-            </div>
-          </div>
-        </div>
-      </aside>
-    </div>
-
-    <div class="main-container" ref="viewportRef" tabindex="0">
+    <div
+      class="main-container"
+      :class="{ 'is-dark-canvas': activeCanvasTheme.isDark }"
+      :style="{ backgroundColor: activeCanvasTheme.canvasBg }"
+      ref="viewportRef"
+      tabindex="0"
+    >
       <MindAgentControlBar
         :visible="mindAgentControlVisible"
         :pending="mindAgentControlPending"
@@ -202,6 +17,138 @@
         @reject-restore="rejectMindAgentControlRestore"
         @collapse="collapseMindAgentControl"
         @expand="expandMindAgentControl"
+      />
+      <MindContextMenu ref="canvasContextMenuRef" />
+      <input
+        ref="localImageInputRef"
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+        class="mind-hidden-file-input"
+        @change="onLocalImageFileChange"
+      />
+      <div v-if="drillBreadcrumbItems.length" class="mind-drill-breadcrumb" @pointerdown.stop @click.stop>
+        <button
+          type="button"
+          class="mind-drill-crumb mind-drill-crumb--home"
+          title="返回全景导图 (F6)"
+          @click="exitDrillDown()"
+        >
+          <Home :size="13" :stroke-width="2" />
+          <span>全景</span>
+        </button>
+        <template v-for="(crumb, idx) in drillBreadcrumbItems" :key="crumb.nodeId">
+          <ChevronRight :size="12" :stroke-width="2" class="mind-drill-sep" aria-hidden="true" />
+          <button
+            type="button"
+            class="mind-drill-crumb"
+            :class="{ 'is-current': idx === drillBreadcrumbItems.length - 1 }"
+            :disabled="idx === drillBreadcrumbItems.length - 1"
+            :title="crumb.title"
+            @click="enterDrillDown(crumb.nodeId)"
+          >
+            {{ crumb.title }}
+          </button>
+        </template>
+        <button
+          type="button"
+          class="mind-drill-exit-btn"
+          title="退出下钻，返回全景导图"
+          @click="exitDrillDown()"
+        >
+          退出下钻
+        </button>
+      </div>
+      <div
+        v-if="hoveredAccessory && !accessoryPopover.visible && !editingSession"
+        class="mind-accessory-tooltip"
+        :style="hoveredAccessoryTooltipStyle"
+        role="tooltip"
+      >
+        <div class="mind-accessory-tooltip__badge">
+          {{ hoveredAccessory.kind === 'note' ? '备注（点击编辑）' : '超链接（点击打开）' }}
+        </div>
+        <div class="mind-accessory-tooltip__text">{{ hoveredAccessory.value }}</div>
+      </div>
+      <MindNoteLinkPopover
+        :visible="accessoryPopover.visible"
+        :mode="accessoryPopover.mode"
+        :node-title="accessoryPopoverNodeTitle"
+        :initial-value="accessoryPopoverInitialValue"
+        :anchor-x="accessoryPopover.anchorX"
+        :anchor-y="accessoryPopover.anchorY"
+        @save="onAccessoryPopoverSave"
+        @clear="onAccessoryPopoverClear"
+        @close="closeAccessoryPopover"
+        @open-external="openNodeExternalLink"
+      />
+      <MindShortcutsModal :visible="shortcutsModalVisible" @close="shortcutsModalVisible = false" />
+      <MindRelationToolbar
+        :visible="viewMode === 'canvas' && selectedRelationToolbarState.visible"
+        :anchor-x="selectedRelationToolbarState.anchorX"
+        :anchor-y="selectedRelationToolbarState.anchorY"
+        :viewport-w="viewportW"
+        :viewport-h="viewportH"
+        :label="selectedRelationToolbarState.label"
+        :line-style="selectedRelationToolbarState.lineStyle"
+        :arrow-mode="selectedRelationToolbarState.arrowMode"
+        :color="selectedRelationToolbarState.color"
+        :has-custom-curve="selectedRelationToolbarState.hasCustomCurve"
+        :focus-label-token="relationFocusLabelToken"
+        @update-label="onSelectedRelationUpdateLabel"
+        @update-style="onSelectedRelationUpdateStyle"
+        @reset-curve="onSelectedRelationResetCurve"
+        @delete="onSelectedRelationDelete"
+        @close="setSelectedRelation(null)"
+      />
+      <MindBoundaryToolbar
+        :visible="viewMode === 'canvas' && selectedBoundaryToolbarState.visible"
+        :anchor-x="selectedBoundaryToolbarState.anchorX"
+        :anchor-y="selectedBoundaryToolbarState.anchorY"
+        :viewport-w="viewportW"
+        :viewport-h="viewportH"
+        :title="selectedBoundaryToolbarState.title"
+        :stroke-color="selectedBoundaryToolbarState.strokeColor"
+        :border-style="selectedBoundaryToolbarState.borderStyle"
+        :focus-title-token="boundaryFocusTitleToken"
+        @update="onSelectedBoundaryUpdate"
+        @delete="onSelectedBoundaryDelete"
+        @close="setSelectedBoundary(null)"
+      />
+      <MindLabelPopover
+        :visible="labelPopover.visible"
+        :node-title="labelPopoverNodeTitle"
+        :labels="labelPopoverCurrentLabels"
+        :suggestions="boardLabelSuggestions"
+        :anchor-x="labelPopover.anchorX"
+        :anchor-y="labelPopover.anchorY"
+        @update="onLabelPopoverUpdate"
+        @close="closeLabelPopover"
+      />
+      <MindOutlinerView
+        v-if="viewMode === 'outliner'"
+        :doc="props.doc"
+        :revision="contentRevision"
+        :selected-node-id="primarySelectedNodeId"
+        :is-dark="activeCanvasTheme.isDark"
+        :focus-node-token="outlinerFocusToken"
+        @select-node="onOutlinerSelectNode"
+        @commit-text="onOutlinerCommitText"
+        @add-sibling-after="onOutlinerAddSiblingAfter"
+        @add-child="onOutlinerAddChild"
+        @delete-node="onOutlinerDeleteNode"
+        @indent-node="onOutlinerIndentNode"
+        @outdent-node="onOutlinerOutdentNode"
+        @reorder-node="onOutlinerReorderNode"
+        @move-node="onOutlinerMoveNode"
+        @toggle-collapse="onOutlinerToggleCollapse"
+        @expand-all="expandToLevel('all')"
+        @collapse-all="expandToLevel(0)"
+        @edit-note="onOutlinerEditNote"
+        @edit-link="onOutlinerEditLink"
+        @edit-labels="onOutlinerEditLabels"
+        @open-href="openNodeExternalLink"
+        @focus-in-canvas="onOutlinerFocusInCanvas"
+        @switch-to-canvas="setViewMode('canvas')"
       />
       <canvas ref="canvasRef" class="mind-canvas" :width="canvasPixelW" :height="canvasPixelH" :style="canvasStyle"
         @dblclick="onCanvasDoubleClick" @pointerdown="onCanvasPointerDown" @pointermove="onCanvasPointerMove"
@@ -214,7 +161,8 @@
         :expected-baseline-px="editingExpectedBaselinePx"
         :node-id="editingSession?.nodeId ?? ''"
         :initial-state="editingDisplayLexicalState" :mode="editingSession?.mode ?? 'append'"
-        :caret-placement="editingSession?.caretPlacement ?? 'end'" @change="onLexicalEditorChange" @commit="commitEditingSession"
+        :caret-placement="editingSession?.caretPlacement ?? 'end'" @change="onLexicalEditorChange"
+        @dom-metrics="onLexicalDomMetrics" @commit="commitEditingSession"
         @cancel="cancelEditingSession"></LexicalNodeEditorOverlay>
       <div
         v-if="isMindAiInteractionLocked"
@@ -248,147 +196,427 @@
           }" @mousedown.stop.prevent="onScrollbarMouseDown('y', $event)" />
         </div>
       </div>
+
+      <MindMinimap
+        :visible="!!showMinimap"
+        :doc="props.doc"
+        :world-boxes="worldBoxes"
+        :layout-bounds="layoutBounds"
+        :camera="camera"
+        :viewport-w="viewportW"
+        :viewport-h="viewportH"
+        :revision="contentRevision"
+        :shift-left="!!showFormatPanel"
+        @navigate="onMinimapNavigate"
+        @navigate-end="onMinimapNavigateEnd"
+      />
     </div>
 
-    <div v-if="showFormatPanel" class="format-panel-shell" @pointerdown.stop @mousedown.stop @click.stop>
-      <aside class="format-panel">
-        <div class="format-panel-header">
-          <button class="format-panel-tab" :class="{ 'is-active': formatPanelTab === 'style' }" type="button"
-            @click="formatPanelTab = 'style'">
-            样式
-          </button>
-          <button class="format-panel-tab" :class="{ 'is-active': formatPanelTab === 'mark' }" type="button"
-            @click="formatPanelTab = 'mark'">
-            标记
-          </button>
-          <button class="format-panel-tab" :class="{ 'is-active': formatPanelTab === 'theme' }" type="button"
-            @click="formatPanelTab = 'theme'">
-            主题
-          </button>
-        </div>
-        <div class="format-panel-body" :class="{ 'is-disabled': !hasSelectedNodes }">
-          <div v-if="formatPanelTab === 'style'" class="style-panel" @pointerdown.prevent @mousedown.prevent>
-            <section class="style-section">
-              <div class="style-section-header">
-                <h3 class="style-section-title">形状</h3>
-              </div>
+    <transition name="mind-drawer-left">
+      <div v-if="showSearchPanel" class="search-panel-shell" @pointerdown.stop @mousedown.stop @click.stop>
+        <aside class="search-panel" aria-label="搜索与筛选面板">
+          <header class="drawer-header">
+            <div class="drawer-segmented" role="tablist" aria-label="搜索模式">
+              <button class="drawer-segment-btn" :class="{ 'is-active': searchPanelTab === 'text' }" type="button"
+                role="tab" :aria-selected="searchPanelTab === 'text'" @click="searchPanelTab = 'text'">
+                文本
+              </button>
+              <button class="drawer-segment-btn" :class="{ 'is-active': searchPanelTab === 'mark' }" type="button"
+                role="tab" :aria-selected="searchPanelTab === 'mark'" @click="searchPanelTab = 'mark'">
+                标记
+                <span v-if="searchMarkerKeys.length + searchLabels.length" class="drawer-segment-badge">{{ searchMarkerKeys.length + searchLabels.length }}</span>
+              </button>
+            </div>
+            <button class="drawer-close-btn" type="button" aria-label="关闭搜索面板" title="关闭搜索面板"
+              @click="emit('toggleSearchPanel')">
+              <X :size="14" :stroke-width="2" />
+            </button>
+          </header>
 
-              <div class="style-control-block">
-                <div class="style-control-labels">
-                  <span class="style-control-title">填充</span>
-                </div>
-                <div class="style-preview-grid style-preview-grid--fill">
-                  <button v-for="option in styleFillOptions" :key="option.key" class="style-preview-card"
-                    :class="{ 'is-selected': selectedFillPresetKey === option.key }" type="button" :title="option.label"
-                    @click="onFillPresetSelect(option.key)">
-                    <span class="style-preview-card-art" v-html="option.previewSvg" />
-                    <span class="style-preview-card-copy">
-                      <span class="style-preview-card-title">{{ option.label }}</span>
-                      <span class="style-preview-card-subtitle">{{ option.caption }}</span>
-                    </span>
+          <div class="search-panel-body">
+            <div v-if="searchPanelTab === 'text'" class="search-pane">
+              <section class="search-composer">
+                <div class="search-input-field">
+                  <Search class="search-input-icon" :size="14" :stroke-width="2" />
+                  <input id="mind-search-text-input" v-model="searchTextQuery" class="search-input-control" type="text"
+                    placeholder="查找节点内容..." autocomplete="off" spellcheck="false"
+                    @keydown.stop
+                    @keydown.enter.exact.prevent="stepSearchTextResult(1)"
+                    @keydown.shift.enter.prevent="stepSearchTextResult(-1)" />
+                  <button v-if="searchTextQuery" class="search-input-clear" type="button" aria-label="清空查找关键词"
+                    @click="clearSearchTextQuery">
+                    <X :size="12" :stroke-width="2.2" />
+                  </button>
+                  <button class="search-replace-toggle" :class="{ 'is-open': showReplaceControls }" type="button"
+                    aria-label="展开或收起替换" title="替换" @click="showReplaceControls = !showReplaceControls">
+                    <Replace :size="13" :stroke-width="1.9" />
                   </button>
                 </div>
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">填充颜色</span>
-                  <ColorSwatchPickerRoot :model-value="selectedFillColor" as-child orientation="horizontal"
-                    :highlight-on-hover="true" @update:model-value="onFillColorSelect">
-                    <div class="style-color-picker">
-                      <ColorSwatchPickerItem v-for="color in styleFillColorSwatches" :key="`fill-${color}`"
-                        :value="color" as-child>
-                        <button class="style-color-item" type="button">
-                          <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
-                          <ColorSwatchPickerItemIndicator as-child>
-                            <span class="style-color-indicator">✓</span>
-                          </ColorSwatchPickerItemIndicator>
-                        </button>
-                      </ColorSwatchPickerItem>
+
+                <transition name="search-replace-expand">
+                  <div v-if="showReplaceControls" class="search-replace-drawer">
+                    <div class="search-input-field search-input-field--replace">
+                      <Replace class="search-input-icon" :size="13" :stroke-width="1.9" />
+                      <input v-model="searchReplaceText" class="search-input-control" type="text"
+                        placeholder="替换为..." autocomplete="off" spellcheck="false" @keydown.stop />
+                      <button v-if="searchReplaceText" class="search-input-clear" type="button" aria-label="清空替换内容"
+                        @click="searchReplaceText = ''">
+                        <X :size="12" :stroke-width="2.2" />
+                      </button>
                     </div>
-                  </ColorSwatchPickerRoot>
+                    <div class="search-replace-actions">
+                      <button class="search-pill-btn" type="button" :disabled="!canReplaceSelectedSearchResult"
+                        @click="replaceSelectedSearchResult">
+                        替换当前
+                      </button>
+                      <button class="search-pill-btn search-pill-btn--dark" type="button" :disabled="!canReplaceAllSearchResults"
+                        @click="replaceAllSearchResults">
+                        全部替换
+                      </button>
+                    </div>
+                  </div>
+                </transition>
+              </section>
+
+              <div v-if="searchTextResultCountLabel" class="search-status-bar">
+                <span class="search-status-count">{{ searchTextResultCountLabel }}</span>
+                <div v-if="searchTextResults.length" class="search-step-group">
+                  <button class="search-step-btn" type="button" aria-label="上一个结果" title="上一个 (Shift+Enter)"
+                    @click="stepSearchTextResult(-1)">
+                    <ChevronUp :size="13" :stroke-width="2" />
+                  </button>
+                  <button class="search-step-btn" type="button" aria-label="下一个结果" title="下一个 (Enter)"
+                    @click="stepSearchTextResult(1)">
+                    <ChevronDown :size="13" :stroke-width="2" />
+                  </button>
                 </div>
               </div>
 
-              <div class="style-control-block">
-                <div class="style-control-labels">
-                  <span class="style-control-title">边框</span>
+              <div v-if="searchTextResults.length" class="search-result-shell">
+                <div ref="searchResultScrollRef" class="search-result-list-shell" @scroll.passive="updateSearchResultScrollMetrics">
+                  <div class="search-result-list">
+                    <button v-for="(result, index) in searchTextResults" :key="result.nodeId" class="search-result-item"
+                      :class="{ 'is-active': selectedSearchResultNodeId === result.nodeId }" type="button"
+                      @click="onSearchTextResultClick(result.nodeId)">
+                      <span class="search-result-order">{{ String(index + 1).padStart(2, '0') }}</span>
+                      <span class="search-result-text" :data-empty="result.singleLineText ? 'false' : 'true'">
+                        <template v-for="(seg, segIdx) in splitSearchHighlightSegments(result.singleLineText)" :key="segIdx">
+                          <mark v-if="seg.match" class="search-result-mark">{{ seg.text }}</mark>
+                          <template v-else>{{ seg.text }}</template>
+                        </template>
+                      </span>
+                    </button>
+                  </div>
                 </div>
-                <div class="style-preview-grid style-preview-grid--border">
-                  <button v-for="option in styleBorderOptions" :key="option.key" class="style-preview-card"
-                    :class="{ 'is-selected': selectedBorderPresetKey === option.key }" type="button"
-                    :title="option.label" @click="onBorderPresetSelect(option.key)">
-                    <span class="style-preview-card-art" v-html="option.previewSvg" />
-                    <span class="style-preview-card-copy">
-                      <span class="style-preview-card-title">{{ option.label }}</span>
-                      <span class="style-preview-card-subtitle">{{ option.caption }}</span>
-                    </span>
+                <div ref="searchResultHorizontalScrollbarRef" v-show="searchResultScrollMetrics.showHorizontal"
+                  class="search-panel-scrollbar search-panel-scrollbar-x"
+                  @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('horizontal', $event)">
+                  <div class="search-panel-scrollbar-thumb"
+                    :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'horizontal', 'is-disabled': !searchResultScrollMetrics.horizontalScrollable }"
+                    :style="{
+                      width: `${searchResultScrollMetrics.horizontalThumbSize}px`,
+                      transform: `translateX(${searchResultScrollMetrics.horizontalThumbOffset}px)`,
+                    }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('horizontal', $event)" />
+                </div>
+                <div ref="searchResultVerticalScrollbarRef" v-show="searchResultScrollMetrics.showVertical"
+                  class="search-panel-scrollbar search-panel-scrollbar-y"
+                  @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('vertical', $event)">
+                  <div class="search-panel-scrollbar-thumb"
+                    :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'vertical', 'is-disabled': !searchResultScrollMetrics.verticalScrollable }"
+                    :style="{
+                      height: `${searchResultScrollMetrics.verticalThumbSize}px`,
+                      transform: `translateY(${searchResultScrollMetrics.verticalThumbOffset}px)`,
+                    }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('vertical', $event)" />
+                </div>
+              </div>
+
+              <div v-else-if="searchTextEmptyState" class="search-empty-state">
+                <span class="search-empty-icon">
+                  <Search :size="16" :stroke-width="1.8" />
+                </span>
+                <p class="search-empty-title">{{ searchTextEmptyState }}</p>
+                <button class="search-empty-action" type="button" @click="clearSearchTextQuery">清空关键词</button>
+              </div>
+
+              <div v-else class="search-idle-state">
+                <span class="search-empty-icon">
+                  <Search :size="16" :stroke-width="1.8" />
+                </span>
+                <p class="search-empty-title">快速定位画布节点</p>
+                <p class="search-empty-desc">输入关键词查找，支持 Enter 逐项跳转、批量替换与导出匹配分支</p>
+              </div>
+            </div>
+
+            <div v-else class="search-pane">
+              <div class="search-marker-groups">
+                <section v-for="group in markerPanelGroups" :key="group.key" class="marker-group">
+                  <h3 class="marker-group-title">{{ group.label }}</h3>
+                  <div class="marker-grid">
+                    <button v-for="marker in group.items" :key="marker.key" class="marker-tile search-marker-tile"
+                      :class="{ 'is-selected': searchMarkerKeys.includes(marker.key) }" type="button" :title="marker.name"
+                      @click="onSearchMarkerTileClick(marker.key)">
+                      <img class="marker-tile-icon" :src="marker.src" :alt="marker.name" />
+                    </button>
+                  </div>
+                </section>
+                <section v-if="boardLabelSuggestions.length" class="marker-group search-label-group">
+                  <h3 class="marker-group-title">自由标签</h3>
+                  <div class="search-label-pill-list">
+                    <button
+                      v-for="item in boardLabelSuggestions"
+                      :key="item.label"
+                      type="button"
+                      class="search-label-pill"
+                      :class="{ 'is-selected': searchLabels.includes(item.label) }"
+                      :style="getFreeLabelChipStyle(item.label)"
+                      @click="onSearchLabelPillClick(item.label)"
+                    >
+                      <span>{{ item.label }}</span>
+                      <span class="search-label-pill-count">{{ item.count }}</span>
+                    </button>
+                  </div>
+                </section>
+              </div>
+
+              <div v-if="searchMarkerKeys.length || searchLabels.length" class="search-status-bar">
+                <div class="search-status-main">
+                  <span v-if="searchMarkerResultCountLabel" class="search-status-count">{{ searchMarkerResultCountLabel }}</span>
+                  <span v-if="selectedSearchMarkerSummary" class="search-results-chip">{{ selectedSearchMarkerSummary }}</span>
+                </div>
+                <button class="search-clear-link" type="button" @click="clearSearchMarkerKeys">清空</button>
+              </div>
+
+              <div v-if="searchMarkerResults.length" class="search-result-shell">
+                <div ref="searchResultScrollRef" class="search-result-list-shell" @scroll.passive="updateSearchResultScrollMetrics">
+                  <div class="search-result-list">
+                    <button v-for="(result, index) in searchMarkerResults" :key="result.nodeId" class="search-result-item"
+                      :class="{ 'is-active': primarySelectedNodeId === result.nodeId }" type="button"
+                      @click="focusSearchResultNode(result.nodeId)">
+                      <span class="search-result-order">{{ String(index + 1).padStart(2, '0') }}</span>
+                      <span class="search-result-text" :data-empty="result.singleLineText ? 'false' : 'true'">{{
+                        result.singleLineText }}</span>
+                      <span v-if="result.labels.length" class="search-result-labels">
+                        <span
+                          v-for="lbl in result.labels.slice(0, 2)"
+                          :key="lbl"
+                          class="search-result-label-chip"
+                          :style="getFreeLabelChipStyle(lbl)"
+                        >{{ lbl }}</span>
+                      </span>
+                    </button>
+                  </div>
+                </div>
+                <div ref="searchResultHorizontalScrollbarRef" v-show="searchResultScrollMetrics.showHorizontal"
+                  class="search-panel-scrollbar search-panel-scrollbar-x"
+                  @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('horizontal', $event)">
+                  <div class="search-panel-scrollbar-thumb"
+                    :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'horizontal', 'is-disabled': !searchResultScrollMetrics.horizontalScrollable }"
+                    :style="{
+                      width: `${searchResultScrollMetrics.horizontalThumbSize}px`,
+                      transform: `translateX(${searchResultScrollMetrics.horizontalThumbOffset}px)`,
+                    }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('horizontal', $event)" />
+                </div>
+                <div ref="searchResultVerticalScrollbarRef" v-show="searchResultScrollMetrics.showVertical"
+                  class="search-panel-scrollbar search-panel-scrollbar-y"
+                  @mousedown.prevent="onSearchResultScrollbarTrackMouseDown('vertical', $event)">
+                  <div class="search-panel-scrollbar-thumb"
+                    :class="{ 'is-dragging': searchResultScrollbarDrag?.axis === 'vertical', 'is-disabled': !searchResultScrollMetrics.verticalScrollable }"
+                    :style="{
+                      height: `${searchResultScrollMetrics.verticalThumbSize}px`,
+                      transform: `translateY(${searchResultScrollMetrics.verticalThumbOffset}px)`,
+                    }" @mousedown.stop.prevent="startSearchResultScrollbarDrag('vertical', $event)" />
+                </div>
+              </div>
+
+              <div v-else-if="searchMarkerEmptyState" class="search-empty-state">
+                <span class="search-empty-icon">
+                  <Tag :size="15" :stroke-width="1.8" />
+                </span>
+                <p class="search-empty-title">{{ searchMarkerEmptyState }}</p>
+                <button class="search-empty-action" type="button" @click="clearSearchMarkerKeys">清除标记筛选</button>
+              </div>
+
+              <div v-else class="search-idle-state search-idle-state--compact">
+                <p class="search-empty-desc">点击上方标记筛选对应节点，支持多选组合</p>
+              </div>
+            </div>
+          </div>
+
+          <footer class="search-panel-footer">
+            <div ref="searchExportDropdownRef" class="search-export-dropdown"
+              :class="{ 'is-open': searchExportDropdownOpen }">
+              <button class="search-export-trigger" type="button" :disabled="isExportingSearchResults"
+                @click.stop="toggleSearchExportDropdown">
+                <span class="search-export-trigger-value">{{ currentSearchExportFormatOption.label }}</span>
+                <ChevronUp class="search-export-trigger-chevron" :size="13" :stroke-width="2" />
+              </button>
+              <transition name="search-export-menu">
+                <div v-if="searchExportDropdownOpen" class="search-export-menu" @click.stop>
+                  <button v-for="option in SEARCH_EXPORT_FORMAT_OPTIONS" :key="option.value"
+                    class="search-export-option" :class="{ 'is-active': searchExportFormat === option.value }"
+                    type="button" @click.stop="selectSearchExportFormat(option.value)">
+                    <span class="search-export-option-title">{{ option.label }}</span>
+                    <Check v-if="searchExportFormat === option.value" class="search-export-option-check" :size="13" :stroke-width="2.4" />
                   </button>
                 </div>
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">边框颜色</span>
-                  <ColorSwatchPickerRoot :model-value="selectedBorderColor" as-child orientation="horizontal"
-                    :highlight-on-hover="true" @update:model-value="onBorderColorSelect">
-                    <div class="style-color-picker">
-                      <ColorSwatchPickerItem v-for="color in styleOutlineColorSwatches" :key="`border-${color}`"
-                        :value="color" as-child>
-                        <button class="style-color-item" type="button">
-                          <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
-                          <ColorSwatchPickerItemIndicator as-child>
-                            <span class="style-color-indicator">✓</span>
-                          </ColorSwatchPickerItemIndicator>
-                        </button>
-                      </ColorSwatchPickerItem>
-                    </div>
-                  </ColorSwatchPickerRoot>
+              </transition>
+            </div>
+            <button class="search-export-submit" type="button"
+              :disabled="!canExportCurrentSearchResults" @click="exportCurrentSearchResults">
+              <Download :size="13" :stroke-width="2" />
+              <span>{{ isExportingSearchResults ? '导出中...' : '导出筛选结果' }}</span>
+            </button>
+          </footer>
+        </aside>
+      </div>
+    </transition>
+
+    <transition name="mind-drawer-right">
+      <div v-if="showFormatPanel" class="format-panel-shell" @pointerdown.stop @mousedown.stop @click.stop>
+        <aside class="format-panel" aria-label="格式与样式检查器">
+          <header class="drawer-header">
+            <div class="drawer-segmented drawer-segmented--triple" role="tablist" aria-label="格式分类">
+              <button class="drawer-segment-btn" :class="{ 'is-active': formatPanelTab === 'style' }" type="button"
+                role="tab" :aria-selected="formatPanelTab === 'style'" @click="formatPanelTab = 'style'">
+                样式
+              </button>
+              <button class="drawer-segment-btn" :class="{ 'is-active': formatPanelTab === 'mark' }" type="button"
+                role="tab" :aria-selected="formatPanelTab === 'mark'" @click="formatPanelTab = 'mark'">
+                标记
+              </button>
+              <button class="drawer-segment-btn" :class="{ 'is-active': formatPanelTab === 'theme' }" type="button"
+                role="tab" :aria-selected="formatPanelTab === 'theme'" @click="formatPanelTab = 'theme'">
+                主题
+              </button>
+            </div>
+            <button class="drawer-close-btn" type="button" aria-label="关闭格式面板" title="关闭格式面板"
+              @click="emit('toggleFormatPanel')">
+              <X :size="14" :stroke-width="2" />
+            </button>
+          </header>
+
+          <div v-if="(formatPanelTab === 'style' || formatPanelTab === 'mark') && !hasSelectedNodes"
+            class="format-selection-banner" role="status">
+            <MousePointerClick class="format-selection-banner-icon" :size="14" :stroke-width="2" />
+            <span>请先在画布中选中节点以编辑{{ formatPanelTab === 'style' ? '样式' : '标记' }}</span>
+          </div>
+
+          <div class="format-panel-body" :class="{ 'is-disabled': !hasSelectedNodes && formatPanelTab !== 'theme' }">
+            <div v-if="formatPanelTab === 'style'" class="style-panel" @pointerdown.prevent @mousedown.prevent>
+              <section class="inspector-section">
+                <div class="inspector-section-header">
+                  <h3 class="inspector-section-title">形状与填充</h3>
+                  <span v-if="hasSelectedNodes" class="inspector-selection-pill">已选 {{ selectedNodeCount }}</span>
                 </div>
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">线条粗细</span>
-                  <div class="style-weight-grid">
-                    <button v-for="option in styleStrokeWidthOptions" :key="option.key" class="style-weight-card"
+
+                <div class="inspector-field">
+                  <span class="inspector-label">填充样式</span>
+                  <div class="style-tile-strip style-tile-strip--5">
+                    <button v-for="option in styleFillOptions" :key="option.key" class="style-mini-tile"
+                      :class="{ 'is-selected': selectedFillPresetKey === option.key }" type="button" :title="option.label"
+                      @click="onFillPresetSelect(option.key)">
+                      <span class="style-mini-tile-art" v-html="option.previewSvg" />
+                      <span class="style-mini-tile-label">{{ option.shortLabel }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="inspector-field">
+                  <span class="inspector-label">填充颜色</span>
+                  <div class="style-color-picker" role="radiogroup" aria-label="填充颜色">
+                    <button v-for="color in styleFillColorSwatches" :key="`fill-${color}`" class="style-color-item"
+                      type="button" role="radio" :aria-checked="isSameSwatchColor(selectedFillColor, color)"
+                      :data-state="isSameSwatchColor(selectedFillColor, color) ? 'checked' : 'unchecked'"
+                      :aria-label="`填充颜色 ${color}`" @click="onFillColorSelect(color)">
+                      <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
+                      <span v-if="isSameSwatchColor(selectedFillColor, color)" class="style-color-indicator"
+                        :class="{ 'is-light': isDarkColorSwatch(color) }">
+                        <Check :size="11" :stroke-width="3" />
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <section class="inspector-section">
+                <div class="inspector-section-header">
+                  <h3 class="inspector-section-title">边框</h3>
+                </div>
+
+                <div class="inspector-field">
+                  <span class="inspector-label">边框样式</span>
+                  <div class="style-tile-strip style-tile-strip--4">
+                    <button v-for="option in styleBorderOptions" :key="option.key" class="style-mini-tile"
+                      :class="{ 'is-selected': selectedBorderPresetKey === option.key }" type="button"
+                      :title="option.label" @click="onBorderPresetSelect(option.key)">
+                      <span class="style-mini-tile-art" v-html="option.previewSvg" />
+                      <span class="style-mini-tile-label">{{ option.shortLabel }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="inspector-field">
+                  <span class="inspector-label">边框颜色</span>
+                  <div class="style-color-picker" role="radiogroup" aria-label="边框颜色">
+                    <button v-for="color in styleOutlineColorSwatches" :key="`border-${color}`" class="style-color-item"
+                      type="button" role="radio" :aria-checked="isSameSwatchColor(selectedBorderColor, color)"
+                      :data-state="isSameSwatchColor(selectedBorderColor, color) ? 'checked' : 'unchecked'"
+                      :aria-label="`边框颜色 ${color}`" @click="onBorderColorSelect(color)">
+                      <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
+                      <span v-if="isSameSwatchColor(selectedBorderColor, color)" class="style-color-indicator"
+                        :class="{ 'is-light': isDarkColorSwatch(color) }">
+                        <Check :size="11" :stroke-width="3" />
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="inspector-field">
+                  <span class="inspector-label">线条粗细</span>
+                  <div class="inspector-segmented inspector-segmented--5">
+                    <button v-for="option in styleStrokeWidthOptions" :key="option.key" class="style-weight-seg"
                       :class="{ 'is-selected': selectedBorderWidthKey === option.key }" type="button"
-                      :title="option.label" @click="onBorderWidthSelect(option.key)">
+                      :title="option.label" :aria-label="option.label" @click="onBorderWidthSelect(option.key)">
                       <span class="style-weight-line" :style="{ height: `${option.previewPx}px` }" />
-                      <span class="style-weight-label">{{ option.label }}</span>
                     </button>
                   </div>
                 </div>
-              </div>
-            </section>
+              </section>
 
-            <section class="style-section">
-              <div class="style-section-header">
-                <h3 class="style-section-title">文本</h3>
-              </div>
-
-              <div class="style-control-block">
-                <div class="style-control-labels">
-                  <span class="style-control-title">字体</span>
+              <section class="inspector-section">
+                <div class="inspector-section-header">
+                  <h3 class="inspector-section-title">文本</h3>
                 </div>
-                <div class="style-control-mask-shell">
-                  <div class="style-font-grid" :class="{ 'is-editing-locked': !!editingSession }">
-                    <button v-for="option in styleFontOptions" :key="option.key" class="style-font-card"
-                      :class="{
-                        'is-selected': selectedFontKey === option.key,
-                        'is-disabled': option.disabled,
-                        'is-busy': option.status === 'downloading',
-                        'is-failed': option.status === 'failed',
-                      }" type="button" :disabled="option.disabled" @click="onFontFamilySelect(option.key)">
-                      <span class="style-font-sample" :style="{ fontFamily: option.fontFamily }">Aa</span>
-                      <span class="style-font-copy">
-                        <span class="style-font-title">{{ option.label }}</span>
-                        <span class="style-font-stack">{{ option.helperText }}</span>
-                      </span>
-                      <span v-if="option.statusLabel" class="style-font-status" :class="`is-${option.status}`">
-                        <span v-if="option.status === 'downloading'" class="style-font-status-spinner" aria-hidden="true" />
-                        {{ option.statusLabel }}
-                      </span>
-                    </button>
+
+                <div class="inspector-field">
+                  <span class="inspector-label">字体</span>
+                  <div class="style-control-mask-shell">
+                    <div class="style-font-list" :class="{ 'is-editing-locked': !!editingSession }">
+                      <button v-for="option in styleFontOptions" :key="option.key" class="style-font-row"
+                        :class="{
+                          'is-selected': selectedFontKey === option.key,
+                          'is-disabled': option.disabled,
+                          'is-busy': option.status === 'downloading',
+                          'is-failed': option.status === 'failed',
+                        }" type="button" :disabled="option.disabled" @click="onFontFamilySelect(option.key)">
+                        <span class="style-font-sample" :style="{ fontFamily: option.fontFamily }">Aa</span>
+                        <span class="style-font-copy">
+                          <span class="style-font-title">{{ option.label }}</span>
+                          <span v-if="option.helperText" class="style-font-stack">{{ option.helperText }}</span>
+                        </span>
+                        <span v-if="option.statusLabel" class="style-font-status" :class="`is-${option.status}`">
+                          <span v-if="option.status === 'downloading'" class="style-font-status-spinner" aria-hidden="true" />
+                          {{ option.statusLabel }}
+                        </span>
+                        <Check v-else-if="selectedFontKey === option.key" class="style-font-check" :size="13" :stroke-width="2.4" />
+                      </button>
+                    </div>
+                    <div v-if="editingSession" class="style-control-mask" aria-hidden="true" />
                   </div>
-                  <div v-if="editingSession" class="style-control-mask" aria-hidden="true" />
                 </div>
-              </div>
 
-              <div class="style-control-block">
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">字号</span>
+                <div class="inspector-field">
+                  <span class="inspector-label">字号</span>
                   <div class="style-control-mask-shell">
                     <div class="style-size-grid" :class="{ 'is-editing-locked': !!editingSession }">
                       <button v-for="size in styleFontSizes" :key="size" class="style-size-chip"
@@ -401,148 +629,250 @@
                   </div>
                 </div>
 
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">字体颜色</span>
-                  <ColorSwatchPickerRoot :model-value="selectedTextColor" as-child orientation="horizontal"
-                    :highlight-on-hover="true" @update:model-value="onTextColorSelect">
-                    <div class="style-color-picker">
-                      <ColorSwatchPickerItem v-for="color in styleOutlineColorSwatches" :key="`text-${color}`"
-                        :value="color" as-child>
-                        <button class="style-color-item" type="button">
-                          <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
-                          <ColorSwatchPickerItemIndicator as-child>
-                            <span class="style-color-indicator">✓</span>
-                          </ColorSwatchPickerItemIndicator>
-                        </button>
-                      </ColorSwatchPickerItem>
-                    </div>
-                  </ColorSwatchPickerRoot>
-                </div>
-
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">字形</span>
-                  <div class="style-toggle-grid">
-                    <button v-for="option in styleTextToggleOptions" :key="option.key" class="style-toggle-button"
-                      :class="[
-                        option.previewClass,
-                        { 'is-selected': textToggleState[option.key] },
-                      ]" type="button" :title="option.label" @click="onTextToggleClick(option.key)">
-                      {{ option.glyph }}
-                    </button>
-                  </div>
-                </div>
-
-                <div class="style-inline-field">
-                  <span class="style-inline-field-label">对齐</span>
-                  <div class="style-align-grid">
-                    <button v-for="option in styleTextAlignOptions" :key="option.key" class="style-align-button"
-                      :class="{ 'is-selected': selectedTextAlign === option.key }" type="button" :title="option.label"
-                      @click="onTextAlignSelect(option.key)">
-                      <span class="style-align-preview" :class="`is-${option.key}`">
-                        <span />
-                        <span />
-                        <span />
+                <div class="inspector-field">
+                  <span class="inspector-label">文字颜色</span>
+                  <div class="style-color-picker" role="radiogroup" aria-label="文字颜色">
+                    <button v-for="color in styleOutlineColorSwatches" :key="`text-${color}`" class="style-color-item"
+                      type="button" role="radio" :aria-checked="isSameSwatchColor(selectedTextColor, color)"
+                      :data-state="isSameSwatchColor(selectedTextColor, color) ? 'checked' : 'unchecked'"
+                      :aria-label="`文字颜色 ${color}`" @click="onTextColorSelect(color)">
+                      <span class="style-color-swatch" :style="getColorSwatchStyle(color)" />
+                      <span v-if="isSameSwatchColor(selectedTextColor, color)" class="style-color-indicator"
+                        :class="{ 'is-light': isDarkColorSwatch(color) }">
+                        <Check :size="11" :stroke-width="3" />
                       </span>
                     </button>
                   </div>
                 </div>
-              </div>
-            </section>
-          </div>
-          <div v-if="formatPanelTab === 'mark'" class="marker-panel" :class="{ 'is-disabled': !hasSelectedNodes }">
-            <section v-for="group in markerPanelGroups" :key="group.key" class="marker-group">
-              <h3 class="marker-group-title">{{ group.label }}</h3>
-              <div class="marker-grid">
-                <button v-for="marker in group.items" :key="marker.key" class="marker-tile" type="button"
-                  :title="marker.name" @click="onMarkerTileClick(marker.key)">
-                  <img class="marker-tile-icon" :src="marker.src" :alt="marker.name" />
-                </button>
-              </div>
-            </section>
 
-            <div class="marker-mode-panel">
-              <div class="marker-mode-row">
-                <span class="marker-mode-label">{{ isMarkerDeleteMode ? '删除模式' : '添加模式' }}</span>
-                <button class="marker-mode-switch" :class="{ 'is-on': isMarkerDeleteMode }" type="button" role="switch"
-                  :aria-checked="isMarkerDeleteMode ? 'true' : 'false'"
-                  @click="isMarkerDeleteMode = !isMarkerDeleteMode">
-                  <span class="marker-mode-switch-thumb" />
-                </button>
-              </div>
+                <div class="inspector-field-row">
+                  <div class="inspector-field inspector-field--grow">
+                    <span class="inspector-label">字形</span>
+                    <div class="inspector-segmented inspector-segmented--4">
+                      <button v-for="option in styleTextToggleOptions" :key="option.key" class="style-seg-icon-btn"
+                        :class="{ 'is-selected': textToggleState[option.key] }" type="button"
+                        :title="option.label" :aria-label="option.label" @click="onTextToggleClick(option.key)">
+                        <Bold v-if="option.key === 'bold'" :size="13" :stroke-width="2.4" />
+                        <Italic v-else-if="option.key === 'italic'" :size="13" :stroke-width="2.2" />
+                        <Underline v-else-if="option.key === 'underline'" :size="13" :stroke-width="2.2" />
+                        <Strikethrough v-else :size="13" :stroke-width="2.2" />
+                      </button>
+                    </div>
+                  </div>
 
-              <button v-if="isMarkerDeleteMode" class="marker-clear-button" type="button"
-                @click="clearSelectedNodeMarkers">
-                清除所有
-              </button>
+                  <div class="inspector-field inspector-field--align">
+                    <span class="inspector-label">对齐</span>
+                    <div class="inspector-segmented inspector-segmented--3">
+                      <button v-for="option in styleTextAlignOptions" :key="option.key" class="style-seg-icon-btn"
+                        :class="{ 'is-selected': selectedTextAlign === option.key }" type="button"
+                        :title="option.label" :aria-label="option.label" @click="onTextAlignSelect(option.key)">
+                        <AlignLeft v-if="option.key === 'left'" :size="13" :stroke-width="2.1" />
+                        <AlignCenter v-else-if="option.key === 'center'" :size="13" :stroke-width="2.1" />
+                        <AlignRight v-else :size="13" :stroke-width="2.1" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
             </div>
-          </div>
-          <div v-if="formatPanelTab === 'theme'" class="theme-panel" @pointerdown.prevent @mousedown.prevent>
-            <section class="style-section">
-              <div class="style-section-header">
-                <h3 class="style-section-title">配色方案</h3>
-              </div>
-              <div class="theme-card-grid">
-                <button
-                  v-for="scheme in allColorSchemes"
-                  :key="scheme.key"
-                  class="theme-card"
-                  type="button"
-                  :title="scheme.name"
-                  @click="onColorSchemeSelect(scheme.key)"
-                >
-                  <span class="theme-preview" aria-hidden="true">
-                    <span class="theme-preview-strip">
-                      <span
-                        v-for="(color, colorIndex) in getThemePreviewPalette(scheme)"
-                        :key="`${scheme.key}-preview-${colorIndex}`"
-                        class="theme-preview-swatch"
-                        :style="{ backgroundColor: color }"
-                      />
-                    </span>
-                    <span class="theme-preview-glow" />
-                  </span>
-                  <span class="theme-card-copy">
-                    <span class="theme-card-title">{{ scheme.name }}</span>
-                    <span class="theme-card-description">{{ scheme.description }}</span>
-                  </span>
-                  <span
-                    v-if="scheme.custom"
-                    class="theme-card-action theme-card-edit"
-                    role="button"
-                    tabindex="0"
-                    title="编辑自定义方案"
-                    @click.stop="showCustomColorSchemeComingSoon"
-                    @keydown.enter.stop.prevent="showCustomColorSchemeComingSoon"
-                    @keydown.space.stop.prevent="showCustomColorSchemeComingSoon"
-                  >
-                    编辑
-                  </span>
-                  <span
-                    v-if="scheme.custom"
-                    class="theme-card-action theme-card-delete"
-                    role="button"
-                    tabindex="0"
-                    title="删除自定义方案"
-                    @click.stop="deleteCustomColorScheme(scheme.key)"
-                    @keydown.enter.stop.prevent="deleteCustomColorScheme(scheme.key)"
-                    @keydown.space.stop.prevent="deleteCustomColorScheme(scheme.key)"
-                  >
-                    删除
-                  </span>
+
+            <div v-if="formatPanelTab === 'mark'" class="marker-panel" :class="{ 'is-disabled': !hasSelectedNodes }">
+              <div class="marker-mode-segmented" role="group" aria-label="标记操作模式">
+                <button class="marker-mode-seg-btn" :class="{ 'is-active': !isMarkerDeleteMode }" type="button"
+                  @click="isMarkerDeleteMode = false">
+                  添加标记
+                </button>
+                <button class="marker-mode-seg-btn marker-mode-seg-btn--danger" :class="{ 'is-active': isMarkerDeleteMode }"
+                  type="button" @click="isMarkerDeleteMode = true">
+                  移除模式
                 </button>
               </div>
-              <button class="theme-custom-button" type="button" @click="showCustomColorSchemeComingSoon">
-                自定义配色方案
-              </button>
-            </section>
+
+              <section v-for="group in markerPanelGroups" :key="group.key" class="marker-group">
+                <h3 class="marker-group-title">{{ group.label }}</h3>
+                <div class="marker-grid">
+                  <button v-for="marker in group.items" :key="marker.key" class="marker-tile" type="button"
+                    :title="marker.name" @click="onMarkerTileClick(marker.key)">
+                    <img class="marker-tile-icon" :src="marker.src" :alt="marker.name" />
+                  </button>
+                </div>
+              </section>
+
+              <div class="marker-footer-actions">
+                <button class="marker-clear-button" type="button" @click="clearSelectedNodeMarkers">
+                  <Trash2 :size="13" :stroke-width="2" />
+                  <span>清除所选节点标记</span>
+                </button>
+              </div>
+
+              <section class="marker-group format-free-labels-section">
+                <div class="format-free-labels-header">
+                  <h3 class="marker-group-title">自由标签</h3>
+                  <span class="format-free-labels-hint">与图标标记独立</span>
+                </div>
+                <div v-if="selectedNodesUnionLabels.length" class="format-free-labels-chips">
+                  <span
+                    v-for="label in selectedNodesUnionLabels"
+                    :key="label"
+                    class="format-free-label-chip"
+                    :style="getFreeLabelChipStyle(label)"
+                  >
+                    <span>{{ label }}</span>
+                    <button
+                      type="button"
+                      class="format-free-label-remove"
+                      :aria-label="`从选中节点移除标签 ${label}`"
+                      @click="removeLabelFromSelectedNodes(label)"
+                    >
+                      <X :size="10" :stroke-width="2.2" />
+                    </button>
+                  </span>
+                </div>
+                <div class="format-free-labels-input-row">
+                  <input
+                    v-model="formatPanelLabelDraft"
+                    type="text"
+                    class="format-free-labels-input"
+                    placeholder="输入自由标签，按 Enter 添加…"
+                    :maxlength="MAX_NODE_LABEL_LENGTH"
+                    @keydown.stop
+                    @keydown.enter.prevent="addDraftLabelToSelectedNodes"
+                  />
+                  <kbd class="format-free-labels-kbd">↵</kbd>
+                </div>
+                <div v-if="availableFormatPanelLabelSuggestions.length" class="format-free-labels-suggestions">
+                  <button
+                    v-for="item in availableFormatPanelLabelSuggestions"
+                    :key="item.label"
+                    type="button"
+                    class="format-free-label-suggestion"
+                    :style="getFreeLabelChipStyle(item.label)"
+                    :title="`点击为选中节点添加「${item.label}」`"
+                    @click="addLabelToSelectedNodes(item.label)"
+                  >
+                    + {{ item.label }}
+                  </button>
+                </div>
+              </section>
+            </div>
+
+            <div v-if="formatPanelTab === 'theme'" class="theme-panel" @pointerdown.prevent @mousedown.prevent>
+              <section class="inspector-section inspector-section--theme">
+                <div class="inspector-section-header">
+                  <h3 class="inspector-section-title">画板配色方案</h3>
+                </div>
+                <div class="theme-card-grid">
+                  <button
+                    v-for="scheme in allColorSchemes"
+                    :key="scheme.key"
+                    class="theme-card"
+                    :class="{ 'is-active': activeColorSchemeKey === scheme.key }"
+                    type="button"
+                    :title="scheme.name"
+                    @click="onColorSchemeSelect(scheme.key)"
+                  >
+                    <span
+                      class="theme-mini-canvas"
+                      :style="{ backgroundColor: scheme.canvasBg || '#ffffff' }"
+                      aria-hidden="true"
+                    >
+                      <span class="theme-mini-root" :style="{
+                        backgroundColor: scheme.root.fill,
+                        color: scheme.root.textColor,
+                      }">
+                        主题
+                      </span>
+                      <span class="theme-mini-connector" />
+                      <span class="theme-mini-branches">
+                        <span
+                          v-for="(branchColor, branchIndex) in getThemeMiniBranches(scheme)"
+                          :key="`${scheme.key}-b-${branchIndex}`"
+                          class="theme-mini-branch-row"
+                        >
+                          <span class="theme-mini-pill" :style="{ backgroundColor: branchColor.secondary }" />
+                          <span class="theme-mini-leaf" :style="{ backgroundColor: branchColor.leaf }" />
+                        </span>
+                      </span>
+                    </span>
+                    <span class="theme-card-footer">
+                      <span class="theme-card-copy">
+                        <span class="theme-card-title">{{ scheme.name }}</span>
+                        <span class="theme-card-description">{{ scheme.description }}</span>
+                      </span>
+                      <span v-if="scheme.custom" class="theme-card-actions">
+                        <span
+                          class="theme-card-icon-btn"
+                          role="button"
+                          tabindex="0"
+                          title="编辑自定义方案"
+                          aria-label="编辑自定义方案"
+                          @click.stop="showCustomColorSchemeComingSoon"
+                          @keydown.enter.stop.prevent="showCustomColorSchemeComingSoon"
+                          @keydown.space.stop.prevent="showCustomColorSchemeComingSoon"
+                        >
+                          <Pencil :size="12" :stroke-width="2" />
+                        </span>
+                        <span
+                          class="theme-card-icon-btn is-danger"
+                          role="button"
+                          tabindex="0"
+                          title="删除自定义方案"
+                          aria-label="删除自定义方案"
+                          @click.stop="deleteCustomColorScheme(scheme.key)"
+                          @keydown.enter.stop.prevent="deleteCustomColorScheme(scheme.key)"
+                          @keydown.space.stop.prevent="deleteCustomColorScheme(scheme.key)"
+                        >
+                          <Trash2 :size="12" :stroke-width="2" />
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                </div>
+                <button class="theme-custom-button" type="button" @click="showCustomColorSchemeComingSoon">
+                  <Plus :size="14" :stroke-width="2" />
+                  <span>自定义配色方案</span>
+                </button>
+              </section>
+
+              <section class="inspector-section inspector-section--edge-style">
+                <div class="inspector-section-header">
+                  <h3 class="inspector-section-title">分支连线形态</h3>
+                </div>
+                <div class="edge-style-grid" role="radiogroup" aria-label="分支连线形态">
+                  <button
+                    v-for="opt in edgeStyleOptions"
+                    :key="opt.key"
+                    type="button"
+                    class="edge-style-card"
+                    :class="{ 'is-active': activeEdgeStyle === opt.key }"
+                    :aria-checked="activeEdgeStyle === opt.key"
+                    role="radio"
+                    @click="onEdgeStyleSelect(opt.key)"
+                  >
+                    <svg class="edge-style-preview" viewBox="0 0 64 30" aria-hidden="true">
+                      <template v-if="opt.key === 'polyline'">
+                        <path d="M 8 15 L 26 15 M 26 6 L 26 24 M 26 10 Q 26 6 30 6 L 56 6 M 26 20 Q 26 24 30 24 L 56 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                      </template>
+                      <template v-else-if="opt.key === 'bezier'">
+                        <path d="M 8 15 C 28 15 30 6 56 6 M 8 15 C 28 15 30 24 56 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                      </template>
+                      <template v-else>
+                        <path d="M 8 12 C 26 12 30 5 56 5 L 56 7 C 30 7 26 16 8 16 Z" fill="currentColor" opacity="0.92" />
+                        <path d="M 8 14 C 26 14 30 23 56 23 L 56 25 C 30 25 26 18 8 18 Z" fill="currentColor" opacity="0.6" />
+                      </template>
+                    </svg>
+                    <span class="edge-style-label">{{ opt.label }}</span>
+                  </button>
+                </div>
+              </section>
+            </div>
+
+            <div v-if="(formatPanelTab === 'mark' || formatPanelTab === 'style') && !hasSelectedNodes"
+              class="format-panel-body-mask" aria-hidden="true" />
           </div>
-          <div v-if="formatPanelTab === 'mark' && !hasSelectedNodes" class="format-panel-body-mask"
-            aria-hidden="true" />
-          <div v-if="formatPanelTab === 'style' && !hasSelectedNodes" class="format-panel-body-mask"
-            aria-hidden="true" />
-        </div>
-      </aside>
-    </div>
+        </aside>
+      </div>
+    </transition>
 
     <Teleport to="body">
       <transition name="mind-close-dialog-fade">
@@ -827,16 +1157,45 @@ import tools from '@/utils/tools';
 import {
   cloneNodeImage,
   formatNodeSecrecyLabel,
+  getNodeHref,
   getNodeImage,
+  getNodeLabels,
   getNodeLexicalState,
+  getNodeNote,
   getNodePlainText,
   getNodeRichText,
+  setNodeRichText,
   getNodeSecrecy,
+  hasNodeHref,
+  hasNodeNote,
+  MAX_NODE_LABEL_LENGTH,
+  normalizeNodeLabels,
+  setNodeHref,
+  setNodeLabels,
   setNodeLexicalState,
+  setNodeNote,
   setNodeSecrecy,
   type MindNodeImage,
   type MindNodeSecrecy,
 } from '@/mind/core/nodeContent';
+import {
+  adjustBoundariesForSiblingInsert,
+  getNodeBoundaries,
+  MIND_BOUNDARY_PRESETS,
+  setNodeBoundaries,
+  type MindBoundaryBorderStyle,
+  type MindBoundaryMeta,
+} from '@/mind/core/boundaryMeta';
+import {
+  collectMindBoundaryRects,
+  hitTestMindBoundary,
+} from './nodeBoundaries';
+import {
+  getNodeLabelBandHeight,
+  measureNodeLabelRowWidth,
+  resolveNodeLabelColor,
+} from './nodeLabels';
+import { assertValidMindMarkerKey, getMindMarkerMeta } from '@/mind/markerRegistry.js';
 import type { DragDropState, DragDropTarget } from '@/mind/core/drag/types';
 import { createHistory, type Command, type HistorySnapshot } from '@/mind/core/history';
 import { createMindTransactionCommand } from '@/mind/mcp/transactionCommand';
@@ -845,6 +1204,27 @@ import { animateMindCamera } from '@/mind/mcp/cameraAnimation';
 import { playMindTransactionPatch } from '@/mind/mcp/transactionPlayback';
 import { useMindAgentControl } from '@/mind/mcp/useMindAgentControl';
 import MindAgentControlBar from './components/MindAgentControlBar.vue';
+import MindContextMenu, { type MindContextMenuItem } from '../components/MindContextMenu.vue';
+import MindNoteLinkPopover from './components/MindNoteLinkPopover.vue';
+import MindShortcutsModal from './components/MindShortcutsModal.vue';
+import MindRelationToolbar, {
+  type MindRelationArrowMode,
+  type MindRelationLineStyle,
+} from './components/MindRelationToolbar.vue';
+import MindBoundaryToolbar from './components/MindBoundaryToolbar.vue';
+import MindLabelPopover, { type MindBoardLabelSuggestion } from './components/MindLabelPopover.vue';
+import MindOutlinerView from './components/MindOutlinerView.vue';
+import {
+  hitTestSummaryBracketHandle,
+  resolveSummaryRangeIndexForWorldY,
+  type SummaryHandleKind,
+} from './summaryHandles';
+import { ChevronRight, Home } from '@/components/icons/lucide';
+import {
+  hitTestNodeAccessory,
+  measureNodeAccessories,
+  type NodeAccessoryKind,
+} from './nodeAccessories';
 import { lexicalEditorManager } from '@/mind/core/lexicalEditorManager';
 import {
   cloneLexicalState,
@@ -861,7 +1241,21 @@ import { richTextFromPlain } from '@/mind/core/richText';
 import { compareSelectionTargetInfo, getSelectionTargetInfo, type SelectionTargetInfo } from '@/mind/core/selection/normalizeSelection';
 import { getNodeSummaries, getRegularChildIds, getStructuralChildIds, hasSummaryRange, isSummaryNode, setNodeSummaries, type MindSummaryMeta } from '@/mind/core/summaryMeta';
 import { createSummaryTransition, createMoveSummaryTransition, remapSummariesByChildren } from '../../../../electron/amind/summaryTransition.js';
-import { DEFAULT_ROOT_H_GAP, DEFAULT_ROOT_V_GAP, ensureMindRoots, ensureMultiMindDoc, getActiveMind, setActiveMindId, toPlainDoc } from './actions/useDocUtils';
+import {
+  DEFAULT_ROOT_H_GAP,
+  DEFAULT_ROOT_V_GAP,
+  MAX_MIND_BOARDS,
+  addMindBoardToDoc,
+  deleteMindBoardFromDoc,
+  duplicateMindBoardInDoc,
+  ensureMindRoots,
+  ensureMultiMindDoc,
+  getActiveMind,
+  setActiveMindId,
+  toPlainDoc,
+} from './actions/useDocUtils';
+import { exportMindHighResPng } from './exportPreview';
+import MindMinimap from './components/MindMinimap.vue';
 import { useLayout } from './actions/useLayout';
 import { MAX_CAMERA_SCALE, getAxisConstraint, useCamera } from './actions/useCamera';
 import { useDraw } from './actions/useDraw';
@@ -930,8 +1324,10 @@ import {
   type RichTextMarks,
 } from '@/mind/core/richText';
 import {
+  bumpMindFontLayoutEpoch,
   computeNodeTextGeometry,
   getNodeMinimumWidth,
+  subscribeMindFontLayoutEpoch,
   isRichTextFullyEmpty,
   measureNodeVisualLayout,
   resolveNodeContentWidthConstraint,
@@ -952,6 +1348,7 @@ import {
   isRichTextEqual,
 } from './indexChild/nodeRichTextEditing';
 import {
+  isDarkColorSwatch,
   mapBorderPresetKeyToNodePreset,
   mapBorderWidthKeyToStrokeWidth,
   mapFillPresetKeyToNodePreset,
@@ -976,17 +1373,44 @@ import {
   type StyleTextAlignKey,
   type StyleTextToggleKey,
 } from './indexChild/stylePanelConfig';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Italic,
+  MousePointerClick,
+  Pencil,
+  Plus,
+  Replace,
+  Search,
+  Strikethrough,
+  Tag,
+  Trash2,
+  Underline,
+  X,
+} from '@/components/icons/lucide';
 import { useSaveFlow } from './indexChild/useSaveFlow';
-import { exportMindPreviewPng } from './exportPreview';
+import { buildBranchSubtreeDoc, buildFilteredSearchExportDoc, exportMindPreviewPng } from './exportPreview';
+import { exportMindSvg } from './exportSvg';
 import mindLogo from '@/mind/core/action_icon/mind.svg';
 import type { MindNodeRole } from './nodeStyles';
 import { clearMindNodeStyleCache, createInitialNodeStyleForInsert, getMindNodeDefaultVisualStyle, getMindNodeRole } from './nodeStyles';
 import {
+  getMindCanvasTheme,
   getMindColorScheme,
   getMindColorSchemeStyleForRole,
   getAllMindColorSchemes,
   loadCustomMindColorSchemes,
+  resolveMindDocumentColorSchemeKey,
+  resolveMindEdgeStyle,
   saveCustomMindColorSchemes,
+  setMindEdgeStyle,
+  type MindBranchEdgeStyle,
   type MindColorScheme,
   type MindColorSchemeKey,
   type MindColorSchemeLayerStyle,
@@ -1006,6 +1430,7 @@ type SearchPanelNodeEntry = {
   singleLineText: string;
   normalizedLineTexts: string[];
   markerKeys: string[];
+  labels: string[];
 };
 
 type SearchExportFormat = 'xmind' | 'amind';
@@ -1026,17 +1451,21 @@ const props = defineProps<{
   docId?: string;
   windowKey?: any;
   active?: boolean;
+  initialDirty?: boolean;
   showSearchPanel?: boolean;
   showFormatPanel?: boolean;
+  showMinimap?: boolean;
 }>();
 const isDocumentActive = computed(() => props.active !== false);
 const emit = defineEmits<{
   (event: 'filePathChange', value: string | null): void;
+  (event: 'docReloaded', value: { doc: any; filePath: string | null }): void;
   (event: 'saveStateChange', value: { isDirty: boolean; isSaving: boolean; displayName: string }): void;
-  (event: 'nodeCountChange', value: { totalNodes: number; selectedNodes: number; canCreateSummary: boolean; canCreateRelation: boolean }): void;
+  (event: 'nodeCountChange', value: { totalNodes: number; selectedNodes: number; canCreateSummary: boolean; canCreateRelation: boolean; canCreateBoundary?: boolean }): void;
   (event: 'toggleSearchPanel'): void;
   (event: 'toggleFormatPanel'): void;
   (event: 'scaleChange', value: number): void;
+  (event: 'viewModeChange', value: 'canvas' | 'outliner'): void;
 }>();
 
 const viewportRef = ref<HTMLDivElement | null>(null);
@@ -1055,6 +1484,7 @@ const {
 } = useMindAgentControl(() => typeof props.windowKey === 'string' ? props.windowKey : null);
 const SEARCH_TEXT_QUERY_DEBOUNCE_MS = 300;
 const searchPanelTab = ref<'text' | 'mark'>('text');
+const showReplaceControls = ref(false);
 const searchTextQuery = ref('');
 const searchResolvedTextQuery = ref('');
 const searchReplaceText = ref('');
@@ -1063,6 +1493,19 @@ const searchExportDropdownOpen = ref(false);
 const searchExportDropdownRef = ref<HTMLElement | null>(null);
 const isExportingSearchResults = ref(false);
 const searchMarkerKeys = ref<string[]>([]);
+const searchLabels = ref<string[]>([]);
+const formatPanelLabelDraft = ref('');
+const labelPopover = ref<{
+  visible: boolean;
+  nodeId: string;
+  anchorX: number;
+  anchorY: number;
+}>({
+  visible: false,
+  nodeId: '',
+  anchorX: 0,
+  anchorY: 0,
+});
 const searchResultScrollRef = ref<HTMLDivElement | null>(null);
 const searchResultHorizontalScrollbarRef = ref<HTMLDivElement | null>(null);
 const searchResultVerticalScrollbarRef = ref<HTMLDivElement | null>(null);
@@ -1085,12 +1528,68 @@ const searchResultScrollbarDrag = ref<null | {
   startClient: number;
   startOffset: number;
 }>(null);
-const selectedSearchMarkerSummary = computed(() => {
-  if (!searchMarkerKeys.value.length) return '';
-  if (searchMarkerKeys.value.length === 1) {
-    return getNodeMarkerItem(searchMarkerKeys.value[0])?.name ?? '已选 1 个标记';
+const boardLabelSuggestions = computed<MindBoardLabelSuggestion[]>(() => {
+  contentRevision.value;
+  const nodes = getMindNodes();
+  if (!nodes) return [];
+  const counts = new Map<string, number>();
+  for (const node of Object.values(nodes)) {
+    for (const label of getNodeLabels(node)) {
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
   }
-  return `已选 ${searchMarkerKeys.value.length} 个标记`;
+  return Array.from(counts.entries())
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => (b.count !== a.count ? b.count - a.count : a.label.localeCompare(b.label, 'zh-CN')));
+});
+const selectedNodesUnionLabels = computed<string[]>(() => {
+  contentRevision.value;
+  const nodes = getMindNodes();
+  if (!nodes || !selectedIds.value.size) return [];
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  for (const nodeId of selectedIds.value) {
+    for (const label of getNodeLabels(nodes[nodeId])) {
+      if (!seen.has(label)) {
+        seen.add(label);
+        ordered.push(label);
+      }
+    }
+  }
+  return ordered;
+});
+const availableFormatPanelLabelSuggestions = computed(() => {
+  const currentSet = new Set(selectedNodesUnionLabels.value);
+  return boardLabelSuggestions.value.filter((item) => !currentSet.has(item.label)).slice(0, 12);
+});
+const labelPopoverNodeTitle = computed(() => {
+  contentRevision.value;
+  if (!labelPopover.value.visible || !labelPopover.value.nodeId) return '';
+  const node = getMindNodes()?.[labelPopover.value.nodeId];
+  return node ? getNodePlainText(node).replace(/\s+/g, ' ').trim() : '';
+});
+const labelPopoverCurrentLabels = computed<string[]>(() => {
+  contentRevision.value;
+  if (!labelPopover.value.visible || !labelPopover.value.nodeId) return [];
+  const node = getMindNodes()?.[labelPopover.value.nodeId];
+  return node ? getNodeLabels(node) : [];
+});
+const selectedSearchMarkerSummary = computed(() => {
+  const markerCount = searchMarkerKeys.value.length;
+  const labelCount = searchLabels.value.length;
+  if (!markerCount && !labelCount) return '';
+  const parts: string[] = [];
+  if (markerCount === 1) {
+    parts.push(getNodeMarkerItem(searchMarkerKeys.value[0])?.name ?? '1 个标记');
+  } else if (markerCount > 1) {
+    parts.push(`${markerCount} 个标记`);
+  }
+  if (labelCount === 1) {
+    parts.push(`标签「${searchLabels.value[0]}」`);
+  } else if (labelCount > 1) {
+    parts.push(`${labelCount} 个标签`);
+  }
+  return parts.join(' + ');
 });
 const searchTextResults = computed(() => {
   if (!props.showSearchPanel) return [] as SearchPanelNodeEntry[];
@@ -1099,9 +1598,13 @@ const searchTextResults = computed(() => {
   return searchNodeEntries.value.filter((entry) => entry.normalizedLineTexts.some((lineText) => lineText.includes(query)));
 });
 const searchMarkerResults = computed(() => {
-  if (!props.showSearchPanel || !searchMarkerKeys.value.length) return [] as SearchPanelNodeEntry[];
-  return searchNodeEntries.value.filter((entry) =>
-    searchMarkerKeys.value.every((markerKey) => entry.markerKeys.includes(markerKey))
+  if (!props.showSearchPanel || (!searchMarkerKeys.value.length && !searchLabels.value.length)) {
+    return [] as SearchPanelNodeEntry[];
+  }
+  return searchNodeEntries.value.filter(
+    (entry) =>
+      searchMarkerKeys.value.every((markerKey) => entry.markerKeys.includes(markerKey)) &&
+      searchLabels.value.every((label) => entry.labels.includes(label))
   );
 });
 const currentSearchResults = computed(() =>
@@ -1122,14 +1625,14 @@ const searchTextResultCountLabel = computed(() =>
   searchResolvedTextQuery.value ? `找到 ${searchTextResults.value.length} 个节点` : ''
 );
 const searchMarkerResultCountLabel = computed(() => {
-  if (!searchMarkerKeys.value.length) return '';
+  if (!searchMarkerKeys.value.length && !searchLabels.value.length) return '';
   return `找到 ${searchMarkerResults.value.length} 个节点`;
 });
 const searchTextEmptyState = computed(() =>
   searchResolvedTextQuery.value ? '未找到匹配节点' : ''
 );
 const searchMarkerEmptyState = computed(() =>
-  searchMarkerKeys.value.length ? '当前组合标记下没有节点' : ''
+  searchMarkerKeys.value.length || searchLabels.value.length ? '当前筛选条件下没有节点' : ''
 );
 let searchTextQueryDebounceTimerId: number | null = null;
 let searchResultResizeObserver: ResizeObserver | null = null;
@@ -1137,6 +1640,7 @@ const formatPanelTab = ref<'style' | 'mark' | 'theme'>('style');
 const isMarkerDeleteMode = ref(false);
 const markerPanelGroups = nodeMarkerGroups;
 const hasSelectedNodes = computed(() => selectedIds.value.size > 0);
+const selectedNodeCount = computed(() => selectedIds.value.size);
 const selectedFillPresetKey = ref<(typeof styleFillOptions)[number]['key']>('rough-hachure');
 const selectedFillColor = ref<string>('#ffffff');
 const selectedBorderPresetKey = ref<(typeof styleBorderOptions)[number]['key']>('rough-solid');
@@ -1171,6 +1675,23 @@ const customColorSchemes = ref<MindColorScheme[]>(loadCustomMindColorSchemes());
 const allColorSchemes = computed(() => {
   customColorSchemes.value;
   return getAllMindColorSchemes();
+});
+const edgeStyleOptions: ReadonlyArray<{ key: MindBranchEdgeStyle; label: string }> = [
+  { key: 'polyline', label: '圆角折线' },
+  { key: 'bezier', label: '柔和曲线' },
+  { key: 'tapered', label: '渐细彩虹' },
+];
+const activeColorSchemeKey = computed(() => {
+  contentRevision.value;
+  return resolveMindDocumentColorSchemeKey(props.doc);
+});
+const activeCanvasTheme = computed(() => {
+  contentRevision.value;
+  return getMindCanvasTheme(props.doc);
+});
+const activeEdgeStyle = computed<MindBranchEdgeStyle>(() => {
+  contentRevision.value;
+  return resolveMindEdgeStyle(props.doc);
 });
 const customSchemeDialogOpen = ref(false);
 const customSchemeName = ref('我的配色');
@@ -1338,12 +1859,20 @@ async function registerMindFontEntry(entry: MindFontCatalogEntry) {
 async function applyMindFontCatalog(payload: MindFontCatalogPayload | null | undefined) {
   const entries = Array.isArray(payload?.fonts) ? payload.fonts : [];
   const nextEntries: Record<string, MindFontCatalogEntry> = {};
+  let registeredAny = false;
   for (const entry of entries) {
     if (!entry?.key) continue;
     nextEntries[entry.key] = entry;
+    const prevState = mindFontRegistrationState.value[entry.key];
     await registerMindFontEntry(entry);
+    if (mindFontRegistrationState.value[entry.key] === 'ready' && prevState !== 'ready') {
+      registeredAny = true;
+    }
   }
   mindFontCatalogEntries.value = nextEntries;
+  if (registeredAny) {
+    bumpMindFontLayoutEpoch();
+  }
 }
 
 async function bootstrapMindFonts() {
@@ -1885,6 +2414,7 @@ function buildSearchNodeEntries() {
       singleLineText,
       normalizedLineTexts: plainText.split('\n').map((lineText) => normalizeSearchQuery(lineText)),
       markerKeys: getNodeMarkerKeys(nodes[nodeId]),
+      labels: getNodeLabels(nodes[nodeId]),
     } satisfies SearchPanelNodeEntry;
   });
 }
@@ -2051,6 +2581,50 @@ const editingBaseFontSizePx = computed(() => {
   if (!session || !node) return 14;
   return Math.max(1, getNodeTextStyle(node, { doc: props.doc, nodeId: session.nodeId }).fontSizePx);
 });
+const editingDomMetrics = ref<null | { nodeId: string; width: number; height: number }>(null);
+let removeFontEpochListener: (() => void) | null = null;
+let fontReloadRelayoutRafId: number | null = null;
+
+function scheduleFontReloadRelayout() {
+  if (!isDocumentActive.value || !props.doc) return;
+  if (fontReloadRelayoutRafId != null) return;
+  fontReloadRelayoutRafId = requestAnimationFrame(() => {
+    fontReloadRelayoutRafId = null;
+    editingTextLayoutCache = new Map();
+    if (!isDocumentActive.value || !props.doc) return;
+    void redrawAllInternal('fonts-loaded', { restoreViewport: false, forceFullEdgeRebuild: true });
+    if (editingSession.value) {
+      scheduleEditingPreviewRelayout();
+    }
+  });
+}
+
+function onLexicalDomMetrics(metrics: { nodeId: string; width: number; height: number }) {
+  const session = editingSession.value;
+  if (!session || session.nodeId !== metrics.nodeId) return;
+  const prev = editingDomMetrics.value;
+  const preview = editingPreview.value?.nodeId === metrics.nodeId ? editingPreview.value : null;
+  if (
+    prev &&
+    prev.nodeId === metrics.nodeId &&
+    Math.abs(prev.height - metrics.height) <= 1 &&
+    Math.abs(prev.width - metrics.width) <= 1
+  ) {
+    return;
+  }
+  editingDomMetrics.value = metrics;
+  // Plan A: re-sync when live DOM overflows the predicted box, OR when a previously
+  // DOM-expanded preview can now shrink back down (e.g. after backspacing a newline).
+  const domOverflowed =
+    !!preview && (metrics.height > preview.textLineBoxHeight + 1 || metrics.width > preview.measuredTextW + 1);
+  const domShrunkAfterExpand =
+    !!preview?.wasDomExpanded &&
+    (metrics.height < preview.measuredTextH - 1 || metrics.width < preview.measuredTextW - 1);
+  if (domOverflowed || domShrunkAfterExpand) {
+    scheduleEditingPreviewRelayout();
+  }
+}
+
 const editingPreview = ref<null | {
   nodeId: string;
   measuredTextW: number;
@@ -2060,6 +2634,7 @@ const editingPreview = ref<null | {
   lineCount: number;
   textLineBoxTop: number;
   textLineBoxHeight: number;
+  wasDomExpanded?: boolean;
 }>(null);
 const editingWidthPreview = ref<null | {
   nodeId: string;
@@ -2079,6 +2654,9 @@ const pendingDirectTypeCaptureComposing = ref(false);
 let pendingDirectTypeFlushTimeoutId: number | null = null;
 let pendingDirectTypeFocusRetryRafId: number | null = null;
 const selectedRelationId = ref<string | null>(null);
+const selectedBoundaryId = ref<string | null>(null);
+const hoverBoundaryId = ref<string | null>(null);
+const boundaryFocusTitleToken = ref(0);
 const primarySelectedNodeId = ref<string | null>(null);
 const selectionAnchorNodeId = ref<string | null>(null);
 const selectionAnchorByGroup = ref<Record<string, string>>({});
@@ -2091,7 +2669,7 @@ const historySnapshot = ref<HistorySnapshot>({
 });
 const isSaving = ref(false);
 const saveError = ref<string | null>(null);
-const contentRevision = ref(0);
+const contentRevision = ref(props.initialDirty ? 1 : 0);
 const lastSavedContentRevision = ref(0);
 const editorDebugState = ref({
   lastDeletedNodeId: null as string | null,
@@ -2150,9 +2728,35 @@ function resizeToViewport() {
   canvasPixelH.value = Math.max(1, Math.round(viewportH.value * canvasDpr.value));
 }
 
+const drillDownRootId = ref<string | null>(null);
+const hoveredAccessory = ref<{
+  nodeId: string;
+  kind: NodeAccessoryKind;
+  value: string;
+  screenX: number;
+  screenY: number;
+} | null>(null);
+const accessoryPopover = ref<{
+  visible: boolean;
+  mode: 'note' | 'link';
+  nodeId: string;
+  anchorX: number;
+  anchorY: number;
+}>({
+  visible: false,
+  mode: 'note',
+  nodeId: '',
+  anchorX: 120,
+  anchorY: 120,
+});
+const shortcutsModalVisible = ref(false);
+const localImageInputRef = ref<HTMLInputElement | null>(null);
+const localImagePendingTargetIds = ref<string[]>([]);
+
 const canvasStyle = computed<CSSProperties>(() => ({
   width: `${viewportW.value}px`,
   height: `${viewportH.value}px`,
+  cursor: hoveredAccessory.value ? 'pointer' : undefined,
 }));
 
 // camera（唯一真相）
@@ -2164,17 +2768,24 @@ const {
   getLastLayoutPerfMetrics,
   getLastLayoutTranslationOps,
   getLastLayoutChangedNodeIds,
-} = useLayout(props, canvasRef, (nodeId) => {
-  const preview = editingPreview.value;
-  if (!preview || preview.nodeId !== nodeId) return null;
-  return { w: preview.computedNodeW, h: preview.computedNodeH };
-});
+} = useLayout(
+  props,
+  canvasRef,
+  (nodeId) => {
+    const preview = editingPreview.value;
+    if (!preview || preview.nodeId !== nodeId) return null;
+    const labelBandH = getNodeLabelBandHeight(getNodeById(nodeId));
+    return { w: preview.computedNodeW, h: preview.computedNodeH + labelBandH };
+  },
+  drillDownRootId
+);
 const {
   camera,
   clampScale,
   zoomAtViewportPoint,
   panByPixels,
   setCamera,
+  fitAndCenterCamera,
   centerCamera,
   constrainToBounds,
   fitScaleToViewport,
@@ -2242,7 +2853,14 @@ const history = createHistory((nextSnapshot) => {
 
 // layout + draw
 const { edgeStats, rebuildEdgeCache, queryVisibleParentEdgeGeoms } = useEdges();
-const { relationCacheVersion, rebuildRelationCache, queryVisibleRelationGeoms, hitTestRelation } = useRelations();
+const {
+  relationGeoms,
+  relationCacheVersion,
+  rebuildRelationCache,
+  queryVisibleRelationGeoms,
+  hitTestRelation,
+  hitTestRelationControlHandle,
+} = useRelations();
 const { draw } = useDraw(
   props,
   canvasRef,
@@ -2274,11 +2892,12 @@ const { draw } = useDraw(
   (nodeId, rect) => {
     const preview = editingPreview.value;
     if (preview?.nodeId === nodeId) {
+      const labelBandH = getNodeLabelBandHeight(getNodeById(nodeId));
       return {
         x1: rect.x1,
         y1: rect.y1,
         x2: rect.x1 + preview.computedNodeW,
-        y2: rect.y1 + preview.computedNodeH,
+        y2: rect.y1 + preview.computedNodeH + labelBandH,
       };
     }
     const widthPreview = editingWidthPreview.value;
@@ -2293,7 +2912,11 @@ const { draw } = useDraw(
   historySnapshot,
   internalClipboardState,
   editorDebugState,
-  cameraInteractionPreview
+  cameraInteractionPreview,
+  hoveredAccessory,
+  drillDownRootId,
+  selectedBoundaryId,
+  hoverBoundaryId
 );
 
 // persistence（只存 camera）
@@ -3378,6 +4001,7 @@ function emitNodeCountState() {
     selectedNodes: getVisibleSelectedNodeCount(),
     canCreateSummary: resolveSummaryCreationCandidates().length > 0,
     canCreateRelation: !relationDraft.value.active,
+    canCreateBoundary: !!resolveBoundaryCreationCandidate(),
   });
 }
 
@@ -3449,6 +4073,10 @@ let pendingReuseParentIndex = false;
 let pendingForceFullEdgeRebuild = false;
 let pendingTrustExistingNodeMeasureCache = false;
 let pendingUseLayoutChangedNodeIds = false;
+let pendingForceFullSubtreeHeight = false;
+let pendingForceFullParentIndex = false;
+let pendingForceFullDescendantCounts = false;
+let pendingHasQueuedMutation = false;
 let deferredSelectionUiSyncAfterDrag = false;
 
 function markContentDirty() {
@@ -3640,16 +4268,31 @@ function updateParentIndexForTouchedParents(
   touchedParentIds: Iterable<string>
 ) {
   const nextIndex = new Map(previousIndex);
-  const uniqueParentIds = new Set<string>();
+  const visited = new Set<string>();
+  const queue: string[] = [];
   for (const parentId of touchedParentIds) {
-    if (parentId) uniqueParentIds.add(parentId);
+    if (parentId && !visited.has(parentId)) {
+      visited.add(parentId);
+      queue.push(parentId);
+    }
   }
-  uniqueParentIds.forEach((parentId) => {
+  while (queue.length) {
+    const parentId = queue.pop()!;
     const children = getStructuralChildIds(nodes?.[parentId]);
     children.forEach((childId: string, index: number) => {
-      if (typeof childId === 'string' && childId) nextIndex.set(childId, { parentId, index });
+      if (typeof childId !== 'string' || !childId) return;
+      const wasIndexed = nextIndex.has(childId);
+      nextIndex.set(childId, { parentId, index });
+      // Recursively index restored subtrees (e.g. Undo of Delete/Cut) whose grandchildren were removed from parentIndex.
+      if (!wasIndexed && !visited.has(childId)) {
+        const grandChildren = getStructuralChildIds(nodes?.[childId]);
+        if (grandChildren.length) {
+          visited.add(childId);
+          queue.push(childId);
+        }
+      }
     });
-  });
+  }
   return nextIndex;
 }
 
@@ -3724,8 +4367,13 @@ function setSelectedRelation(
   relationId: string | null,
   options?: { suppressRender?: boolean; suppressFocus?: boolean }
 ) {
-  const changed = selectedRelationId.value !== relationId || allRelationsSelected.value || allImagesSelected.value;
+  const changed =
+    selectedRelationId.value !== relationId ||
+    selectedBoundaryId.value != null ||
+    allRelationsSelected.value ||
+    allImagesSelected.value;
   selectedRelationId.value = relationId;
+  selectedBoundaryId.value = null;
   allRelationsSelected.value = false;
   allImagesSelected.value = false;
   if (relationId) {
@@ -3741,10 +4389,42 @@ function setSelectedRelation(
   if (changed && !options?.suppressRender) requestRender();
 }
 
+function setSelectedBoundary(
+  boundaryId: string | null,
+  options?: { suppressRender?: boolean; suppressFocus?: boolean }
+) {
+  const changed =
+    selectedBoundaryId.value !== boundaryId ||
+    selectedRelationId.value != null ||
+    allRelationsSelected.value ||
+    allImagesSelected.value ||
+    (boundaryId != null && selectedIds.value.size > 0);
+  selectedBoundaryId.value = boundaryId;
+  if (boundaryId) {
+    selectedRelationId.value = null;
+    allRelationsSelected.value = false;
+    allImagesSelected.value = false;
+    const releaseSelectionWatchSuppression = holdSelectionWatchSuppression();
+    selectedIds.value = new Set();
+    primarySelectedNodeId.value = null;
+    selectionAnchorNodeId.value = null;
+    selectionAnchorByGroup.value = {};
+    releaseSelectionWatchSuppression();
+  }
+  if (!options?.suppressFocus) focusViewportWithoutScroll();
+  scheduleNodeCountStateEmit();
+  if (changed && !options?.suppressRender) requestRender();
+}
+
 function setAllRelationsSelected(options?: { suppressRender?: boolean; suppressFocus?: boolean }) {
   const hasRelations = getMindRelations().length > 0;
-  const changed = !allRelationsSelected.value || selectedRelationId.value != null || allImagesSelected.value;
+  const changed =
+    !allRelationsSelected.value ||
+    selectedRelationId.value != null ||
+    selectedBoundaryId.value != null ||
+    allImagesSelected.value;
   selectedRelationId.value = null;
+  selectedBoundaryId.value = null;
   allRelationsSelected.value = hasRelations;
   allImagesSelected.value = false;
   if (hasRelations) {
@@ -3959,9 +4639,11 @@ function setSelection(
   const selectionChanged =
     prevSelection.size !== nextIdsSet.size || nextIds.some((nodeId) => !prevSelection.has(nodeId));
   const primaryChanged = primarySelectedNodeId.value !== nextPrimaryId;
-  const relationSelectionChanged = selectedRelationId.value != null || allRelationsSelected.value;
+  const relationSelectionChanged =
+    selectedRelationId.value != null || selectedBoundaryId.value != null || allRelationsSelected.value;
   const imageSelectionChanged = allImagesSelected.value;
   if (selectedRelationId.value) selectedRelationId.value = null;
+  if (selectedBoundaryId.value) selectedBoundaryId.value = null;
   if (allRelationsSelected.value) allRelationsSelected.value = false;
   if (allImagesSelected.value) allImagesSelected.value = false;
   selectedIds.value = nextIdsSet;
@@ -4530,6 +5212,81 @@ function onSearchMarkerTileClick(markerKey: string) {
   searchMarkerKeys.value = [...searchMarkerKeys.value, markerKey];
 }
 
+function onSearchLabelPillClick(label: string) {
+  if (searchLabels.value.includes(label)) {
+    searchLabels.value = searchLabels.value.filter((item) => item !== label);
+    return;
+  }
+  searchLabels.value = [...searchLabels.value, label];
+}
+
+function getFreeLabelChipStyle(label: string): CSSProperties {
+  const palette = resolveNodeLabelColor(label, false);
+  return {
+    backgroundColor: palette.bg,
+    borderColor: palette.border,
+    color: palette.text,
+  };
+}
+
+function clearSearchTextQuery() {
+  if (searchTextQueryDebounceTimerId != null) {
+    window.clearTimeout(searchTextQueryDebounceTimerId);
+    searchTextQueryDebounceTimerId = null;
+  }
+  searchTextQuery.value = '';
+  searchResolvedTextQuery.value = '';
+  selectedSearchResultNodeId.value = null;
+  nextTick(() => {
+    const input = document.getElementById('mind-search-text-input') as HTMLInputElement | null;
+    input?.focus();
+  });
+}
+
+function clearSearchMarkerKeys() {
+  searchMarkerKeys.value = [];
+  searchLabels.value = [];
+}
+
+function splitSearchHighlightSegments(text: string): Array<{ text: string; match: boolean }> {
+  if (!text) return [];
+  const rawQuery = searchResolvedTextQuery.value.trim();
+  if (!rawQuery) return [{ text, match: false }];
+  const lowerText = text.toLowerCase();
+  const lowerQuery = rawQuery.toLowerCase();
+  const segments: Array<{ text: string; match: boolean }> = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const idx = lowerText.indexOf(lowerQuery, cursor);
+    if (idx === -1) {
+      segments.push({ text: text.slice(cursor), match: false });
+      break;
+    }
+    if (idx > cursor) {
+      segments.push({ text: text.slice(cursor, idx), match: false });
+    }
+    segments.push({ text: text.slice(idx, idx + rawQuery.length), match: true });
+    cursor = idx + rawQuery.length;
+  }
+  return segments;
+}
+
+async function stepSearchTextResult(delta: 1 | -1) {
+  const list = searchTextResults.value;
+  if (!list.length) return;
+  const currentIdx = list.findIndex((item) => item.nodeId === selectedSearchResultNodeId.value);
+  const nextIdx = currentIdx < 0
+    ? (delta > 0 ? 0 : list.length - 1)
+    : (currentIdx + delta + list.length) % list.length;
+  const target = list[nextIdx];
+  if (!target) return;
+  await onSearchTextResultClick(target.nodeId);
+  nextTick(() => {
+    const activeEl = searchResultScrollRef.value?.querySelector('.search-result-item.is-active') as HTMLElement | null;
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  });
+}
+
 function closeSearchExportDropdown() {
   searchExportDropdownOpen.value = false;
 }
@@ -4869,6 +5626,20 @@ function getThemePreviewPalette(scheme: MindColorScheme) {
   return [scheme.root.fill, scheme.secondary.fill, scheme.default.fill];
 }
 
+function getThemeMiniBranches(scheme: MindColorScheme) {
+  if (scheme.branches?.length) {
+    return scheme.branches.slice(0, 4).map((branch) => ({
+      secondary: branch.secondary.fill,
+      leaf: branch.default.fill,
+    }));
+  }
+  return [
+    { secondary: scheme.secondary.fill, leaf: scheme.default.fill },
+    { secondary: scheme.secondary.fill, leaf: scheme.default.fill },
+    { secondary: scheme.secondary.fill, leaf: scheme.default.fill },
+  ];
+}
+
 function getRoleFallbackFontSize(role: CustomThemeRoleKey) {
   if (role === 'root') return 36;
   if (role === 'secondary') return 18;
@@ -5088,6 +5859,7 @@ function createColorSchemeCommand(key: MindColorSchemeKey): Command | null {
   if (!props.doc || !nodeIds.length) return null;
 
   const scheme = getMindColorScheme(key);
+  const previousSchemeKey = resolveMindDocumentColorSchemeKey(props.doc);
   const branchIndexByNodeId = buildColorSchemeBranchIndexMap();
   const selection = snapshotSelection();
   const nodeCommand = createBatchNodePresentationCommand(nodeIds, {
@@ -5108,19 +5880,31 @@ function createColorSchemeCommand(key: MindColorSchemeKey): Command | null {
 
   if (!nodeCommand) return null;
 
+  const setDocSchemeKey = (nextKey: MindColorSchemeKey) => {
+    if (!props.doc) return;
+    if (!props.doc.manifest || typeof props.doc.manifest !== 'object') {
+      props.doc.manifest = {};
+    }
+    props.doc.manifest.colorSchemeKey = nextKey;
+    clearMindNodeStyleCache();
+  };
+
   return {
     name: 'ApplyMindColorSchemeCommand',
     do: () => {
+      setDocSchemeKey(scheme.key);
       nodeCommand.do();
       setSelection(selection.ids, selection.primaryId);
       scheduleStylePanelSync();
     },
     undo: () => {
+      setDocSchemeKey(previousSchemeKey);
       nodeCommand.undo();
       setSelection(selection.ids, selection.primaryId);
       scheduleStylePanelSync();
     },
     redo: () => {
+      setDocSchemeKey(scheme.key);
       nodeCommand.redo();
       setSelection(selection.ids, selection.primaryId);
       scheduleStylePanelSync();
@@ -5130,6 +5914,28 @@ function createColorSchemeCommand(key: MindColorSchemeKey): Command | null {
 
 function onColorSchemeSelect(key: MindColorSchemeKey) {
   executeCommand(createColorSchemeCommand(key));
+  focusViewportElementWithoutScroll();
+}
+
+function createEdgeStyleCommand(nextStyle: MindBranchEdgeStyle): Command | null {
+  if (!props.doc) return null;
+  const previousStyle = resolveMindEdgeStyle(props.doc);
+  if (previousStyle === nextStyle) return null;
+  const applyStyle = (style: MindBranchEdgeStyle, reason: string) => {
+    setMindEdgeStyle(props.doc, style);
+    void applyDocumentMutation(reason, { forceFullEdgeRebuild: true });
+  };
+  return {
+    name: 'ChangeEdgeStyleCommand',
+    do: () => applyStyle(nextStyle, 'history:edge-style'),
+    undo: () => applyStyle(previousStyle, 'history:undo-edge-style'),
+    redo: () => applyStyle(nextStyle, 'history:redo-edge-style'),
+  };
+}
+
+function onEdgeStyleSelect(style: MindBranchEdgeStyle) {
+  const command = createEdgeStyleCommand(style);
+  if (command) executeCommand(command);
   focusViewportElementWithoutScroll();
 }
 
@@ -5241,6 +6047,13 @@ function getSliderColorModel(color: string | null | undefined) {
 
 function normalizePickerColorValue(value: AcceptableValue | undefined) {
   return typeof value === 'string' ? value : null;
+}
+
+function isSameSwatchColor(a: string | null | undefined, b: string | null | undefined) {
+  const norm = (v: string | null | undefined) => (v ?? '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!norm(a) || !norm(b)) return false;
+  if (isTransparentColorValue(a) && isTransparentColorValue(b)) return true;
+  return norm(a) === norm(b);
 }
 
 function getColorSwatchStyle(color: string | null | undefined): CSSProperties {
@@ -5905,7 +6718,1303 @@ async function copyNodeImageToSystemClipboard(nodeId: string) {
 async function copySelectedImageToClipboard() {
   const nodeId = getSelectedImageNodeId();
   if (!nodeId) return false;
-  return copyNodeImageToSystemClipboard(nodeId);
+  const ok = await copyNodeImageToSystemClipboard(nodeId);
+  if (ok) window.$toast?.({ title: '已复制图片到剪贴板', type: 'success' });
+  return ok;
+}
+
+async function saveSelectedImageAs(targetNodeId?: string | null) {
+  const nodeId = targetNodeId ?? getSelectedImageNodeId();
+  if (!nodeId) return false;
+  const node = getNodeById(nodeId);
+  const image = getNodeImage(node);
+  if (!image?.src) return false;
+  try {
+    let bytes: Uint8Array;
+    if (image.src.startsWith('data:')) {
+      const commaIdx = image.src.indexOf(',');
+      if (commaIdx < 0) return false;
+      const header = image.src.slice(0, commaIdx);
+      const encoded = image.src.slice(commaIdx + 1);
+      const binary = header.includes(';base64') ? atob(encoded) : decodeURIComponent(encoded);
+      bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    } else {
+      const resp = await fetch(image.src);
+      bytes = new Uint8Array(await resp.arrayBuffer());
+    }
+    const baseTitle = (getNodePlainText(node) || 'mind-image').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
+    const ext = image.mime?.includes('jpeg') || image.mime?.includes('jpg')
+      ? 'jpg'
+      : image.mime?.includes('webp')
+        ? 'webp'
+        : image.mime?.includes('gif')
+          ? 'gif'
+          : 'png';
+    if (typeof window.electronAPI?.amind?.exportPngDialog === 'function') {
+      const result = await window.electronAPI.amind.exportPngDialog({
+        defaultPath: `${baseTitle}.${ext}`,
+        bytes,
+      });
+      if (result?.filePath) {
+        window.$toast?.({ title: '图片已另存为本地文件', type: 'success' });
+        return true;
+      }
+      return false;
+    }
+    const blob = new Blob([Uint8Array.from(bytes)], { type: image.mime || 'image/png' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${baseTitle}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch (error) {
+    console.error('[mind-save-image]', error);
+    window.$toast?.({ title: '另存图片失败', type: 'error' });
+    return false;
+  }
+}
+
+function resetSelectedImageSize(targetNodeId?: string | null) {
+  const nodeId = targetNodeId ?? getSelectedImageNodeId();
+  if (!nodeId) return false;
+  const node = getNodeById(nodeId);
+  const image = getNodeImage(node);
+  if (!node || !image) return false;
+  const naturalW = Math.max(1, image.naturalWidth || image.width);
+  const naturalH = Math.max(1, image.naturalHeight || image.height);
+  const maxDim = Math.max(naturalW, naturalH);
+  const scale = maxDim > 480 ? 480 / maxDim : 1;
+  const clamped = clampImageSize({
+    w: Math.max(1, Math.round(naturalW * scale)),
+    h: Math.max(1, Math.round(naturalH * scale)),
+  });
+  if (Math.round(image.width) === Math.round(clamped.w) && Math.round(image.height) === Math.round(clamped.h)) {
+    return true;
+  }
+  const afterImage: NonNullable<MindNodeImage> = {
+    ...cloneNodeImage(image)!,
+    width: clamped.w,
+    height: clamped.h,
+  };
+  executeCommand(
+    createSetNodeImageCommand(
+      {
+        getNodes: getMindNodes,
+        setSelection,
+        applyMutation: applyDocumentMutation,
+      },
+      {
+        nodeId,
+        beforeImage: cloneNodeImage(image),
+        afterImage,
+        previousSelection: snapshotSelection(),
+        nextSelection: { ids: [nodeId], primaryId: nodeId },
+      }
+    )
+  );
+  clearImageInteraction('reset-image-size');
+  return true;
+}
+
+function triggerLocalImagePicker(targetNodeIds: string[]) {
+  if (!targetNodeIds.length) return;
+  localImagePendingTargetIds.value = [...targetNodeIds];
+  if (localImageInputRef.value) {
+    localImageInputRef.value.value = '';
+    localImageInputRef.value.click();
+  }
+}
+
+async function onLocalImageFileChange(event: Event) {
+  const input = event.target as HTMLInputElement | null;
+  const file = input?.files?.[0] ?? null;
+  const targets = localImagePendingTargetIds.value.filter(Boolean);
+  localImagePendingTargetIds.value = [];
+  if (input) input.value = '';
+  if (!file || !targets.length) return;
+  try {
+    if (editingSession.value && targets.includes(editingSession.value.nodeId)) {
+      stopEditingSession();
+    }
+    const afterImage = await createPastedNodeImage(file);
+    executeCommand(
+      createCommandSequence(
+        'InsertLocalImageCommand',
+        targets.map((targetNodeId) => {
+          const node = getNodeById(targetNodeId);
+          if (!node) return null;
+          return createSetNodeImageCommand(
+            {
+              getNodes: getMindNodes,
+              setSelection,
+              applyMutation: applyDocumentMutation,
+            },
+            {
+              nodeId: targetNodeId,
+              beforeImage: cloneNodeImage(getNodeImage(node)),
+              afterImage: cloneNodeImage(afterImage),
+              previousSelection: snapshotSelection(),
+              nextSelection: { ids: [targetNodeId], primaryId: targetNodeId },
+            }
+          );
+        })
+      )
+    );
+  } catch (error) {
+    console.error('[mind-insert-local-image]', error);
+    window.$toast?.({ title: '插入本地图片失败', type: 'error' });
+  }
+}
+
+const accessoryPopoverNodeTitle = computed(() => {
+  const node = getNodeById(accessoryPopover.value.nodeId);
+  return node ? getNodePlainText(node) || '未命名主题' : '';
+});
+
+const accessoryPopoverInitialValue = computed(() => {
+  const node = getNodeById(accessoryPopover.value.nodeId);
+  if (!node) return '';
+  return accessoryPopover.value.mode === 'note' ? getNodeNote(node) : getNodeHref(node);
+});
+
+const hoveredAccessoryTooltipStyle = computed<CSSProperties>(() => {
+  const info = hoveredAccessory.value;
+  if (!info) return { display: 'none' };
+  const left = Math.max(12, Math.min(info.screenX + 12, Math.max(12, viewportW.value - 290)));
+  const top = Math.max(12, Math.min(info.screenY + 14, Math.max(12, viewportH.value - 130)));
+  return {
+    left: `${left}px`,
+    top: `${top}px`,
+  };
+});
+
+function openNodeExternalLink(url: string) {
+  const safeUrl = url?.trim();
+  if (!safeUrl || !/^(https?:\/\/|mailto:)/i.test(safeUrl)) return;
+  if (typeof window.electronAPI?.openExternal === 'function') {
+    window.electronAPI.openExternal(safeUrl);
+    return;
+  }
+  window.open(safeUrl, '_blank', 'noopener,noreferrer');
+}
+
+function openAccessoryPopoverForNode(nodeId: string, mode: 'note' | 'link', anchor?: { x: number; y: number }) {
+  const node = getNodeById(nodeId);
+  if (!node) return;
+  if (editingSession.value) commitEditingSession();
+  let anchorX = anchor?.x ?? 200;
+  let anchorY = anchor?.y ?? 160;
+  if (!anchor) {
+    const worldRect = worldBoxes.value.get(nodeId);
+    const canvasRect = canvasRef.value?.getBoundingClientRect();
+    if (worldRect && canvasRect) {
+      const bottomRight = worldToScreen(camera.value, worldRect.x2, worldRect.y2);
+      anchorX = canvasRect.left + bottomRight.x - 120;
+      anchorY = canvasRect.top + bottomRight.y + 8;
+    }
+  }
+  hoveredAccessory.value = null;
+  accessoryPopover.value = {
+    visible: true,
+    mode,
+    nodeId,
+    anchorX,
+    anchorY,
+  };
+}
+
+function closeAccessoryPopover() {
+  accessoryPopover.value = {
+    ...accessoryPopover.value,
+    visible: false,
+  };
+  focusViewportWithoutScroll();
+}
+
+function createUpdateNodeNoteCommand(nodeId: string, nextNote: string): Command | null {
+  const node = getNodeById(nodeId);
+  if (!node) return null;
+  const beforeNote = getNodeNote(node);
+  const afterNote = nextNote.trim() ? nextNote : '';
+  if (beforeNote === afterNote) return null;
+  const applyValue = (value: string, reason: string) => {
+    const target = getNodeById(nodeId);
+    if (!target) return;
+    setNodeNote(target, value);
+    void applyDocumentMutation(reason, {
+      ensureVisibleNodeId: nodeId,
+      invalidateSubtreeHeightNodeIds: collectAncestorNodeIds(nodeId),
+      forceFullEdgeRebuild: true,
+    });
+  };
+  return {
+    name: 'UpdateNodeNoteCommand',
+    do: () => applyValue(afterNote, 'history:update-node-note'),
+    undo: () => applyValue(beforeNote, 'history:undo-update-node-note'),
+    redo: () => applyValue(afterNote, 'history:redo-update-node-note'),
+  };
+}
+
+function createUpdateNodeHrefCommand(nodeId: string, nextHref: string): Command | null {
+  const node = getNodeById(nodeId);
+  if (!node) return null;
+  const beforeHref = getNodeHref(node);
+  const afterHref = nextHref.trim();
+  if (beforeHref === afterHref) return null;
+  const applyValue = (value: string, reason: string) => {
+    const target = getNodeById(nodeId);
+    if (!target) return;
+    setNodeHref(target, value);
+    void applyDocumentMutation(reason, {
+      ensureVisibleNodeId: nodeId,
+      invalidateSubtreeHeightNodeIds: collectAncestorNodeIds(nodeId),
+      forceFullEdgeRebuild: true,
+    });
+  };
+  return {
+    name: 'UpdateNodeHrefCommand',
+    do: () => applyValue(afterHref, 'history:update-node-href'),
+    undo: () => applyValue(beforeHref, 'history:undo-update-node-href'),
+    redo: () => applyValue(afterHref, 'history:redo-update-node-href'),
+  };
+}
+
+function onAccessoryPopoverSave(value: string) {
+  const { nodeId, mode } = accessoryPopover.value;
+  closeAccessoryPopover();
+  const command =
+    mode === 'note'
+      ? createUpdateNodeNoteCommand(nodeId, value)
+      : createUpdateNodeHrefCommand(nodeId, value);
+  if (command) executeCommand(command);
+}
+
+function onAccessoryPopoverClear() {
+  const { nodeId, mode } = accessoryPopover.value;
+  closeAccessoryPopover();
+  const command =
+    mode === 'note'
+      ? createUpdateNodeNoteCommand(nodeId, '')
+      : createUpdateNodeHrefCommand(nodeId, '');
+  if (command) executeCommand(command);
+}
+
+const drillBreadcrumbItems = computed(() => {
+  const targetId = drillDownRootId.value;
+  if (!targetId) return [] as Array<{ nodeId: string; title: string }>;
+  const nodes = getMindNodes();
+  if (!nodes?.[targetId]) return [];
+  const chain: Array<{ nodeId: string; title: string }> = [];
+  const visited = new Set<string>();
+  let currentId: string | null = targetId;
+  while (currentId && !visited.has(currentId)) {
+    visited.add(currentId);
+    const node = nodes[currentId];
+    if (!node) break;
+    chain.unshift({
+      nodeId: currentId,
+      title: getNodePlainText(node) || '未命名主题',
+    });
+    const parentInfo = parentIndexByNodeId.value.get(currentId);
+    currentId = parentInfo?.parentId ?? null;
+  }
+  return chain;
+});
+
+function enterDrillDown(nodeId: string) {
+  const nodes = getMindNodes();
+  if (!nodeId || !nodes?.[nodeId]) return;
+  if (editingSession.value) commitEditingSession();
+  const activeMind = getActiveMind(props.doc);
+  const mainRootId = activeMind?.roots?.[0]?.rootId ?? null;
+  if (nodeId === mainRootId && (activeMind?.roots?.length ?? 0) <= 1) {
+    exitDrillDown();
+    return;
+  }
+  if (drillDownRootId.value === nodeId) return;
+  drillDownRootId.value = nodeId;
+  setSingleSelected(nodeId, { suppressRender: true });
+  void redrawAllInternal('drill-down-enter', { restoreViewport: false, forceFullEdgeRebuild: true }).then(() => {
+    centerNodeInViewport(nodeId);
+  });
+}
+
+function exitDrillDown() {
+  const previousDrillId = drillDownRootId.value;
+  if (!previousDrillId) return;
+  if (editingSession.value) commitEditingSession();
+  drillDownRootId.value = null;
+  void redrawAllInternal('drill-down-exit', { restoreViewport: false, forceFullEdgeRebuild: true }).then(() => {
+    if (previousDrillId && getNodeById(previousDrillId)) {
+      setSingleSelected(previousDrillId, { suppressRender: true });
+      centerNodeInViewport(previousDrillId);
+    }
+  });
+}
+
+function toggleDrillDownOnSelection() {
+  const primaryId = getPrimarySelectedId();
+  if (drillDownRootId.value && (!primaryId || primaryId === drillDownRootId.value)) {
+    exitDrillDown();
+    return;
+  }
+  if (primaryId) {
+    enterDrillDown(primaryId);
+  }
+}
+
+function toggleShortcutsModal() {
+  shortcutsModalVisible.value = !shortcutsModalVisible.value;
+}
+
+const viewMode = ref<'canvas' | 'outliner'>('canvas');
+const outlinerFocusToken = ref<{ nodeId: string; seq: number } | null>(null);
+let outlinerFocusSeq = 0;
+
+function requestOutlinerFocus(nodeId: string | null) {
+  if (!nodeId) return;
+  outlinerFocusSeq += 1;
+  outlinerFocusToken.value = { nodeId, seq: outlinerFocusSeq };
+}
+
+function setViewMode(mode: 'canvas' | 'outliner') {
+  if (viewMode.value === mode) return;
+  if (editingSession.value) commitEditingSession();
+  viewMode.value = mode;
+  emit('viewModeChange', mode);
+  if (mode === 'outliner') {
+    const targetId = getPrimarySelectedId() ?? getActiveMind(props.doc)?.roots?.[0]?.rootId ?? null;
+    requestOutlinerFocus(targetId);
+  } else {
+    void nextTick(() => {
+      void redrawAllInternal('outliner-switch-to-canvas', { restoreViewport: false, forceFullEdgeRebuild: true });
+      focusViewportWithoutScroll();
+    });
+  }
+}
+
+function toggleViewMode() {
+  setViewMode(viewMode.value === 'canvas' ? 'outliner' : 'canvas');
+}
+
+function onOutlinerSelectNode(nodeId: string) {
+  setSingleSelected(nodeId, { suppressRender: true, suppressFocus: true });
+}
+
+function onOutlinerCommitText(payload: { nodeId: string; text: string }) {
+  const node = getNodeById(payload.nodeId);
+  if (!node) return;
+  const beforeRichText = cloneRichText(getNodeRichText(node));
+  const beforePlain = getNodePlainText(node);
+  if (payload.text === beforePlain) return;
+  const afterRichText = cloneRichText(richTextFromPlain(payload.text));
+  const apply = (nextRichText: RichTextDocument, reason: string) => {
+    const current = getNodeById(payload.nodeId);
+    if (!current) return;
+    setNodeRichText(current, nextRichText);
+    void applyDocumentMutation(reason, {
+      invalidateSubtreeHeightNodeIds: [payload.nodeId, ...collectAncestorNodeIds(payload.nodeId)],
+    });
+  };
+  executeCommand({
+    name: 'OutlinerEditTextCommand',
+    do: () => apply(afterRichText, 'history:outliner-edit'),
+    undo: () => apply(beforeRichText, 'history:undo-outliner-edit'),
+    redo: () => apply(afterRichText, 'history:redo-outliner-edit'),
+  });
+}
+
+function onOutlinerAddSiblingAfter(nodeId: string) {
+  const cmd = createAddSiblingCommand(nodeId);
+  if (!cmd) return;
+  executeCommand(cmd);
+  requestOutlinerFocus(getPrimarySelectedId());
+}
+
+function onOutlinerAddChild(nodeId: string) {
+  const cmd = createAddChildCommand(nodeId);
+  if (!cmd) return;
+  executeCommand(cmd);
+  requestOutlinerFocus(getPrimarySelectedId());
+}
+
+function onOutlinerDeleteNode(payload: { nodeId: string; fallbackFocusId: string | null }) {
+  const cmd = createDeleteCommand(payload.nodeId);
+  if (!cmd) return;
+  executeCommand(cmd);
+  requestOutlinerFocus(payload.fallbackFocusId ?? getPrimarySelectedId());
+}
+
+function isDescendantOfNode(ancestorId: string, candidateId: string): boolean {
+  const nodes = getMindNodes();
+  if (!nodes) return false;
+  const stack = [ancestorId];
+  const visited = new Set<string>();
+  while (stack.length) {
+    const cur = stack.pop()!;
+    if (cur === candidateId) return true;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    const ch = nodes[cur]?.children;
+    if (Array.isArray(ch)) stack.push(...ch);
+  }
+  return false;
+}
+
+function createOutlinerReparentCommand(
+  sourceNodeId: string,
+  targetParentId: string,
+  insertIndex: number
+): Command | null {
+  const nodes = getMindNodes();
+  if (!nodes || !nodes[sourceNodeId] || !nodes[targetParentId]) return null;
+  if (sourceNodeId === targetParentId || isDescendantOfNode(sourceNodeId, targetParentId)) return null;
+  const oldInfo = findParentAndIndex(sourceNodeId);
+  if (!oldInfo) return null;
+  const oldParentId = oldInfo.parentId;
+  const oldParentNode = nodes[oldParentId];
+  const newParentNode = nodes[targetParentId];
+  if (!oldParentNode || !newParentNode) return null;
+  const beforeOldChildren = Array.isArray(oldParentNode.children) ? [...oldParentNode.children] : [];
+  const beforeNewChildren = Array.isArray(newParentNode.children) ? [...newParentNode.children] : [];
+  const beforeNewCollapsed = !!newParentNode.collapsed;
+
+  const afterOldChildren = beforeOldChildren.filter((id) => id !== sourceNodeId);
+  const afterNewChildren =
+    oldParentId === targetParentId
+      ? (() => {
+          const list = [...afterOldChildren];
+          const clamped = Math.max(0, Math.min(insertIndex, list.length));
+          list.splice(clamped, 0, sourceNodeId);
+          return list;
+        })()
+      : (() => {
+          const list = [...beforeNewChildren];
+          const clamped = Math.max(0, Math.min(insertIndex, list.length));
+          list.splice(clamped, 0, sourceNodeId);
+          return list;
+        })();
+
+  if (
+    oldParentId === targetParentId &&
+    beforeOldChildren.length === afterNewChildren.length &&
+    beforeOldChildren.every((id, idx) => id === afterNewChildren[idx])
+  ) {
+    return null;
+  }
+
+  const apply = (isUndo: boolean, reason: string) => {
+    const currentNodes = getMindNodes();
+    if (!currentNodes) return;
+    const oldP = currentNodes[oldParentId];
+    const newP = currentNodes[targetParentId];
+    if (!oldP || !newP) return;
+    if (isUndo) {
+      oldP.children = [...beforeOldChildren];
+      if (oldParentId !== targetParentId) {
+        newP.children = [...beforeNewChildren];
+        newP.collapsed = beforeNewCollapsed;
+      }
+    } else {
+      if (oldParentId === targetParentId) {
+        oldP.children = [...afterNewChildren];
+      } else {
+        oldP.children = [...afterOldChildren];
+        newP.children = [...afterNewChildren];
+        newP.collapsed = false;
+      }
+    }
+    setSingleSelected(sourceNodeId, { suppressRender: true, suppressFocus: true });
+    void applyDocumentMutation(reason, { forceFullEdgeRebuild: true });
+    requestOutlinerFocus(sourceNodeId);
+  };
+
+  return {
+    name: 'OutlinerReparentNodeCommand',
+    do: () => apply(false, 'history:outliner-reparent'),
+    undo: () => apply(true, 'history:undo-outliner-reparent'),
+    redo: () => apply(false, 'history:redo-outliner-reparent'),
+  };
+}
+
+function onOutlinerIndentNode(nodeId: string) {
+  const nodes = getMindNodes();
+  const info = findParentAndIndex(nodeId);
+  if (!nodes || !info || info.index <= 0) return;
+  const parentChildren = Array.isArray(nodes[info.parentId]?.children) ? nodes[info.parentId].children : [];
+  const prevSiblingId = parentChildren[info.index - 1];
+  if (!prevSiblingId || !nodes[prevSiblingId]) return;
+  const targetLen = Array.isArray(nodes[prevSiblingId].children) ? nodes[prevSiblingId].children.length : 0;
+  const cmd = createOutlinerReparentCommand(nodeId, prevSiblingId, targetLen);
+  if (cmd) executeCommand(cmd);
+}
+
+function onOutlinerOutdentNode(nodeId: string) {
+  const info = findParentAndIndex(nodeId);
+  if (!info) return;
+  const grandParentInfo = findParentAndIndex(info.parentId);
+  if (!grandParentInfo) return;
+  const cmd = createOutlinerReparentCommand(nodeId, grandParentInfo.parentId, grandParentInfo.index + 1);
+  if (cmd) executeCommand(cmd);
+}
+
+function onOutlinerReorderNode(payload: { nodeId: string; direction: -1 | 1 }) {
+  setSingleSelected(payload.nodeId, { suppressRender: true, suppressFocus: true });
+  reorderSelectedSiblings(payload.direction);
+  requestOutlinerFocus(payload.nodeId);
+}
+
+function onOutlinerMoveNode(payload: {
+  sourceNodeId: string;
+  targetNodeId: string;
+  position: 'before' | 'inside' | 'after';
+}) {
+  const nodes = getMindNodes();
+  if (!nodes) return;
+  if (payload.position === 'inside') {
+    const targetLen = Array.isArray(nodes[payload.targetNodeId]?.children)
+      ? nodes[payload.targetNodeId].children.length
+      : 0;
+    const cmd = createOutlinerReparentCommand(payload.sourceNodeId, payload.targetNodeId, targetLen);
+    if (cmd) executeCommand(cmd);
+    return;
+  }
+  const targetInfo = findParentAndIndex(payload.targetNodeId);
+  if (!targetInfo) return;
+  const sourceInfo = findParentAndIndex(payload.sourceNodeId);
+  let insertIndex = payload.position === 'before' ? targetInfo.index : targetInfo.index + 1;
+  if (sourceInfo && sourceInfo.parentId === targetInfo.parentId && sourceInfo.index < insertIndex) {
+    insertIndex -= 1;
+  }
+  const cmd = createOutlinerReparentCommand(payload.sourceNodeId, targetInfo.parentId, insertIndex);
+  if (cmd) executeCommand(cmd);
+}
+
+function onOutlinerToggleCollapse(nodeId: string) {
+  void toggleNodeCollapsed(nodeId);
+}
+
+function onOutlinerEditNote(payload: { nodeId: string; x: number; y: number }) {
+  openAccessoryPopoverForNode(payload.nodeId, 'note', { x: payload.x, y: payload.y });
+}
+
+function onOutlinerEditLink(payload: { nodeId: string; x: number; y: number }) {
+  openAccessoryPopoverForNode(payload.nodeId, 'link', { x: payload.x, y: payload.y });
+}
+
+function onOutlinerFocusInCanvas(nodeId: string) {
+  setViewMode('canvas');
+  void nextTick(() => {
+    setSingleSelected(nodeId);
+    centerNodeInViewport(nodeId);
+  });
+}
+
+const relationFocusLabelToken = ref(0);
+const relationHandleDrag = ref<{
+  relationId: string;
+  handle: 'cp1' | 'cp2';
+  pointerId: number;
+  beforeCp1: { dx: number; dy: number } | null;
+  beforeCp2: { dx: number; dy: number } | null;
+  startPoint: { x: number; y: number };
+  endPoint: { x: number; y: number };
+} | null>(null);
+
+const summaryHandleDrag = ref<{
+  parentId: string;
+  summaryId: string;
+  summaryNodeId: string;
+  handle: SummaryHandleKind;
+  pointerId: number;
+  beforeStart: number;
+  beforeEnd: number;
+  currentStart: number;
+  currentEnd: number;
+} | null>(null);
+
+const selectedRelationToolbarState = computed(() => {
+  relationCacheVersion.value;
+  camera.value;
+  const relId = selectedRelationId.value;
+  if (!relId || allRelationsSelected.value || editingSession.value || relationHandleDrag.value) {
+    return {
+      visible: false,
+      anchorX: 0,
+      anchorY: 0,
+      label: '',
+      lineStyle: 'dashed' as MindRelationLineStyle,
+      arrowMode: 'end' as MindRelationArrowMode,
+      color: '#4f46e5',
+      hasCustomCurve: false,
+    };
+  }
+  const geom = relationGeoms.value.get(relId);
+  if (!geom) {
+    return {
+      visible: false,
+      anchorX: 0,
+      anchorY: 0,
+      label: '',
+      lineStyle: 'dashed' as MindRelationLineStyle,
+      arrowMode: 'end' as MindRelationArrowMode,
+      color: '#4f46e5',
+      hasCustomCurve: false,
+    };
+  }
+  const screen = worldToScreen(camera.value, geom.midPoint.x, geom.midPoint.y);
+  return {
+    visible: true,
+    anchorX: screen.x,
+    anchorY: screen.y,
+    label: geom.label,
+    lineStyle: geom.lineStyle,
+    arrowMode: geom.arrowMode,
+    color: geom.color,
+    hasCustomCurve: geom.hasCustomCurve,
+  };
+});
+
+type RelationPropPatch = {
+  label?: string;
+  lineStyle?: MindRelationLineStyle;
+  arrowMode?: MindRelationArrowMode;
+  color?: string;
+  cp1Offset?: { dx: number; dy: number } | null;
+  cp2Offset?: { dx: number; dy: number } | null;
+};
+
+function snapshotRelationEditableProps(rel: any): RelationPropPatch {
+  return {
+    label: typeof rel?.label === 'string' ? rel.label : '',
+    lineStyle: rel?.lineStyle === 'solid' || rel?.lineStyle === 'dotted' ? rel.lineStyle : 'dashed',
+    arrowMode: rel?.arrowMode === 'both' || rel?.arrowMode === 'none' ? rel.arrowMode : 'end',
+    color: typeof rel?.color === 'string' && rel.color.trim() ? rel.color.trim() : '#4f46e5',
+    cp1Offset:
+      rel?.cp1Offset && Number.isFinite(rel.cp1Offset.dx) && Number.isFinite(rel.cp1Offset.dy)
+        ? { dx: rel.cp1Offset.dx, dy: rel.cp1Offset.dy }
+        : null,
+    cp2Offset:
+      rel?.cp2Offset && Number.isFinite(rel.cp2Offset.dx) && Number.isFinite(rel.cp2Offset.dy)
+        ? { dx: rel.cp2Offset.dx, dy: rel.cp2Offset.dy }
+        : null,
+  };
+}
+
+function applyRelationEditableProps(rel: any, patch: RelationPropPatch) {
+  if (!rel) return;
+  if ('label' in patch) {
+    const val = (patch.label ?? '').trim();
+    if (val) rel.label = val;
+    else delete rel.label;
+  }
+  if ('lineStyle' in patch && patch.lineStyle) {
+    rel.lineStyle = patch.lineStyle;
+  }
+  if ('arrowMode' in patch && patch.arrowMode) {
+    rel.arrowMode = patch.arrowMode;
+  }
+  if ('color' in patch && patch.color) {
+    rel.color = patch.color;
+  }
+  if ('cp1Offset' in patch) {
+    if (patch.cp1Offset) rel.cp1Offset = { dx: patch.cp1Offset.dx, dy: patch.cp1Offset.dy };
+    else delete rel.cp1Offset;
+  }
+  if ('cp2Offset' in patch) {
+    if (patch.cp2Offset) rel.cp2Offset = { dx: patch.cp2Offset.dx, dy: patch.cp2Offset.dy };
+    else delete rel.cp2Offset;
+  }
+}
+
+function createUpdateRelationPropsCommand(relationId: string, patch: RelationPropPatch): Command | null {
+  const rel = findRelationById(relationId);
+  if (!rel) return null;
+  const before = snapshotRelationEditableProps(rel);
+  const after: RelationPropPatch = {
+    ...before,
+    ...patch,
+  };
+  if (JSON.stringify(before) === JSON.stringify(after)) return null;
+  const apply = (state: RelationPropPatch, reason: string) => {
+    const current = findRelationById(relationId);
+    if (!current) return;
+    applyRelationEditableProps(current, state);
+    setSelectedRelation(relationId, { suppressRender: true });
+    void applyDocumentMutation(reason);
+  };
+  return {
+    name: 'UpdateRelationPropsCommand',
+    do: () => apply(after, 'history:update-relation'),
+    undo: () => apply(before, 'history:undo-update-relation'),
+    redo: () => apply(after, 'history:redo-update-relation'),
+  };
+}
+
+function onSelectedRelationUpdateLabel(label: string) {
+  if (!selectedRelationId.value) return;
+  const cmd = createUpdateRelationPropsCommand(selectedRelationId.value, { label });
+  if (cmd) executeCommand(cmd);
+}
+
+function onSelectedRelationUpdateStyle(patch: {
+  lineStyle?: MindRelationLineStyle;
+  arrowMode?: MindRelationArrowMode;
+  color?: string;
+}) {
+  if (!selectedRelationId.value) return;
+  const cmd = createUpdateRelationPropsCommand(selectedRelationId.value, patch);
+  if (cmd) executeCommand(cmd);
+}
+
+function onSelectedRelationResetCurve() {
+  if (!selectedRelationId.value) return;
+  const cmd = createUpdateRelationPropsCommand(selectedRelationId.value, { cp1Offset: null, cp2Offset: null });
+  if (cmd) executeCommand(cmd);
+}
+
+function onSelectedRelationDelete() {
+  if (!selectedRelationId.value) return;
+  executeCommand(createDeleteRelationCommand(selectedRelationId.value));
+}
+
+function findBoundaryById(boundaryId: string): { hostNodeId: string; boundary: MindBoundaryMeta } | null {
+  const nodes = getMindNodes();
+  if (!nodes || !boundaryId) return null;
+  for (const [nodeId, node] of Object.entries(nodes)) {
+    const list = getNodeBoundaries(node);
+    const hit = list.find((item) => item.id === boundaryId);
+    if (hit) return { hostNodeId: nodeId, boundary: hit };
+  }
+  return null;
+}
+
+const selectedBoundaryToolbarState = computed(() => {
+  contentRevision.value;
+  camera.value;
+  const bId = selectedBoundaryId.value;
+  if (!bId || editingSession.value) {
+    return {
+      visible: false,
+      anchorX: 0,
+      anchorY: 0,
+      title: '',
+      strokeColor: '#2563eb',
+      borderStyle: 'dashed' as MindBoundaryBorderStyle,
+    };
+  }
+  const nodes = getMindNodes() ?? {};
+  const resolved = collectMindBoundaryRects(nodes, worldBoxes.value).find((item) => item.boundary.id === bId);
+  if (!resolved) {
+    return {
+      visible: false,
+      anchorX: 0,
+      anchorY: 0,
+      title: '',
+      strokeColor: '#3b82f6',
+      borderStyle: 'dashed' as MindBoundaryBorderStyle,
+    };
+  }
+  const centerWorldX = (resolved.rect.x1 + resolved.rect.x2) / 2;
+  const topWorldY = resolved.rect.y1;
+  const screen = worldToScreen(camera.value, centerWorldX, topWorldY);
+  return {
+    visible: true,
+    anchorX: screen.x,
+    anchorY: screen.y,
+    title: resolved.boundary.title ?? '',
+    strokeColor: resolved.boundary.strokeColor ?? '#3b82f6',
+    borderStyle: resolved.boundary.borderStyle ?? ('dashed' as MindBoundaryBorderStyle),
+  };
+});
+
+type BoundaryCreationCandidate =
+  | { hostNodeId: string; scope: 'self' }
+  | { hostNodeId: string; scope: 'range'; startIndex: number; endIndex: number };
+
+function resolveBoundaryCreationCandidate(): BoundaryCreationCandidate | null {
+  const nodes = getMindNodes();
+  if (!nodes || !selectedIds.value.size) return null;
+  const selected = Array.from(selectedIds.value).filter((id) => !!nodes[id] && !isSummaryNode(nodes[id]));
+  if (!selected.length) return null;
+  if (selected.length === 1) {
+    return { hostNodeId: selected[0], scope: 'self' };
+  }
+  const normalized = normalizeSelectedTargets({ allowRoot: true, collapseToRootIfSelected: false });
+  const targets = normalized.finalTargets.filter((t) => !!t.parentId && t.indexInParent >= 0 && !isSummaryNode(nodes[t.nodeId]));
+  if (!targets.length) return null;
+  const parentIds = new Set(targets.map((t) => t.parentId!));
+  if (parentIds.size !== 1) return null;
+  const hostNodeId = targets[0].parentId!;
+  const indexes = targets.map((t) => t.indexInParent);
+  return {
+    hostNodeId,
+    scope: 'range',
+    startIndex: Math.min(...indexes),
+    endIndex: Math.max(...indexes),
+  };
+}
+
+function findMatchingBoundary(candidate: BoundaryCreationCandidate): MindBoundaryMeta | null {
+  const hostNode = getMindNodes()?.[candidate.hostNodeId];
+  if (!hostNode) return null;
+  const existing = getNodeBoundaries(hostNode);
+  if (candidate.scope === 'self') {
+    return existing.find((b) => b.scope === 'self') ?? null;
+  }
+  return (
+    existing.find(
+      (b) => b.scope === 'range' && b.startIndex === candidate.startIndex && b.endIndex === candidate.endIndex
+    ) ?? null
+  );
+}
+
+function createAddBoundaryCommand(candidate: BoundaryCreationCandidate): Command | null {
+  const nodes = getMindNodes();
+  const hostNode = nodes?.[candidate.hostNodeId];
+  if (!hostNode) return null;
+  const beforeBoundaries = getNodeBoundaries(hostNode);
+  const preset = MIND_BOUNDARY_PRESETS[beforeBoundaries.length % MIND_BOUNDARY_PRESETS.length];
+  const newBoundary: MindBoundaryMeta = {
+    id: createNodeId(),
+    scope: candidate.scope,
+    startIndex: candidate.scope === 'range' ? candidate.startIndex : 0,
+    endIndex: candidate.scope === 'range' ? candidate.endIndex : 0,
+    title: '',
+    strokeColor: preset.strokeColor,
+    fillColor: preset.fillColor,
+    borderStyle: 'dashed',
+  };
+  const afterBoundaries = [...beforeBoundaries, newBoundary];
+  const prevSelection = snapshotSelection();
+  const invalidateIds = [candidate.hostNodeId, ...collectAncestorNodeIds(candidate.hostNodeId)];
+
+  return {
+    name: 'AddBoundaryCommand',
+    do: () => {
+      const currentHost = getMindNodes()?.[candidate.hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, afterBoundaries);
+      setSelectedBoundary(newBoundary.id, { suppressRender: true });
+      void applyDocumentMutation('history:add-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
+    },
+    undo: () => {
+      const currentHost = getMindNodes()?.[candidate.hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, beforeBoundaries);
+      if (selectedBoundaryId.value === newBoundary.id) {
+        selectedBoundaryId.value = null;
+      }
+      setSelection(prevSelection.ids, prevSelection.primaryId, { suppressRender: true });
+      void applyDocumentMutation('history:undo-add-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
+    },
+  };
+}
+
+function createUpdateBoundaryCommand(
+  boundaryId: string,
+  patch: Partial<Pick<MindBoundaryMeta, 'title' | 'strokeColor' | 'fillColor' | 'borderStyle'>>
+): Command | null {
+  const found = findBoundaryById(boundaryId);
+  if (!found) return null;
+  const { hostNodeId, boundary } = found;
+  const hostNode = getMindNodes()?.[hostNodeId];
+  if (!hostNode) return null;
+  const beforeBoundaries = getNodeBoundaries(hostNode);
+  const nextBoundary: MindBoundaryMeta = {
+    ...boundary,
+    ...(typeof patch.title === 'string' ? { title: patch.title.trim().slice(0, 40) } : {}),
+    ...(typeof patch.strokeColor === 'string' && patch.strokeColor.trim() ? { strokeColor: patch.strokeColor.trim() } : {}),
+    ...(typeof patch.fillColor === 'string' && patch.fillColor.trim() ? { fillColor: patch.fillColor.trim() } : {}),
+    ...(patch.borderStyle === 'solid' || patch.borderStyle === 'dashed' ? { borderStyle: patch.borderStyle } : {}),
+  };
+  const unchanged =
+    nextBoundary.title === boundary.title &&
+    nextBoundary.strokeColor === boundary.strokeColor &&
+    nextBoundary.fillColor === boundary.fillColor &&
+    nextBoundary.borderStyle === boundary.borderStyle;
+  if (unchanged) return null;
+  const afterBoundaries = beforeBoundaries.map((item) => (item.id === boundaryId ? nextBoundary : item));
+  const invalidateIds = [hostNodeId, ...collectAncestorNodeIds(hostNodeId)];
+
+  return {
+    name: 'UpdateBoundaryCommand',
+    do: () => {
+      const currentHost = getMindNodes()?.[hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, afterBoundaries);
+      void applyDocumentMutation('history:update-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
+    },
+    undo: () => {
+      const currentHost = getMindNodes()?.[hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, beforeBoundaries);
+      void applyDocumentMutation('history:undo-update-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
+    },
+  };
+}
+
+function createDeleteBoundaryCommand(boundaryId: string): Command | null {
+  const found = findBoundaryById(boundaryId);
+  if (!found) return null;
+  const { hostNodeId } = found;
+  const hostNode = getMindNodes()?.[hostNodeId];
+  if (!hostNode) return null;
+  const beforeBoundaries = getNodeBoundaries(hostNode);
+  const afterBoundaries = beforeBoundaries.filter((item) => item.id !== boundaryId);
+  const invalidateIds = [hostNodeId, ...collectAncestorNodeIds(hostNodeId)];
+
+  return {
+    name: 'DeleteBoundaryCommand',
+    do: () => {
+      const currentHost = getMindNodes()?.[hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, afterBoundaries);
+      if (selectedBoundaryId.value === boundaryId) {
+        selectedBoundaryId.value = null;
+      }
+      void applyDocumentMutation('history:delete-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
+    },
+    undo: () => {
+      const currentHost = getMindNodes()?.[hostNodeId];
+      if (!currentHost) return;
+      setNodeBoundaries(currentHost, beforeBoundaries);
+      setSelectedBoundary(boundaryId, { suppressRender: true });
+      void applyDocumentMutation('history:undo-delete-boundary', {
+        invalidateSubtreeHeightNodeIds: invalidateIds,
+      });
+    },
+  };
+}
+
+function onSelectedBoundaryUpdate(
+  patch: Partial<Pick<MindBoundaryMeta, 'title' | 'strokeColor' | 'fillColor' | 'borderStyle'>>
+) {
+  if (!selectedBoundaryId.value) return;
+  const cmd = createUpdateBoundaryCommand(selectedBoundaryId.value, patch);
+  if (cmd) executeCommand(cmd);
+}
+
+function onSelectedBoundaryDelete() {
+  if (!selectedBoundaryId.value) return;
+  const cmd = createDeleteBoundaryCommand(selectedBoundaryId.value);
+  if (cmd) executeCommand(cmd);
+}
+
+function createBoundaryFromCurrentSelection() {
+  const candidate = resolveBoundaryCreationCandidate();
+  if (!candidate) {
+    window.$toast?.({ title: '请先选中单个主题或同级连续分支以添加外框', type: 'info' });
+    return false;
+  }
+  const existing = findMatchingBoundary(candidate);
+  if (existing) {
+    setSelectedBoundary(existing.id);
+    boundaryFocusTitleToken.value += 1;
+    return true;
+  }
+  const cmd = createAddBoundaryCommand(candidate);
+  if (!cmd) return false;
+  executeCommand(cmd);
+  return true;
+}
+
+function triggerHeaderBoundaryAction() {
+  return createBoundaryFromCurrentSelection();
+}
+
+function openLabelPopoverForNode(nodeId: string, anchor?: { x: number; y: number }) {
+  const node = getMindNodes()?.[nodeId];
+  if (!node) return;
+  let anchorX = anchor?.x ?? 0;
+  let anchorY = anchor?.y ?? 0;
+  if (!anchor) {
+    const rect = worldBoxes.value.get(nodeId);
+    const canvasEl = canvasRef.value;
+    if (rect && canvasEl) {
+      const canvasBounds = canvasEl.getBoundingClientRect();
+      const screen = worldToScreen(camera.value, rect.x1, rect.y2);
+      anchorX = canvasBounds.left + screen.x;
+      anchorY = canvasBounds.top + screen.y + 8;
+    } else {
+      anchorX = Math.round(window.innerWidth / 2 - 170);
+      anchorY = Math.round(window.innerHeight / 2 - 120);
+    }
+  }
+  labelPopover.value = {
+    visible: true,
+    nodeId,
+    anchorX,
+    anchorY,
+  };
+}
+
+function closeLabelPopover() {
+  labelPopover.value = { ...labelPopover.value, visible: false };
+}
+
+function onOutlinerEditLabels(payload: { nodeId: string; x: number; y: number }) {
+  setSingleSelected(payload.nodeId, { suppressFocus: true });
+  openLabelPopoverForNode(payload.nodeId, { x: payload.x, y: payload.y });
+}
+
+function createUpdateNodeLabelsCommand(
+  targetNodeIds: string[],
+  computeNextLabels: (current: string[]) => string[],
+  commandName = 'UpdateNodeLabelsCommand'
+): Command | null {
+  const nodes = getMindNodes();
+  if (!nodes) return null;
+  const validIds = Array.from(new Set(targetNodeIds)).filter((id) => !!nodes[id]);
+  if (!validIds.length) return null;
+  const beforeMap = new Map<string, string[]>();
+  const afterMap = new Map<string, string[]>();
+  let changed = false;
+  for (const id of validIds) {
+    const before = getNodeLabels(nodes[id]);
+    const after = normalizeNodeLabels(computeNextLabels(before));
+    beforeMap.set(id, before);
+    afterMap.set(id, after);
+    if (before.length !== after.length || before.some((v, idx) => v !== after[idx])) {
+      changed = true;
+    }
+  }
+  if (!changed) return null;
+  const invalidateIds = Array.from(
+    new Set(validIds.flatMap((id) => [id, ...collectAncestorNodeIds(id)]))
+  );
+
+  const applyMap = (map: Map<string, string[]>, reason: string) => {
+    const currentNodes = getMindNodes();
+    if (!currentNodes) return;
+    for (const [id, labels] of map.entries()) {
+      const node = currentNodes[id];
+      if (node) setNodeLabels(node, labels);
+    }
+    void applyDocumentMutation(`history:${reason}`, {
+      invalidateSubtreeHeightNodeIds: invalidateIds,
+    });
+  };
+
+  return {
+    name: commandName,
+    do: () => applyMap(afterMap, 'update-node-labels'),
+    undo: () => applyMap(beforeMap, 'undo-update-node-labels'),
+  };
+}
+
+function onLabelPopoverUpdate(nextLabels: string[]) {
+  if (!labelPopover.value.nodeId) return;
+  const cmd = createUpdateNodeLabelsCommand([labelPopover.value.nodeId], () => nextLabels);
+  if (cmd) executeCommand(cmd);
+}
+
+function addDraftLabelToSelectedNodes() {
+  const cleaned = formatPanelLabelDraft.value.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return;
+  const ids = getSelectedNodeIds();
+  if (!ids.length) return;
+  formatPanelLabelDraft.value = '';
+  const cmd = createUpdateNodeLabelsCommand(ids, (cur) => [...cur, cleaned], 'AddNodeLabelCommand');
+  if (cmd) executeCommand(cmd);
+}
+
+function removeLabelFromSelectedNodes(label: string) {
+  const ids = getSelectedNodeIds();
+  if (!ids.length) return;
+  const cmd = createUpdateNodeLabelsCommand(ids, (cur) => cur.filter((item) => item !== label), 'RemoveNodeLabelCommand');
+  if (cmd) executeCommand(cmd);
+}
+
+function addLabelToSelectedNodes(label: string) {
+  const ids = getSelectedNodeIds();
+  if (!ids.length) return;
+  const cmd = createUpdateNodeLabelsCommand(ids, (cur) => [...cur, label], 'AddNodeLabelCommand');
+  if (cmd) executeCommand(cmd);
+}
+
+function finishRelationHandleDrag(commit: boolean) {
+  const drag = relationHandleDrag.value;
+  if (!drag) return;
+  relationHandleDrag.value = null;
+  releasePointer(drag.pointerId, 'relation-handle-end');
+  const rel = findRelationById(drag.relationId);
+  if (!rel) return;
+  const nextCp1 =
+    rel.cp1Offset && Number.isFinite(rel.cp1Offset.dx) && Number.isFinite(rel.cp1Offset.dy)
+      ? { dx: rel.cp1Offset.dx, dy: rel.cp1Offset.dy }
+      : null;
+  const nextCp2 =
+    rel.cp2Offset && Number.isFinite(rel.cp2Offset.dx) && Number.isFinite(rel.cp2Offset.dy)
+      ? { dx: rel.cp2Offset.dx, dy: rel.cp2Offset.dy }
+      : null;
+  applyRelationEditableProps(rel, { cp1Offset: drag.beforeCp1, cp2Offset: drag.beforeCp2 });
+  if (!commit) {
+    rebuildRelationCache(props.doc, worldBoxes.value);
+    requestRender();
+    return;
+  }
+  const cmd = createUpdateRelationPropsCommand(drag.relationId, { cp1Offset: nextCp1, cp2Offset: nextCp2 });
+  if (cmd) {
+    executeCommand(cmd);
+  } else {
+    rebuildRelationCache(props.doc, worldBoxes.value);
+    requestRender();
+  }
+}
+
+function createUpdateSummaryRangeCommand(
+  parentId: string,
+  summaryId: string,
+  summaryNodeId: string,
+  beforeStart: number,
+  beforeEnd: number,
+  afterStart: number,
+  afterEnd: number
+): Command | null {
+  if (beforeStart === afterStart && beforeEnd === afterEnd) return null;
+  const apply = (startIndex: number, endIndex: number, reason: string) => {
+    const parentNode = getMindNodes()?.[parentId];
+    if (!parentNode) return;
+    const summaries = getNodeSummaries(parentNode).map((item) =>
+      item.id === summaryId ? { ...item, startIndex, endIndex } : item
+    );
+    setNodeSummaries(parentNode, summaries);
+    setSingleSelected(summaryNodeId, { suppressRender: true });
+    void applyDocumentMutation(reason, { forceFullEdgeRebuild: true });
+  };
+  return {
+    name: 'UpdateSummaryRangeCommand',
+    do: () => apply(afterStart, afterEnd, 'history:update-summary-range'),
+    undo: () => apply(beforeStart, beforeEnd, 'history:undo-update-summary-range'),
+    redo: () => apply(afterStart, afterEnd, 'history:redo-update-summary-range'),
+  };
+}
+
+function finishSummaryHandleDrag(commit: boolean) {
+  const drag = summaryHandleDrag.value;
+  if (!drag) return;
+  summaryHandleDrag.value = null;
+  releasePointer(drag.pointerId, 'summary-handle-end');
+  const parentNode = getMindNodes()?.[drag.parentId];
+  if (!parentNode) return;
+  const restore = () => {
+    const restored = getNodeSummaries(parentNode).map((item) =>
+      item.id === drag.summaryId ? { ...item, startIndex: drag.beforeStart, endIndex: drag.beforeEnd } : item
+    );
+    setNodeSummaries(parentNode, restored);
+  };
+  restore();
+  if (!commit || (drag.currentStart === drag.beforeStart && drag.currentEnd === drag.beforeEnd)) {
+    void redrawAllInternal('summary-range-drag-cancel', { restoreViewport: false, forceFullEdgeRebuild: true });
+    return;
+  }
+  const cmd = createUpdateSummaryRangeCommand(
+    drag.parentId,
+    drag.summaryId,
+    drag.summaryNodeId,
+    drag.beforeStart,
+    drag.beforeEnd,
+    drag.currentStart,
+    drag.currentEnd
+  );
+  if (cmd) executeCommand(cmd);
+}
+
+function reorderSelectedSiblings(direction: -1 | 1) {
+  const nodes = getMindNodes();
+  const primaryId = getPrimarySelectedId();
+  if (!nodes || !primaryId) return false;
+  const selectedList = getSelectedNodeIds().filter((id) => !!nodes[id]);
+  const targetInfos = selectedList
+    .map((id) => getSelectionTargetInfo(nodes, id))
+    .filter((info): info is NonNullable<typeof info> => !!info && !!info.parentId && !isSummaryNode(nodes[info.nodeId]));
+  if (!targetInfos.length) return false;
+
+  const byParent = new Map<string, number[]>();
+  targetInfos.forEach((info) => {
+    if (!info.parentId) return;
+    const list = byParent.get(info.parentId) ?? [];
+    list.push(info.indexInParent);
+    byParent.set(info.parentId, list);
+  });
+
+  const beforeChildrenByParent: Record<string, string[]> = {};
+  const afterChildrenByParent: Record<string, string[]> = {};
+  const touchedParentIds: string[] = [];
+  let movedAny = false;
+
+  for (const [parentId, indices] of byParent.entries()) {
+    const parentNode = nodes[parentId];
+    const beforeChildren = Array.isArray(parentNode?.children) ? [...parentNode.children] : [];
+    const afterChildren = [...beforeChildren];
+    const sorted = [...new Set(indices)].sort((a, b) => (direction < 0 ? a - b : b - a));
+    for (const idx of sorted) {
+      const targetIdx = idx + direction;
+      if (targetIdx < 0 || targetIdx >= afterChildren.length) continue;
+      if (sorted.includes(targetIdx)) continue;
+      const [moved] = afterChildren.splice(idx, 1);
+      afterChildren.splice(targetIdx, 0, moved);
+      movedAny = true;
+    }
+    if (beforeChildren.some((id, i) => id !== afterChildren[i])) {
+      beforeChildrenByParent[parentId] = beforeChildren;
+      afterChildrenByParent[parentId] = afterChildren;
+      touchedParentIds.push(parentId);
+    }
+  }
+  if (!movedAny || !touchedParentIds.length) return false;
+
+  const beforeSummariesByParent = snapshotSummariesByParent(touchedParentIds);
+  const afterSummariesByParent = new Map<string, MindSummaryMeta[]>();
+  touchedParentIds.forEach((parentId) => {
+    afterSummariesByParent.set(
+      parentId,
+      remapSummariesByChildren(
+        beforeSummariesByParent.get(parentId) ?? [],
+        beforeChildrenByParent[parentId],
+        afterChildrenByParent[parentId]
+      )
+    );
+  });
+  const summaryChange = createSummaryChangeForCommand(beforeSummariesByParent, afterSummariesByParent);
+  const movingRootIds = targetInfos.map((info) => info.nodeId);
+  const invalidateNodeIds = Array.from(
+    new Set([...movingRootIds, ...touchedParentIds.flatMap((id) => collectAncestorNodeIds(id))])
+  );
+  executeCommand(
+    createMoveSubtreesCommand(
+      {
+        getNodes: getMindNodes,
+        setSelection,
+        applyMutation: summaryChange.applyMutation,
+      },
+      {
+        movingRootIds,
+        beforeChildrenByParent,
+        afterChildrenByParent,
+        touchedParentIds,
+        invalidateSubtreeHeightNodeIds: invalidateNodeIds,
+        forceFullEdgeRebuild: true,
+        previousSelection: snapshotSelection(),
+        nextSelection: snapshotSelection(),
+      }
+    )
+  );
+  return true;
 }
 
 async function cutSelectedImageToClipboard() {
@@ -6007,6 +8116,7 @@ function createCollapsedStateCommand(
     setSelection(selection.ids, selection.primaryId, { suppressRender: true, suppressFocus: true });
     const rootAnchorSnapshots = snapshotRootBodyAnchors(requestedTargetNodeIds);
     void applyDocumentMutation(mutationReason, {
+      markDirty: false,
       invalidateSubtreeHeightNodeIds,
       hiddenNodeIds: (snapshotType === 'after' ? collapsed : !collapsed) ? hiddenNodeIdsForCollapsed : [],
       reuseDescendantCounts: true,
@@ -6049,7 +8159,8 @@ const editingCanvasTopLeadingPx = computed(() => {
   if (!session || !node || !canvas) return 0;
   const ctx = canvas.getContext('2d');
   if (!ctx) return 0;
-  const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId: session.nodeId });
+  const liveStyleNode = { ...node, richText: editingDraftRichText.value };
+  const textStyle = getNodeTextStyle(liveStyleNode, { doc: props.doc, nodeId: session.nodeId });
   return measureTextVerticalMetrics(ctx, {
     font: textStyle.canvasFontString,
     fontSizePx: textStyle.fontSizePx,
@@ -6064,7 +8175,8 @@ const editingCanvasBaselineOffsetPx = computed(() => {
   if (!session || !node || !canvas) return 0;
   const ctx = canvas.getContext('2d');
   if (!ctx) return 0;
-  const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId: session.nodeId });
+  const liveStyleNode = { ...node, richText: editingDraftRichText.value };
+  const textStyle = getNodeTextStyle(liveStyleNode, { doc: props.doc, nodeId: session.nodeId });
   return measureTextVerticalMetrics(ctx, {
     font: textStyle.canvasFontString,
     fontSizePx: textStyle.fontSizePx,
@@ -6098,6 +8210,7 @@ function getEditingTextBoxRectForNode(
   const rect = getNodeBodyWorldRect(node, worldRect);
   const image = getNodeImage(node);
   const markerIW = measureNodeMarkerRow(node).inlineWidth;
+  const accessoryIW = measureNodeAccessories(node).inlineWidth;
   const activePreview = preview?.nodeId === nodeId ? preview : null;
   if (activePreview) {
     const previewBodyRect = {
@@ -6106,10 +8219,19 @@ function getEditingTextBoxRectForNode(
       x2: rect.x1 + activePreview.computedNodeW,
       y2: rect.y1 + activePreview.computedNodeH,
     };
+    const styleContext = { doc: props.doc, nodeId, markerInlineWidth: markerIW + accessoryIW };
+    const widthConstraint = resolveNodeContentWidthConstraint(node, editingDraftRichText.value, image, styleContext);
+    const bodyTextWidth = Math.max(1, activePreview.computedNodeW - NODE_TEXT_INSET_X * 2 - markerIW - accessoryIW);
+    // Keep image+text editor bounded by widthConstraint.maxWidth instead of blowing up to image.width,
+    // and let auto-wrapped nodes align cleanly with the measured text width.
+    const resolvedEditorWidth =
+      image && bodyTextWidth > widthConstraint.maxWidth
+        ? widthConstraint.maxWidth
+        : bodyTextWidth;
     return {
       x: previewBodyRect.x1 + NODE_TEXT_INSET_X + markerIW,
       y: previewBodyRect.y1 + activePreview.textLineBoxTop,
-      width: Math.max(1, activePreview.computedNodeW - NODE_TEXT_INSET_X * 2 - markerIW),
+      width: Math.max(1, resolvedEditorWidth),
       height: activePreview.textLineBoxHeight,
     };
   }
@@ -6119,17 +8241,23 @@ function getEditingTextBoxRectForNode(
   if (!ctx) return null;
   const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId });
   const richText = getNodeRichText(node);
-  const widthConstraint = resolveNodeContentWidthConstraint(node, richText);
+  const styleContext = { doc: props.doc, nodeId, markerInlineWidth: markerIW + accessoryIW };
+  const widthConstraint = resolveNodeContentWidthConstraint(node, richText, image, styleContext);
   const textLayout = measureNodeTextLayout(ctx, richText, editingTextLayoutCache, {
     maxWidth: widthConstraint.maxWidth,
     baseStyle: textStyle,
     minContentWidth: widthConstraint.minContentWidth,
   });
   const textGeometry = computeNodeTextGeometry(ctx, textLayout, textStyle, image);
+  const bodyTextWidth = Math.max(1, rect.x2 - rect.x1 - NODE_TEXT_INSET_X * 2 - markerIW - accessoryIW);
+  const resolvedEditorWidth =
+    image && bodyTextWidth > widthConstraint.maxWidth
+      ? widthConstraint.maxWidth
+      : bodyTextWidth;
   return {
     x: rect.x1 + NODE_TEXT_INSET_X + markerIW,
     y: rect.y1 + textGeometry.textLineBoxTop,
-    width: Math.max(1, rect.x2 - rect.x1 - NODE_TEXT_INSET_X * 2 - markerIW),
+    width: Math.max(1, resolvedEditorWidth),
     height: textGeometry.textLineBoxHeight,
   };
 }
@@ -6343,28 +8471,33 @@ const editingEditorShellStyle = computed<CSSProperties>(() => {
   if (!session || !node || !screenRect || !worldRect) {
     return { display: 'none' };
   }
-  const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId: session?.nodeId ?? null });
+  const liveStyleNode = { ...node, richText: editingDraftRichText.value };
+  const textStyle = getNodeTextStyle(liveStyleNode, { doc: props.doc, nodeId: session?.nodeId ?? null });
   const scale = Math.max(camera.value.scale, 0.0001);
   // 布局尺寸一律用世界（基准）px，视觉尺寸由 transform: scale 放大。
   // 世界坐标模型：shell 铺满整个节点文本区（不做视口高度钳制），
   // 超长内容的导航由相机平移（caret follow）负责，容器原生滚动被 scroll guard 禁止。
   const layoutWidthPx = Math.max(1, worldRect.width);
   const layoutHeightPx = Math.max(1, worldRect.height);
+  // Preserve numeric non-bold weights (500/600); 700 bold is applied via Lexical `.lexical-text-bold`
+  // so unbolding inside bold-default nodes still renders at 400.
+  const shellFontWeight = textStyle.fontWeight >= 700 ? '400' : String(textStyle.fontWeight);
 
   return {
     position: 'absolute',
     left: `${screenRect.x}px`,
     top: `${screenRect.y}px`,
-    width: `${layoutWidthPx + 2}px`,
+    width: `${layoutWidthPx}px`,
     height: `${layoutHeightPx}px`,
     transform: `scale(${scale})`,
     transformOrigin: '0 0',
     fontFamily: textStyle.fontFamily,
     fontSize: `${textStyle.fontSizePx}px`,
-    fontWeight: '400',
+    fontWeight: shellFontWeight,
     fontStyle: 'normal',
     lineHeight: `${textStyle.lineHeightPx}px`,
     letterSpacing: `${textStyle.letterSpacingPx}px`,
+    tabSize: '4',
     padding: '0',
     margin: '0',
     border: '0',
@@ -6375,7 +8508,8 @@ const editingEditorShellStyle = computed<CSSProperties>(() => {
     background: 'transparent',
     color: textStyle.color,
     whiteSpace: 'pre-wrap',
-    wordBreak: 'break-word',
+    wordBreak: 'break-all',
+    overflowWrap: 'anywhere',
     textAlign: textStyle.textAlign,
     zIndex: '6',
     boxShadow: 'none',
@@ -6390,7 +8524,8 @@ const editingCalibrationStyle = computed(() => {
   const session = editingSession.value;
   const node = getNodeById(session?.nodeId);
   if (!session || !node) return null;
-  const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId: session?.nodeId ?? null });
+  const liveStyleNode = { ...node, richText: editingDraftRichText.value };
+  const textStyle = getNodeTextStyle(liveStyleNode, { doc: props.doc, nodeId: session?.nodeId ?? null });
   return {
     fontFamily: textStyle.fontFamily,
     fontSizePx: textStyle.fontSizePx,
@@ -6777,6 +8912,7 @@ function dumpEditorTextDiagnostics(nodeId: string, reason: string) {
 let editingRelayoutRafId: number | null = null;
 let editingCaretFollowRafId: number | null = null;
 let editingLayoutSyncRafId: number | null = null;
+let editingLayoutMutatedSinceStart = false;
 let editingRelayoutCount = 0;
 let editingTextLayoutCache = new Map<string, ReturnType<typeof measureNodeTextLayout>>();
 
@@ -6818,7 +8954,8 @@ function scheduleEditingLayoutSync() {
       if (!isSameWorldRect(previousWorldBoxes.get(changedNodeId), nextRect)) changedNodeIds.push(changedNodeId);
     }
     if (changedNodeIds.length) {
-      spatialIndex.updateMany(nextWorldBoxes, changedNodeIds);
+      editingLayoutMutatedSinceStart = true;
+      spatialIndex.syncWithWorldBoxes(previousWorldBoxes, nextWorldBoxes);
       const nodes = getMindNodes();
       const affectedParents = new Map<string, string>();
       changedNodeIds.forEach((changedNodeId) => {
@@ -6834,7 +8971,9 @@ function scheduleEditingLayoutSync() {
       rebuildEdgeCache(props.doc, nextWorldBoxes, {
         previousWorldBoxes,
         affectedParents: Array.from(affectedParents.entries()).map(([parentId, rootId]) => ({ parentId, rootId })),
+        drillRootId: drillDownRootId.value,
       });
+      rebuildRelationCache(props.doc, nextWorldBoxes);
     }
     const nextNodeRect = nextWorldBoxes.get(nodeId);
     if (editingWidthPreview.value?.nodeId === nodeId && nextNodeRect) {
@@ -6872,21 +9011,49 @@ function relayoutEditingPreviewNow() {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const image = getNodeImage(node);
-  const textStyle = getNodeTextStyle(node, { doc: props.doc, nodeId: session?.nodeId ?? null });
   const liveRichText = editingDraftRichText.value;
-  const widthConstraint = resolveNodeContentWidthConstraint(node, liveRichText, image);
+  const liveStyleNode = { ...node, richText: liveRichText };
+  const textStyle = getNodeTextStyle(liveStyleNode, { doc: props.doc, nodeId: session?.nodeId ?? null });
+  const markerRow = measureNodeMarkerRow(node);
+  const relayoutMarkerIW = markerRow.inlineWidth;
+  const relayoutAccessoryIW = measureNodeAccessories(node).inlineWidth;
+  const styleContext = { doc: props.doc, nodeId: session.nodeId, markerInlineWidth: relayoutMarkerIW + relayoutAccessoryIW };
+  const widthConstraint = resolveNodeContentWidthConstraint(liveStyleNode, liveRichText, image, styleContext);
   const measuredLayout = measureNodeTextLayout(ctx, liveRichText, editingTextLayoutCache, {
     maxWidth: widthConstraint.maxWidth,
     baseStyle: textStyle,
     minContentWidth: widthConstraint.minContentWidth,
   });
-  const textGeometry = computeNodeTextGeometry(ctx, measuredLayout, textStyle, image);
-  const markerRow = measureNodeMarkerRow(node);
-  const relayoutMarkerIW = markerRow.inlineWidth;
-  const minNodeWidth = getNodeMinimumWidth(node, liveRichText, image);
+  // Plan A: When live DOM metrics (e.g. Windows DirectWrite / custom fonts / mixed fontSize)
+  // exceed Canvas's predicted text box, expand the editing preview box to hug the DOM text
+  // so text never overflows or early-wraps outside the visible node boundary.
+  const domMetrics = editingDomMetrics.value?.nodeId === session.nodeId ? editingDomMetrics.value : null;
+  const effectiveContentWidth =
+    domMetrics && widthConstraint.preferredContentWidth == null && domMetrics.width > measuredLayout.contentWidth + 1
+      ? Math.min(widthConstraint.maxWidth, Math.ceil(domMetrics.width))
+      : measuredLayout.contentWidth;
+  const effectiveContentHeight =
+    domMetrics && domMetrics.height > measuredLayout.contentHeight + 1
+      ? Math.min(NODE_H_HARD_MAX, Math.ceil(domMetrics.height))
+      : measuredLayout.contentHeight;
+  const wasDomExpanded =
+    effectiveContentWidth !== measuredLayout.contentWidth || effectiveContentHeight !== measuredLayout.contentHeight;
+  const effectiveTextLayout = wasDomExpanded
+    ? {
+        ...measuredLayout,
+        contentWidth: effectiveContentWidth,
+        contentHeight: effectiveContentHeight,
+      }
+    : measuredLayout;
+  const textGeometry = computeNodeTextGeometry(ctx, effectiveTextLayout, textStyle, image);
+  const minNodeWidth = getNodeMinimumWidth(liveStyleNode, liveRichText, image, styleContext);
   const previousPreview = editingPreview.value?.nodeId === session.nodeId ? editingPreview.value : null;
+  const labelRowMinW = measureNodeLabelRowWidth(ctx, node);
   let computedNodeW = clampNodeDimension(
-    Math.max(measuredLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + relayoutMarkerIW,
+    Math.max(
+      Math.max(effectiveTextLayout.contentWidth, image?.width ?? 0) + NODE_PADDING_X + relayoutMarkerIW + relayoutAccessoryIW,
+      labelRowMinW
+    ),
     minNodeWidth,
     NODE_W_HARD_MAX
   );
@@ -6899,13 +9066,14 @@ function relayoutEditingPreviewNow() {
 
   editingPreview.value = {
     nodeId: session.nodeId,
-    measuredTextW: measuredLayout.contentWidth,
-    measuredTextH: measuredLayout.contentHeight,
+    measuredTextW: effectiveTextLayout.contentWidth,
+    measuredTextH: effectiveTextLayout.contentHeight,
     computedNodeW,
     computedNodeH,
     lineCount: measuredLayout.lineCount,
     textLineBoxTop: textGeometry.textLineBoxTop,
     textLineBoxHeight: textGeometry.textLineBoxHeight,
+    wasDomExpanded,
   };
   editingRelayoutCount += 1;
   const lineCountChanged = !!previousPreview && previousPreview.lineCount !== measuredLayout.lineCount;
@@ -6960,6 +9128,7 @@ function clearEditingPreviewLayout() {
   if (editingLayoutSyncRafId != null) cancelAnimationFrame(editingLayoutSyncRafId);
   editingLayoutSyncRafId = null;
   clearEditingCaretFollow();
+  editingDomMetrics.value = null;
   editingTextLayoutCache = new Map();
   if (!editingPreview.value) return;
   editingPreview.value = null;
@@ -7004,18 +9173,18 @@ function startEditing(
     nextLexicalState,
     Math.max(1, getNodeTextStyle(node, { doc: props.doc, nodeId }).fontSizePx)
   );
+  editingDomMetrics.value = null;
+  editingLayoutMutatedSinceStart = false;
   const currentRect = worldBoxes.value.get(nodeId);
   const editingMarkerIW = measureNodeMarkerRow(node).inlineWidth;
-  const initialTextBoxRect = currentRect
-    ? (() => {
-      const bodyRect = getNodeBodyWorldRect(node, currentRect);
-      return {
-        x: bodyRect.x1 + NODE_TEXT_INSET_X + editingMarkerIW,
-        y: bodyRect.y1 + NODE_TEXT_INSET_Y,
-        width: Math.max(1, bodyRect.x2 - bodyRect.x1 - NODE_TEXT_INSET_X * 2 - editingMarkerIW),
-        height: Math.max(1, bodyRect.y2 - bodyRect.y1 - NODE_TEXT_INSET_Y * 2),
-      };
-    })()
+  const measureCtx = canvasRef.value?.getContext('2d') ?? null;
+  const initialVisualLayout = measureCtx
+    ? measureNodeVisualLayout(measureCtx, { ...node, richText: nextRichText }, editingTextLayoutCache, {
+        doc: props.doc,
+        nodeId,
+        richText: nextRichText,
+        collapseEmptyText: false,
+      })
     : null;
   if (currentRect) ensureNodeVisible(nodeId);
   dumpCanvasTextDiagnostics(nodeId, 'start-editing-before-dom');
@@ -7033,31 +9202,37 @@ function startEditing(
   startLexicalEditingSession(nodeId, displayLexicalState, mode, caretPlacement, shouldFocusEditor, { selectAllText });
   const nodes = getMindNodes();
   const editingSubtreeNodeIds = nodes ? collectSubtreeNodeIds(nodes, nodeId) : [];
-  editingPreview.value = currentRect
-    ? {
+  if (initialVisualLayout) {
+    editingPreview.value = {
+      nodeId,
+      measuredTextW: initialVisualLayout.textLayout.contentWidth,
+      measuredTextH: initialVisualLayout.textLayout.contentHeight,
+      computedNodeW: initialVisualLayout.width,
+      computedNodeH: initialVisualLayout.bodyHeight,
+      lineCount: initialVisualLayout.textLayout.lineCount,
+      textLineBoxTop: initialVisualLayout.textGeometry.textLineBoxTop,
+      textLineBoxHeight: initialVisualLayout.textGeometry.textLineBoxHeight,
+    };
+  } else if (currentRect) {
+    const currentBodyH = Math.max(NODE_LINE_HEIGHT, currentRect.y2 - currentRect.y1 - getNodeLabelBandHeight(node));
+    editingPreview.value = {
       nodeId,
       measuredTextW: Math.max(1, currentRect.x2 - currentRect.x1 - NODE_PADDING_X - editingMarkerIW),
-      measuredTextH: Math.max(NODE_LINE_HEIGHT, currentRect.y2 - currentRect.y1 - NODE_TEXT_INSET_Y * 2),
-      computedNodeW: Math.ceil(currentRect.x2 - currentRect.x1),
-      computedNodeH: Math.ceil(currentRect.y2 - currentRect.y1),
+      measuredTextH: Math.max(NODE_LINE_HEIGHT, currentBodyH - NODE_TEXT_INSET_Y * 2),
+      computedNodeW: currentRect.x2 - currentRect.x1,
+      computedNodeH: currentBodyH,
       lineCount: 1,
-      textLineBoxTop: initialTextBoxRect
-        ? Math.max(0, initialTextBoxRect.y - getNodeBodyWorldRect(node, currentRect).y1)
-        : NODE_TEXT_INSET_Y,
-      textLineBoxHeight: initialTextBoxRect?.height ?? Math.max(NODE_LINE_HEIGHT, currentRect.y2 - currentRect.y1 - NODE_TEXT_INSET_Y * 2),
-    }
-    : null;
-  // 对于仅含图片无文字的折叠节点，进入编辑时展开文字区域以便输入
-  if (editingPreview.value && currentRect && isRichTextFullyEmpty(nextRichText) && getNodeImage(node)) {
-    const ctx = canvasRef.value?.getContext('2d');
-    if (ctx) {
-      const expandedLayout = measureNodeVisualLayout(ctx, node, editingTextLayoutCache, { doc: props.doc, nodeId });
-      editingPreview.value = {
-        ...editingPreview.value,
-        computedNodeH: Math.ceil(expandedLayout.height),
-        textLineBoxTop: expandedLayout.textGeometry.textLineBoxTop,
-        textLineBoxHeight: expandedLayout.textGeometry.textLineBoxHeight,
-      };
+      textLineBoxTop: NODE_TEXT_INSET_Y,
+      textLineBoxHeight: Math.max(NODE_LINE_HEIGHT, currentBodyH - NODE_TEXT_INSET_Y * 2),
+    };
+  } else {
+    editingPreview.value = null;
+  }
+  if (mode === 'replace' && initialVisualLayout && currentRect) {
+    const prevW = currentRect.x2 - currentRect.x1;
+    const prevH = currentRect.y2 - currentRect.y1;
+    if (Math.abs(prevW - initialVisualLayout.width) > 0.5 || Math.abs(prevH - initialVisualLayout.height) > 0.5) {
+      scheduleEditingLayoutSync();
     }
   }
   editingWidthPreview.value = currentRect && nodes
@@ -7153,9 +9328,15 @@ function commitEditingSession() {
     afterRichText,
   });
   if (isRichTextEqual(afterRichText, session.initialRichText)) {
+    const needsLayoutRevert = editingLayoutMutatedSinceStart;
+    editingLayoutMutatedSinceStart = false;
     stopEditingSession();
     setSingleSelected(session.nodeId);
-    requestRender();
+    if (needsLayoutRevert) {
+      void redrawAllInternal('editing-revert-nochange', { restoreViewport: false, forceFullEdgeRebuild: true });
+    } else {
+      requestRender();
+    }
     requestAnimationFrame(() => dumpCanvasTextDiagnostics(session.nodeId, 'commit-nochange-after-render'));
     return;
   }
@@ -7177,6 +9358,7 @@ function commitEditingSession() {
       }
     )
   );
+  editingLayoutMutatedSinceStart = false;
   stopEditingSession();
   requestAnimationFrame(() => dumpCanvasTextDiagnostics(session.nodeId, 'commit-after-render'));
 }
@@ -7184,9 +9366,15 @@ function commitEditingSession() {
 function cancelEditingSession() {
   const session = editingSession.value;
   if (!session) return;
+  const needsLayoutRevert = editingLayoutMutatedSinceStart;
+  editingLayoutMutatedSinceStart = false;
   stopEditingSession();
   setSingleSelected(session.nodeId);
-  requestRender();
+  if (needsLayoutRevert) {
+    void redrawAllInternal('editing-cancel-revert', { restoreViewport: false, forceFullEdgeRebuild: true });
+  } else {
+    requestRender();
+  }
 }
 
 function onLexicalEditorChange(state: SerializedLexicalEditorState) {
@@ -7209,6 +9397,9 @@ function onLexicalEditorChange(state: SerializedLexicalEditorState) {
   };
   if (isLexicalStateEqual(nextState, editingDraftLexicalState.value)) return;
   editingDraftLexicalState.value = nextState;
+  // Clear stale DOM metrics from the previous keystroke so deleting a newline or shortening
+  // text shrinks the node height/width immediately on this frame instead of staying stuck.
+  editingDomMetrics.value = null;
   scheduleEditingPreviewRelayout();
 }
 
@@ -7264,11 +9455,15 @@ async function flushScheduledDocumentMutation() {
   const hiddenNodeIds = [...pendingHiddenNodeIds];
   const touchedParentIds = [...pendingTouchedParentIds];
   const rootAnchorSnapshots = [...pendingRootAnchorSnapshots];
-  const reuseDescendantCounts = pendingReuseDescendantCounts;
-  const reuseParentIndex = pendingReuseParentIndex;
+  const reuseDescendantCounts = !pendingForceFullDescendantCounts && pendingReuseDescendantCounts;
+  const reuseParentIndex = !pendingForceFullParentIndex && pendingReuseParentIndex;
   const forceFullEdgeRebuild = pendingForceFullEdgeRebuild;
   const trustExistingNodeMeasureCache = pendingTrustExistingNodeMeasureCache;
-  const useLayoutChangedNodeIds = pendingUseLayoutChangedNodeIds;
+  const useLayoutChangedNodeIds = !pendingForceFullEdgeRebuild && pendingUseLayoutChangedNodeIds;
+  const preserveSubtreeHeightCache = !pendingForceFullSubtreeHeight && layoutInvalidationNodeIds.length > 0;
+  const effectiveAddedNodeInfos = pendingForceFullParentIndex ? [] : addedNodeInfos;
+  const effectiveRemovedNodeIds = pendingForceFullParentIndex ? [] : removedNodeIds;
+  const effectiveTouchedParentIds = pendingForceFullParentIndex ? [] : touchedParentIds;
   pendingMutationEnsureVisibleNodeIds = new Set();
   pendingMutationResolvers = [];
   pendingMutationReason = 'mutation';
@@ -7285,6 +9480,10 @@ async function flushScheduledDocumentMutation() {
   pendingForceFullEdgeRebuild = false;
   pendingTrustExistingNodeMeasureCache = false;
   pendingUseLayoutChangedNodeIds = false;
+  pendingForceFullSubtreeHeight = false;
+  pendingForceFullParentIndex = false;
+  pendingForceFullDescendantCounts = false;
+  pendingHasQueuedMutation = false;
 
   try {
   const perfProbe = getActiveMindPerfProbe();
@@ -7305,12 +9504,12 @@ async function flushScheduledDocumentMutation() {
   editorDebugState.value.rebuildCountInLastCommand += 1;
   const metrics = await redrawAllInternal(reason, {
     restoreViewport: false,
-    preserveSubtreeHeightCache: layoutInvalidationNodeIds.length > 0,
-    invalidateSubtreeHeightNodeIds: layoutInvalidationNodeIds,
-    addedNodeInfos,
-    removedNodeIds,
+    preserveSubtreeHeightCache,
+    invalidateSubtreeHeightNodeIds: preserveSubtreeHeightCache ? layoutInvalidationNodeIds : [],
+    addedNodeInfos: effectiveAddedNodeInfos,
+    removedNodeIds: effectiveRemovedNodeIds,
     hiddenNodeIds,
-    touchedParentIds,
+    touchedParentIds: effectiveTouchedParentIds,
     rootAnchorSnapshots,
     reuseDescendantCounts,
     reuseParentIndex,
@@ -7458,11 +9657,46 @@ async function applyDocumentMutation(
     });
     pendingRootAnchorSnapshots = [...mergedByRootId.values()];
   }
-  pendingReuseDescendantCounts = pendingReuseDescendantCounts || !!options?.reuseDescendantCounts;
-  pendingReuseParentIndex = pendingReuseParentIndex || !!options?.reuseParentIndex;
+  // Conservative coalescing: if ANY queued mutation requires a full rebuild of a derived cache,
+  // disable incremental/reuse fast paths for the entire coalesced frame so full-rebuild commands
+  // (like Paste / Undo / BatchDeleteMixed) are never poisoned by another mutation's opt-in flags.
+  const hasScopedSubtreeInvalidation = Boolean(options?.invalidateSubtreeHeightNodeIds?.length);
+  const hasScopedParentIndex = Boolean(
+    options?.reuseParentIndex ||
+      options?.removedNodeIds?.length ||
+      options?.touchedParentIds?.length ||
+      options?.addedNodeInfo?.nodeId ||
+      options?.addedNodeInfos?.length
+  );
+  const hasScopedDescendantCounts = Boolean(
+    options?.reuseDescendantCounts || options?.addedNodeInfo?.nodeId || options?.addedNodeInfos?.length
+  );
+  const hasScopedEdgeRebuild = Boolean(
+    !options?.forceFullEdgeRebuild &&
+      (options?.useLayoutChangedNodeIds ||
+        options?.touchedParentIds?.length ||
+        options?.addedNodeInfo?.nodeId ||
+        options?.addedNodeInfos?.length)
+  );
+  if (!hasScopedSubtreeInvalidation) pendingForceFullSubtreeHeight = true;
+  if (!hasScopedParentIndex) pendingForceFullParentIndex = true;
+  if (!hasScopedDescendantCounts) pendingForceFullDescendantCounts = true;
+  if (!hasScopedEdgeRebuild) pendingForceFullEdgeRebuild = true;
+
+  if (!pendingHasQueuedMutation) {
+    pendingHasQueuedMutation = true;
+    pendingReuseDescendantCounts = !!options?.reuseDescendantCounts;
+    pendingReuseParentIndex = !!options?.reuseParentIndex;
+    pendingTrustExistingNodeMeasureCache = !!options?.trustExistingNodeMeasureCache;
+    pendingUseLayoutChangedNodeIds = !!options?.useLayoutChangedNodeIds;
+  } else {
+    pendingReuseDescendantCounts = pendingReuseDescendantCounts && !!options?.reuseDescendantCounts;
+    pendingReuseParentIndex = pendingReuseParentIndex && !!options?.reuseParentIndex;
+    pendingTrustExistingNodeMeasureCache =
+      pendingTrustExistingNodeMeasureCache && !!options?.trustExistingNodeMeasureCache;
+    pendingUseLayoutChangedNodeIds = pendingUseLayoutChangedNodeIds && !!options?.useLayoutChangedNodeIds;
+  }
   pendingForceFullEdgeRebuild = pendingForceFullEdgeRebuild || !!options?.forceFullEdgeRebuild;
-  pendingTrustExistingNodeMeasureCache = pendingTrustExistingNodeMeasureCache || !!options?.trustExistingNodeMeasureCache;
-  pendingUseLayoutChangedNodeIds = pendingUseLayoutChangedNodeIds || !!options?.useLayoutChangedNodeIds;
   noteMindPerfMutationQueued(reason, {
     ensureVisibleCount: options?.ensureVisibleNodeId ? 1 : options?.ensureVisibleNodeIds?.length ?? 0,
     invalidateCount: options?.invalidateSubtreeHeightNodeIds?.length ?? 0,
@@ -7694,10 +9928,7 @@ function createDeleteFreeRootCommand(targetNodeId: string): Command | null {
       restorePreviousSelection();
       void applyDocumentMutation('history:undo-delete-free-root', {
         ensureVisibleNodeId: targetNodeId,
-        reuseDescendantCounts: true,
-        reuseParentIndex: true,
-        trustExistingNodeMeasureCache: true,
-        useLayoutChangedNodeIds: true,
+        forceFullEdgeRebuild: true,
       });
     },
     redo: () => {
@@ -7991,10 +10222,7 @@ function createBatchDeleteFreeRootSelectionCommand(targetNodeIds: string[]): Com
     restorePreviousSelection();
     void applyDocumentMutation(reason, {
       ensureVisibleNodeIds: uniqueRootIds,
-      reuseDescendantCounts: true,
-      reuseParentIndex: true,
-      trustExistingNodeMeasureCache: true,
-      useLayoutChangedNodeIds: true,
+      forceFullEdgeRebuild: true,
     });
   };
 
@@ -8104,6 +10332,140 @@ async function saveRemoteDocument(
   };
 }
 
+const AUTO_DRAFT_DEBOUNCE_MS = 2000;
+let autoDraftTimerId: number | null = null;
+let lastDraftSavedRevision = -1;
+
+function clearAutoDraftTimer() {
+  if (autoDraftTimerId != null) {
+    window.clearTimeout(autoDraftTimerId);
+    autoDraftTimerId = null;
+  }
+}
+
+async function flushRecoveryDraftNow() {
+  clearAutoDraftTimer();
+  const docId = props.docId;
+  const doc = props.doc;
+  if (!docId || !doc || !isDirty.value) return false;
+  const rev = contentRevision.value;
+  if (lastDraftSavedRevision === rev) return true;
+  try {
+    ensureMindRoots(doc);
+    writeViewportToDoc();
+    const plain = toPlainDoc(doc);
+    await window.electronAPI.amind.recoverySaveDraft?.({
+      docId,
+      doc: plain,
+      title: getDocumentTitleForSave(doc),
+    });
+    lastDraftSavedRevision = rev;
+    return true;
+  } catch (error) {
+    console.warn('[mind-recovery] auto-draft save failed', error);
+    return false;
+  }
+}
+
+async function applyRestoredDraft(nextDoc: any) {
+  if (!nextDoc || typeof nextDoc !== 'object' || !props.doc) return false;
+  if (editingSession.value) cancelEditingSession();
+  clearPersistTimer();
+  clearAutoDraftTimer();
+  clearImageInteraction('apply-restored-draft');
+  clearDragTransient('apply-restored-draft');
+  clearMarqueeTransient('apply-restored-draft');
+  clearRelationDraft({ suppressRender: true });
+  resetInteractionToIdle('apply-restored-draft');
+  hoverNodeId.value = null;
+  collapseTagHoverNodeId.value = null;
+  collapseTagStickyNodeId.value = null;
+  setSelection([], null);
+  setSelectedRelation(null, { suppressRender: true });
+
+  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
+  try {
+    for (const key of Object.keys(props.doc)) {
+      delete props.doc[key];
+    }
+    Object.assign(props.doc, nextDoc);
+    ensureMindRoots(props.doc);
+    history.clear();
+    contentRevision.value = Math.max(contentRevision.value, lastSavedContentRevision.value) + 1;
+    lastDraftSavedRevision = contentRevision.value;
+    saveError.value = null;
+    await redrawAllInternal('apply-restored-draft', { restoreViewport: true });
+  } finally {
+    releaseDocWatchSuppression();
+  }
+  emitSaveState(props.filePath ?? null);
+  emitNodeCountState();
+  syncStylePanelFromSelection();
+  requestRender();
+  return true;
+}
+
+async function reloadFromDisk() {
+  const docId = props.docId;
+  if (!docId || !props.doc) return false;
+  try {
+    if (editingSession.value) cancelEditingSession();
+    clearPersistTimer();
+    clearAutoDraftTimer();
+    clearImageInteraction('reload-from-disk');
+    clearDragTransient('reload-from-disk');
+    clearMarqueeTransient('reload-from-disk');
+    clearRelationDraft({ suppressRender: true });
+    resetInteractionToIdle('reload-from-disk');
+    hoverNodeId.value = null;
+    collapseTagHoverNodeId.value = null;
+    collapseTagStickyNodeId.value = null;
+    setSelection([], null);
+    setSelectedRelation(null, { suppressRender: true });
+
+    const reloaded = await window.electronAPI.amind.reloadFromDisk?.({ docId });
+    if (!reloaded?.ok || !reloaded?.doc) return false;
+
+    const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
+    try {
+      for (const key of Object.keys(props.doc)) {
+        delete props.doc[key];
+      }
+      Object.assign(props.doc, reloaded.doc);
+      ensureMindRoots(props.doc);
+      history.clear();
+      contentRevision.value += 1;
+      lastSavedContentRevision.value = contentRevision.value;
+      lastDraftSavedRevision = -1;
+      saveError.value = null;
+      if (typeof reloaded.filePath === 'string') {
+        emit('filePathChange', reloaded.filePath);
+      }
+      emit('docReloaded', {
+        doc: props.doc,
+        filePath: reloaded.filePath ?? props.filePath ?? null,
+      });
+      await redrawAllInternal('reload-from-disk', { restoreViewport: true });
+    } finally {
+      releaseDocWatchSuppression();
+    }
+    emitSaveState(reloaded.filePath ?? props.filePath ?? null);
+    emitNodeCountState();
+    syncStylePanelFromSelection();
+    requestRender();
+    return true;
+  } catch (error) {
+    console.error('[mind-reload-from-disk]', error);
+    const message = error instanceof Error ? error.message : '从磁盘重新加载失败';
+    if (typeof window.$toast === 'function') {
+      window.$toast({ title: message, type: 'error' });
+    } else {
+      window.alert(message);
+    }
+    return false;
+  }
+}
+
 const { saveDocument, saveDocumentAs } = useSaveFlow({
   getDoc: () => props.doc,
   getDocId: () => props.docId,
@@ -8120,6 +10482,7 @@ const { saveDocument, saveDocumentAs } = useSaveFlow({
   saveError,
   contentRevision,
   lastSavedContentRevision,
+  reloadFromDisk,
   getRemoteBinding: () => getRemoteBinding(props.doc),
   saveRemoteDocument,
   clearRemoteBindingOnFailure: async () => {
@@ -8160,74 +10523,10 @@ function getSearchResultsExportBaseName() {
   return sanitizeExportBaseName(`${getDocumentTitleForExport()}-${suffix}`);
 }
 
-function collectAncestorNodeIdsFromIndex(
-  startNodeId: string | null | undefined,
-  nextParentIndex: Map<string, { parentId: string; index: number }>
-) {
-  const ids: string[] = [];
-  let currentId = startNodeId ?? null;
-  while (currentId) {
-    ids.push(currentId);
-    const parentInfo = nextParentIndex.get(currentId);
-    currentId = parentInfo?.parentId ?? null;
-  }
-  return ids;
-}
-
 function buildSearchResultsExportDoc(resultNodeIds: string[]) {
   if (!props.doc) return null;
-  const exportDoc = toPlainDoc(props.doc);
-  ensureMultiMindDoc(exportDoc);
-  const activeMind = getActiveMind(exportDoc);
-  if (!activeMind) return null;
-  const nodes = activeMind.nodes as Record<string, any> | null | undefined;
-  if (!nodes) return null;
-  const parentIndex = buildParentIndex(nodes);
-  const includedNodeIds = new Set<string>();
-  for (const nodeId of resultNodeIds) {
-    if (!nodes[nodeId]) continue;
-    collectAncestorNodeIdsFromIndex(nodeId, parentIndex).forEach((ancestorId) => includedNodeIds.add(ancestorId));
-    collectSubtreeNodeIds(nodes, nodeId).forEach((descendantId) => includedNodeIds.add(descendantId));
-  }
-  const rootId = typeof activeMind.roots?.[0]?.rootId === 'string' ? activeMind.roots[0].rootId : null;
-  if (rootId && nodes[rootId]) includedNodeIds.add(rootId);
-  if (!includedNodeIds.size || (rootId && !includedNodeIds.has(rootId))) return null;
-
-  const nextNodes: Record<string, any> = {};
-  for (const nodeId of includedNodeIds) {
-    const node = nodes[nodeId];
-    if (!node) continue;
-    const clonedNode = JSON.parse(JSON.stringify(node));
-    const children = Array.isArray(clonedNode.children) ? clonedNode.children : [];
-    clonedNode.children = children.filter((childId: string) => typeof childId === 'string' && includedNodeIds.has(childId));
-    nextNodes[nodeId] = clonedNode;
-  }
-  if (rootId && !nextNodes[rootId]) return null;
-
   const exportTitle = `${getDocumentTitleForExport()} - ${searchPanelTab.value === 'text' ? '搜索结果' : '标记结果'}`;
-  activeMind.nodes = nextNodes;
-  activeMind.title = exportTitle;
-  activeMind.roots = Array.isArray(activeMind.roots)
-    ? activeMind.roots.filter((root: any) => typeof root?.rootId === 'string' && !!nextNodes[root.rootId])
-    : [];
-  activeMind.view = {
-    ...(activeMind.view ?? {}),
-    viewport: {},
-  };
-  const activeMindId = typeof activeMind.id === 'string' && activeMind.id ? activeMind.id : 'mind-1';
-  exportDoc.mind = {
-    ...(exportDoc.mind ?? {}),
-    activeMindId,
-    order: [activeMindId],
-    minds: {
-      [activeMindId]: activeMind,
-    },
-  };
-  exportDoc.manifest = {
-    ...(exportDoc.manifest ?? {}),
-    title: exportTitle,
-  };
-  return exportDoc;
+  return buildFilteredSearchExportDoc(props.doc, resultNodeIds, exportTitle);
 }
 
 async function exportPlainDocAsXmind(doc: any, defaultPath: string) {
@@ -8308,6 +10607,12 @@ async function exportXmind() {
       defaultPath,
       thumbnailBytes: thumbnailBytes ?? undefined,
     });
+    if (result?.filePath && result?.skippedUnreachableNodes > 0) {
+      window.$toast?.({
+        title: `已跳过 ${result.skippedUnreachableNodes} 个历史残留节点并导出 XMind`,
+        type: 'success',
+      });
+    }
     return !!result?.filePath;
   } catch (error) {
     console.error('[mind-export-xmind]', error);
@@ -8365,12 +10670,352 @@ async function exportJson() {
   }
 }
 
+async function exportPng() {
+  if (!props.doc || !props.docId) return false;
+  try {
+    clearPersistTimer();
+    if (editingSession.value) commitEditingSession();
+    await flushPendingDocumentMutation();
+    ensureMindRoots(props.doc);
+    const rendered = await exportMindHighResPng(props.doc, { dpr: 2 });
+    if (!rendered?.bytes?.length) {
+      window.$toast?.({ title: '生成高清图片失败', type: 'error' });
+      return false;
+    }
+    const defaultPath = `${getExportXmindBaseName(props.doc, props.filePath)}.png`;
+    const result = await window.electronAPI.amind.exportPngDialog({
+      defaultPath,
+      bytes: rendered.bytes,
+    });
+    if (result?.filePath) {
+      window.$toast?.({ title: '已导出高清 PNG 图片', type: 'success' });
+      return true;
+    }
+    return false;
+  } catch (error) {
+    console.error('[mind-export-png]', error);
+    const title = error instanceof Error ? error.message : '导出 PNG 失败';
+    window.$toast?.({ title, type: 'error' });
+    return false;
+  }
+}
+
+async function exportSvg(rootNodeId?: string | null) {
+  if (!props.doc) return false;
+  try {
+    clearPersistTimer();
+    if (editingSession.value) commitEditingSession();
+    await flushPendingDocumentMutation();
+    ensureMindRoots(props.doc);
+    const rendered = await exportMindSvg(props.doc, { rootNodeId: rootNodeId ?? undefined });
+    if (!rendered?.svg) {
+      window.$toast?.({ title: '生成 SVG 矢量图失败', type: 'error' });
+      return false;
+    }
+    const branchTitle = rootNodeId ? (getNodePlainText(getNodeById(rootNodeId)) || '分支').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) : null;
+    const defaultPath = `${branchTitle || getExportXmindBaseName(props.doc, props.filePath)}.svg`;
+    if (typeof window.electronAPI?.amind?.exportSvgDialog === 'function') {
+      try {
+        const result = await window.electronAPI.amind.exportSvgDialog({
+          defaultPath,
+          svg: rendered.svg,
+        });
+        if (result?.filePath) {
+          window.$toast?.({ title: '已导出 SVG 矢量图', type: 'success' });
+          return true;
+        }
+        return false;
+      } catch (ipcErr) {
+        const msg = ipcErr instanceof Error ? ipcErr.message : String(ipcErr);
+        if (!msg.includes('No handler registered')) throw ipcErr;
+      }
+    }
+    const blob = new Blob([rendered.svg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = defaultPath;
+    a.click();
+    URL.revokeObjectURL(url);
+    window.$toast?.({ title: '已导出 SVG 矢量图', type: 'success' });
+    return true;
+  } catch (error) {
+    console.error('[mind-export-svg]', error);
+    window.$toast?.({ title: error instanceof Error ? error.message : '导出 SVG 失败', type: 'error' });
+    return false;
+  }
+}
+
+async function exportPdf(rootNodeId?: string | null) {
+  if (!props.doc) return false;
+  try {
+    clearPersistTimer();
+    if (editingSession.value) commitEditingSession();
+    await flushPendingDocumentMutation();
+    ensureMindRoots(props.doc);
+    const rendered = await exportMindSvg(props.doc, { rootNodeId: rootNodeId ?? undefined });
+    if (!rendered?.svg) {
+      window.$toast?.({ title: '生成 PDF 文档失败', type: 'error' });
+      return false;
+    }
+    const branchTitle = rootNodeId ? (getNodePlainText(getNodeById(rootNodeId)) || '分支').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) : null;
+    const defaultPath = `${branchTitle || getExportXmindBaseName(props.doc, props.filePath)}.pdf`;
+    if (typeof window.electronAPI?.amind?.exportPdfDialog === 'function') {
+      try {
+        const result = await window.electronAPI.amind.exportPdfDialog({
+          defaultPath,
+          svg: rendered.svg,
+          width: rendered.width,
+          height: rendered.height,
+        });
+        if (result?.filePath) {
+          window.$toast?.({ title: '已导出 PDF 文档', type: 'success' });
+          return true;
+        }
+        return false;
+      } catch (ipcErr) {
+        const msg = ipcErr instanceof Error ? ipcErr.message : String(ipcErr);
+        if (msg.includes('No handler registered')) {
+          window.$toast?.({ title: '请先重启桌面端应用以启用 PDF 矢量打印能力', type: 'error' });
+          return false;
+        }
+        throw ipcErr;
+      }
+    }
+    window.$toast?.({ title: '当前环境不支持直接导出 PDF', type: 'error' });
+    return false;
+  } catch (error) {
+    console.error('[mind-export-pdf]', error);
+    window.$toast?.({ title: error instanceof Error ? error.message : '导出 PDF 失败', type: 'error' });
+    return false;
+  }
+}
+
+async function exportBranchAs(nodeId: string, format: 'png' | 'svg' | 'pdf' | 'xmind' | 'markdown') {
+  if (!props.doc || !nodeId) return false;
+  const safeBase = (getNodePlainText(getNodeById(nodeId)) || '分支')
+    .replace(/[\\/:*?"<>|\s]+/g, '_')
+    .slice(0, 40) || '分支';
+  if (format === 'svg') return exportSvg(nodeId);
+  if (format === 'pdf') return exportPdf(nodeId);
+  try {
+    if (editingSession.value) commitEditingSession();
+    await flushPendingDocumentMutation();
+    if (format === 'png') {
+      const rendered = await exportMindHighResPng(props.doc, { rootNodeId: nodeId, dpr: 2 });
+      if (!rendered?.bytes?.length) {
+        window.$toast?.({ title: '生成分支 PNG 失败', type: 'error' });
+        return false;
+      }
+      const result = await window.electronAPI.amind.exportPngDialog({
+        defaultPath: `${safeBase}.png`,
+        bytes: rendered.bytes,
+      });
+      if (result?.filePath) {
+        window.$toast?.({ title: '已导出分支 PNG 图片', type: 'success' });
+        return true;
+      }
+      return false;
+    }
+    const branchDoc = buildBranchSubtreeDoc(props.doc, nodeId);
+    if (!branchDoc) return false;
+    if (format === 'xmind') {
+      const exported = await exportPlainDocAsXmind(branchDoc, `${safeBase}.xmind`);
+      if (exported) window.$toast?.({ title: '已导出分支 XMind', type: 'success' });
+      return exported;
+    }
+    if (format === 'markdown') {
+      const result = await window.electronAPI.amind.exportMarkdownDocDialog({
+        doc: branchDoc,
+        defaultPath: `${safeBase}.md`,
+      });
+      if (result?.filePath) {
+        window.$toast?.({ title: '已导出分支 Markdown', type: 'success' });
+        return true;
+      }
+      return false;
+    }
+    return false;
+  } catch (error) {
+    console.error('[mind-export-branch]', error);
+    window.$toast?.({ title: error instanceof Error ? error.message : '导出分支失败', type: 'error' });
+    return false;
+  }
+}
+
+async function writePngViaWebClipboard(bytes: Uint8Array) {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+    return false;
+  }
+  const pngBlob = new Blob([Uint8Array.from(bytes)], { type: 'image/png' });
+  const writeOnce = () => navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+  try {
+    if (!document.hasFocus()) {
+      window.focus();
+      await new Promise((resolve) => window.setTimeout(resolve, 60));
+    }
+    await writeOnce();
+    return true;
+  } catch (error) {
+    // Native context menu dismissal can momentarily blur the window; refocus and retry once.
+    if (error instanceof DOMException && error.name === 'NotAllowedError') {
+      window.focus();
+      await new Promise((resolve) => window.setTimeout(resolve, 100));
+      await writeOnce();
+      return true;
+    }
+    throw error;
+  }
+}
+
+async function copyBranchAsImage(nodeId: string) {
+  if (!props.doc || !nodeId) return false;
+  try {
+    if (editingSession.value) commitEditingSession();
+    await flushPendingDocumentMutation();
+    const rendered = await exportMindHighResPng(props.doc, { rootNodeId: nodeId, dpr: 2 });
+    if (!rendered?.bytes?.length) {
+      window.$toast?.({ title: '生成分支图片失败', type: 'error' });
+      return false;
+    }
+    let copied = false;
+    if (typeof window.electronAPI?.mindClipboard?.writePngImage === 'function') {
+      copied = await window.electronAPI.mindClipboard.writePngImage({
+        bytes: rendered.bytes,
+      });
+    }
+    if (!copied) {
+      copied = await writePngViaWebClipboard(rendered.bytes);
+    }
+    if (copied) {
+      window.$toast?.({ title: '已复制分支图片到剪贴板', type: 'success' });
+      return true;
+    }
+    window.$toast?.({ title: '写入剪贴板失败', type: 'error' });
+    return false;
+  } catch (error) {
+    console.error('[mind-copy-branch-image]', error);
+    const title = error instanceof Error ? error.message : '复制分支图片失败';
+    window.$toast?.({ title, type: 'error' });
+    return false;
+  }
+}
+
+function resetTransientBeforeBoardChange(reason: string) {
+  if (editingSession.value) commitEditingSession();
+  drillDownRootId.value = null;
+  closeAccessoryPopover();
+  hoveredAccessory.value = null;
+  clearPersistTimer();
+  writeViewportToDoc();
+  clearImageInteraction(reason);
+  clearDragTransient(reason);
+  clearMarqueeTransient(reason);
+  clearRelationDraft({ suppressRender: true });
+  resetInteractionToIdle(reason);
+  hoverNodeId.value = null;
+  collapseTagHoverNodeId.value = null;
+  collapseTagStickyNodeId.value = null;
+  setSelection([], null);
+  setSelectedRelation(null, { suppressRender: true });
+}
+
+async function addMindBoard(title?: string) {
+  if (!props.doc) return false;
+  resetTransientBeforeBoardChange('add-mind-board');
+  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
+  const result = addMindBoardToDoc(props.doc, { title, maxBoards: MAX_MIND_BOARDS });
+  if (!result.ok) {
+    releaseDocWatchSuppression();
+    if (result.reason === 'limit') {
+      window.$toast?.({ title: `最多支持 ${MAX_MIND_BOARDS} 个画板（兼容 XMind 导出）`, type: 'warning' });
+    }
+    return false;
+  }
+  history.clear();
+  try {
+    await applyDocumentMutation('mind-board-add');
+    await redrawAllInternal('mind-board-add', { restoreViewport: true });
+  } finally {
+    releaseDocWatchSuppression();
+  }
+  emitSaveState();
+  emitNodeCountState();
+  syncStylePanelFromSelection();
+  requestRender();
+  return true;
+}
+
+async function duplicateMindBoard(boardId: string) {
+  if (!props.doc || !boardId) return false;
+  resetTransientBeforeBoardChange('duplicate-mind-board');
+  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
+  const result = duplicateMindBoardInDoc(props.doc, boardId, { maxBoards: MAX_MIND_BOARDS });
+  if (!result.ok) {
+    releaseDocWatchSuppression();
+    if (result.reason === 'limit') {
+      window.$toast?.({ title: `最多支持 ${MAX_MIND_BOARDS} 个画板（兼容 XMind 导出）`, type: 'warning' });
+    }
+    return false;
+  }
+  history.clear();
+  try {
+    await applyDocumentMutation('mind-board-duplicate');
+    await redrawAllInternal('mind-board-duplicate', { restoreViewport: true });
+  } finally {
+    releaseDocWatchSuppression();
+  }
+  emitSaveState();
+  emitNodeCountState();
+  syncStylePanelFromSelection();
+  requestRender();
+  return true;
+}
+
+async function deleteMindBoard(boardId: string, options: { skipConfirm?: boolean } = {}) {
+  if (!props.doc || !boardId) return false;
+  ensureMultiMindDoc(props.doc);
+  if ((props.doc?.mind?.order?.length ?? 0) <= 1) {
+    window.$toast?.({ title: '至少保留 1 个画板', type: 'warning' });
+    return false;
+  }
+  const board = props.doc?.mind?.minds?.[boardId];
+  if (!board) return false;
+  const nodeCount = board?.nodes && typeof board.nodes === 'object' ? Object.keys(board.nodes).length : 0;
+  if (!options.skipConfirm && nodeCount > 1) {
+    const confirmed = window.confirm(`确定要删除画板「${board.title || '未命名画板'}」（含 ${nodeCount} 个主题）吗？删除后无法撤销。`);
+    if (!confirmed) return false;
+  }
+  resetTransientBeforeBoardChange('delete-mind-board');
+  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
+  const result = deleteMindBoardFromDoc(props.doc, boardId);
+  if (!result.ok) {
+    releaseDocWatchSuppression();
+    return false;
+  }
+  history.clear();
+  try {
+    await applyDocumentMutation('mind-board-delete');
+    await redrawAllInternal('mind-board-delete', { restoreViewport: true });
+  } finally {
+    releaseDocWatchSuppression();
+  }
+  emitSaveState();
+  emitNodeCountState();
+  syncStylePanelFromSelection();
+  requestRender();
+  return true;
+}
+
 async function switchMindBoard(boardId: string) {
   if (!props.doc) return false;
   const activeBoardId = getActiveMind(props.doc)?.id ?? null;
   if (!boardId || boardId === activeBoardId) return true;
 
   if (editingSession.value) commitEditingSession();
+  drillDownRootId.value = null;
+  closeAccessoryPopover();
+  hoveredAccessory.value = null;
   clearPersistTimer();
   writeViewportToDoc();
   clearImageInteraction('switch-mind-board');
@@ -8389,7 +11034,6 @@ async function switchMindBoard(boardId: string) {
     return false;
   }
 
-  markContentDirty();
   emitSaveState();
   try {
     await redrawAllInternal('switch-mind-board', { restoreViewport: true });
@@ -8600,6 +11244,122 @@ function zoomTo(scale: number) {
   const nextScale = clampScale(scale, getMinCameraScale(), MAX_CAMERA_SCALE);
   zoomAtViewportPoint(viewportW.value / 2, viewportH.value / 2, nextScale);
   requestRender();
+  schedulePersistViewport();
+}
+
+function fitToCanvas() {
+  if (!layoutBounds.value) return;
+  fitAndCenterCamera(layoutBounds.value);
+  requestRender();
+  schedulePersistViewport();
+}
+
+function centerOnRoot() {
+  const activeMind = getActiveMind(props.doc);
+  const mainRootId = activeMind?.roots?.[0]?.rootId ?? null;
+  const rootRect = mainRootId ? worldBoxes.value.get(mainRootId) : null;
+  if (rootRect && viewportW.value > 0 && viewportH.value > 0) {
+    const targetScale = 1;
+    const centerX = (rootRect.x1 + rootRect.x2) / 2;
+    const centerY = (rootRect.y1 + rootRect.y2) / 2;
+    setCamera({
+      scale: targetScale,
+      tx: viewportW.value / 2 - centerX * targetScale,
+      ty: viewportH.value / 2 - centerY * targetScale,
+    });
+  } else if (layoutBounds.value) {
+    centerCamera(1, layoutBounds.value);
+  }
+  requestRender();
+  schedulePersistViewport();
+}
+
+function onMinimapNavigate(payload: { worldX: number; worldY: number }) {
+  if (viewportW.value <= 0 || viewportH.value <= 0) return;
+  const s = camera.value.scale;
+  setCamera({
+    scale: s,
+    tx: viewportW.value / 2 - payload.worldX * s,
+    ty: viewportH.value / 2 - payload.worldY * s,
+  });
+  requestRender();
+}
+
+function onMinimapNavigateEnd() {
+  schedulePersistViewport();
+}
+
+function expandToLevel(level: number | 'all') {
+  const activeMind = getActiveMind(props.doc);
+  const nodes = getMindNodes();
+  if (!activeMind || !nodes) return false;
+  if (editingSession.value) commitEditingSession();
+
+  const changedStateByNodeId = new Map<string, { before: boolean; after: boolean }>();
+  const visited = new Set<string>();
+  const rootIds: string[] = Array.isArray(activeMind.roots)
+    ? activeMind.roots.map((r: any) => r?.rootId).filter((id: any): id is string => typeof id === 'string' && !!nodes[id])
+    : [];
+
+  const traverse = (nodeId: string, depth: number) => {
+    if (!nodeId || visited.has(nodeId)) return;
+    visited.add(nodeId);
+    const node = nodes[nodeId];
+    if (!node) return;
+    const children = Array.isArray(node.children) ? node.children : [];
+    if (children.length > 0) {
+      const before = !!node.collapsed;
+      const after = level === 'all' ? false : depth >= level;
+      if (before !== after) {
+        changedStateByNodeId.set(nodeId, { before, after });
+      }
+      for (const childId of children) {
+        traverse(childId, depth + 1);
+      }
+    }
+  };
+
+  for (const rootId of rootIds) {
+    traverse(rootId, 0);
+  }
+
+  if (!changedStateByNodeId.size) return false;
+  const previousSelection = snapshotSelection();
+  const changedIds = [...changedStateByNodeId.keys()];
+  const invalidateIds = Array.from(
+    new Set([
+      ...changedIds,
+      ...changedIds.flatMap((id) => collectSubtreeNodeIds(nodes, id)),
+      ...changedIds.flatMap((id) => collectAncestorNodeIds(id)),
+    ])
+  );
+
+  const applyLevelSnapshot = (which: 'before' | 'after', reason: string) => {
+    const currentNodes = getMindNodes();
+    if (!currentNodes) return;
+    changedStateByNodeId.forEach((state, nodeId) => {
+      const target = currentNodes[nodeId];
+      if (!target) return;
+      target.collapsed = which === 'after' ? state.after : state.before;
+    });
+    setSelection(previousSelection.ids, previousSelection.primaryId, { suppressRender: true, suppressFocus: true });
+    const rootAnchorSnapshots = snapshotRootBodyAnchors(rootIds);
+    void applyDocumentMutation(reason, {
+      markDirty: false,
+      invalidateSubtreeHeightNodeIds: invalidateIds,
+      reuseDescendantCounts: true,
+      reuseParentIndex: true,
+      rootAnchorSnapshots,
+    });
+  };
+
+  executeCommand({
+    name: `ExpandToLevel(${level})`,
+    do: () => applyLevelSnapshot('after', 'expand-to-level'),
+    undo: () => applyLevelSnapshot('before', 'undo-expand-to-level'),
+    redo: () => applyLevelSnapshot('after', 'redo-expand-to-level'),
+  });
+  return true;
 }
 
 watch(() => camera.value.scale, (s) => { emit('scaleChange', s); });
@@ -8607,11 +11367,21 @@ watch(() => camera.value.scale, (s) => { emit('scaleChange', s); });
 defineExpose({
   saveDocument,
   saveDocumentAs,
+  reloadFromDisk,
+  applyRestoredDraft,
+  flushRecoveryDraftNow,
   exportXmind,
   exportMarkdown,
   exportJson,
+  exportPng,
+  exportSvg,
+  exportPdf,
+  copyBranchAsImage,
   switchMindBoard,
   renameMindBoard,
+  addMindBoard,
+  duplicateMindBoard,
+  deleteMindBoard,
   updateRemoteBindingState,
   saveToRemoteBindingTarget,
   refreshSaveStatePresentation,
@@ -8619,7 +11389,14 @@ defineExpose({
   triggerHeaderChildBranchAction,
   triggerHeaderRelationAction,
   triggerHeaderSummaryAction,
+  triggerHeaderBoundaryAction,
   zoomTo,
+  fitToCanvas,
+  centerOnRoot,
+  expandToLevel,
+  toggleShortcutsModal,
+  setViewMode,
+  toggleViewMode,
   handleMindMcpRequest,
   needsCloseConfirmation: () => shouldConfirmClose.value,
   requestDocumentClose,
@@ -9316,7 +12093,7 @@ function buildMoveCommand(dropTarget: DragDropTarget): {
         beforeChildrenByParent,
         afterChildrenByParent,
         touchedParentIds: [dropTarget.toParentId],
-        invalidateSubtreeHeightNodeIds: Array.from(new Set(collectAncestorNodeIds(dropTarget.toParentId))),
+        invalidateSubtreeHeightNodeIds: Array.from(new Set([freeRootId, ...collectAncestorNodeIds(dropTarget.toParentId)])),
         forceFullEdgeRebuild: true,
         previousSelection: snapshotSelection(),
         nextSelection: {
@@ -9499,8 +12276,12 @@ function buildMoveCommand(dropTarget: DragDropTarget): {
       beforeChildrenByParent,
       afterChildrenByParent,
       touchedParentIds: affectedParentIds,
-      invalidateSubtreeHeightNodeIds,
-      forceFullEdgeRebuild: previousMovingRootEntries.length > 0,
+      invalidateSubtreeHeightNodeIds: Array.from(new Set([...invalidateSubtreeHeightNodeIds, ...movingRootIds])),
+      forceFullEdgeRebuild:
+        previousMovingRootEntries.length > 0 ||
+        sourceInfos.some(
+          (info) => resolveRootNodeId(info.fromParentId) !== resolveRootNodeId(dropTarget.toParentId)
+        ),
       previousSelection: snapshotSelection(),
       nextSelection: {
         ids: movingRootIds,
@@ -10438,9 +13219,11 @@ function createAddSummariesCommand(candidates: SummaryCreationCandidate[]): Comm
       setSelection(createdSummaryNodeIds, createdSummaryNodeIds[0] ?? null, { suppressFocus: true });
     }
     void applyDocumentMutation(reason, {
-      ensureVisibleNodeIds: createdSummaryNodeIds,
+      ensureVisibleNodeIds: options.restoreSelection ? previousSelection.ids : createdSummaryNodeIds,
       touchedParentIds: parentIds,
+      removedNodeIds: options.restoreSelection ? createdSummaryNodeIds : undefined,
       invalidateSubtreeHeightNodeIds: invalidateNodeIds,
+      forceFullEdgeRebuild: true,
     });
   };
 
@@ -10813,10 +13596,17 @@ function onWindowCopy(event: ClipboardEvent) {
   if (clipboardState.type === 'empty') return;
   const systemClipboardText = getNodeClipboardSystemText(clipboardState);
   lastCopiedNodeClipboardPlainText = systemClipboardText || null;
+  const serializedPayload = serializeNodeClipboardPayload(clipboardState);
   event.preventDefault();
   event.stopPropagation();
-  event.clipboardData?.setData(NODE_CLIPBOARD_MIME, serializeNodeClipboardPayload(clipboardState));
+  event.clipboardData?.setData(NODE_CLIPBOARD_MIME, serializedPayload);
   event.clipboardData?.setData('text/plain', systemClipboardText);
+  if (window.electronAPI?.mindClipboard?.writeNodeClipboard) {
+    void window.electronAPI.mindClipboard.writeNodeClipboard({
+      text: systemClipboardText,
+      payload: serializedPayload,
+    });
+  }
 }
 
 function createDeleteCommand(targetNodeId: string): Command | null {
@@ -11174,7 +13964,9 @@ function createBatchAddParentSelectionCommand(targetInfosInput: SelectionTargetI
   const newParentIds = groups.map((group) => group.newParentId);
   const touchedParentIds = Array.from(new Set(groups.flatMap((group) => [group.parentId, group.newParentId]).filter(Boolean)));
   const invalidateSubtreeHeightNodeIds = Array.from(
-    new Set(groups.flatMap((group) => [group.newParentId, ...collectAncestorNodeIds(group.parentId)]).filter(Boolean))
+    new Set(
+      groups.flatMap((group) => [group.newParentId, ...group.childIds, ...collectAncestorNodeIds(group.parentId)]).filter(Boolean)
+    )
   );
   if (shouldProfileAddParent) {
     noteMindPerfStep('prepare-incremental-mutation-options', {
@@ -11227,6 +14019,7 @@ function createBatchAddParentSelectionCommand(targetInfosInput: SelectionTargetI
 type ParsedPasteTextLine = {
   text: string;
   level: number;
+  markers?: string[];
 };
 
 function measurePasteLineIndent(rawLine: string) {
@@ -11239,28 +14032,82 @@ function measurePasteLineIndent(rawLine: string) {
   return column;
 }
 
+function parseMarkdownPasteLine(rawLine: string): {
+  text: string;
+  headingLevel: number | null;
+  indentColumn: number;
+  markers?: string[];
+} {
+  const indentColumn = measurePasteLineIndent(rawLine);
+  let trimmed = rawLine.trim();
+  const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+  if (headingMatch) {
+    return {
+      text: headingMatch[2].trim(),
+      headingLevel: headingMatch[1].length,
+      indentColumn,
+    };
+  }
+  let markers: string[] | undefined;
+  const checkboxMatch = /^(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(.*)$/.exec(trimmed);
+  if (checkboxMatch) {
+    if (checkboxMatch[1].toLowerCase() === 'x') {
+      markers = ['task:100'];
+    }
+    trimmed = checkboxMatch[2].trim();
+    return { text: trimmed, headingLevel: null, indentColumn, markers };
+  }
+  const listMatch = /^(?:[-*+]|\d+[.)])\s+(.*)$/.exec(trimmed);
+  if (listMatch) {
+    trimmed = listMatch[1].trim();
+  }
+  return { text: trimmed, headingLevel: null, indentColumn, markers };
+}
+
 function parseIndentedPasteTextLines(plainText: string): ParsedPasteTextLine[] {
   const rawLines = plainText.split(/\r\n|\n|\r/).filter((line) => line.trim().length > 0);
   const indentStack: number[] = [];
-  return rawLines.map((rawLine) => {
-    const indentColumn = measurePasteLineIndent(rawLine);
-    if (!indentStack.length) {
-      indentStack.push(indentColumn);
-    } else if (indentColumn > indentStack[indentStack.length - 1]) {
-      indentStack.push(indentColumn);
-    } else {
-      while (indentStack.length > 1 && indentColumn < indentStack[indentStack.length - 1]) {
-        indentStack.pop();
-      }
-      if (indentColumn !== indentStack[indentStack.length - 1]) {
-        indentStack[indentStack.length - 1] = indentColumn;
-      }
+  let minHeadingLevel = Number.POSITIVE_INFINITY;
+  let currentHeadingDepth = -1;
+  const parsedRaw = rawLines.map((rawLine) => parseMarkdownPasteLine(rawLine));
+  for (const entry of parsedRaw) {
+    if (entry.headingLevel != null && entry.headingLevel < minHeadingLevel) {
+      minHeadingLevel = entry.headingLevel;
     }
-    return {
-      text: rawLine.trim(),
-      level: Math.max(0, indentStack.length - 1),
-    };
-  });
+  }
+  const hasHeadings = Number.isFinite(minHeadingLevel);
+
+  return parsedRaw
+    .filter((entry) => entry.text.length > 0)
+    .map((entry) => {
+      if (entry.headingLevel != null) {
+        currentHeadingDepth = entry.headingLevel - minHeadingLevel;
+        indentStack.length = 0;
+        return {
+          text: entry.text,
+          level: Math.max(0, currentHeadingDepth),
+        };
+      }
+      const indentColumn = entry.indentColumn;
+      if (!indentStack.length) {
+        indentStack.push(indentColumn);
+      } else if (indentColumn > indentStack[indentStack.length - 1]) {
+        indentStack.push(indentColumn);
+      } else {
+        while (indentStack.length > 1 && indentColumn < indentStack[indentStack.length - 1]) {
+          indentStack.pop();
+        }
+        if (indentColumn !== indentStack[indentStack.length - 1]) {
+          indentStack[indentStack.length - 1] = indentColumn;
+        }
+      }
+      const listBaseOffset = hasHeadings && currentHeadingDepth >= 0 ? currentHeadingDepth + 1 : 0;
+      return {
+        text: entry.text,
+        level: Math.max(0, listBaseOffset + indentStack.length - 1),
+        markers: entry.markers,
+      };
+    });
 }
 
 function createPasteTextLinesCommand(targetParentId: string, lines: ParsedPasteTextLine[]): Command | null {
@@ -11269,6 +14116,7 @@ function createPasteTextLinesCommand(targetParentId: string, lines: ParsedPasteT
   const parentChildrenCount = Array.isArray(nodes?.[targetParentId]?.children) ? nodes?.[targetParentId]?.children.length : 0;
   const newNodeIds = lines.map(() => createNodeId());
   const lineByNodeId = Object.fromEntries(newNodeIds.map((nodeId, index) => [nodeId, lines[index]?.text ?? NEW_NODE_TEXT]));
+  const markersByNodeId = Object.fromEntries(newNodeIds.map((nodeId, index) => [nodeId, lines[index]?.markers]));
   const insertContextByNodeId = new Map<string, { parentId: string; insertIndex: number }>();
   const parentIds: string[] = [];
   newNodeIds.forEach((nodeId, index) => {
@@ -11296,13 +14144,19 @@ function createPasteTextLinesCommand(targetParentId: string, lines: ParsedPasteT
       setSelection,
       startEditing: () => undefined,
       applyMutation: applyDocumentMutation,
-      createNodeRecord: (nodeId: string) =>
-        createNodeRecord(
+      createNodeRecord: (nodeId: string) => {
+        const record = createNodeRecord(
           nodeId,
           lineByNodeId[nodeId] ?? NEW_NODE_TEXT,
           resolveNewChildRole(insertContextByNodeId.get(nodeId)?.parentId ?? targetParentId),
           insertContextByNodeId.get(nodeId)
-        ),
+        );
+        const markers = markersByNodeId[nodeId];
+        if (Array.isArray(markers) && markers.length) {
+          (record as any).markers = [...markers];
+        }
+        return record;
+      },
     },
     {
       parentIds,
@@ -11542,6 +14396,9 @@ function createCutCommand(targetNodeId: string): Command | null {
   const deleteCommand = createDeleteCommand(targetNodeId);
   if (!deleteCommand) return null;
 
+  const clipboardPayload = createClipboardStateFromSnapshots([snapshot], [targetNodeId]);
+  if (clipboardPayload.type === 'empty') return null;
+
   return createCutSubtreeCommand(
     {
       setClipboard: setInternalClipboard,
@@ -11550,14 +14407,7 @@ function createCutCommand(targetNodeId: string): Command | null {
     {
       targetNodeId,
       subtreeSize: snapshot.nodeCount,
-      clipboardPayload: {
-        type: 'single-subtree',
-        itemCount: 1,
-        totalNodeCount: snapshot.nodeCount,
-        items: [snapshot],
-        sourceNodeIds: [targetNodeId],
-        createdAt: Date.now(),
-      },
+      clipboardPayload,
       deleteCommand,
     }
   );
@@ -11729,6 +14579,8 @@ function createAddSiblingCommandAt(nodeId: string, options?: { insertBefore?: bo
   const mutationReason = insertBefore ? 'add-sibling-before' : 'add-sibling';
   const beforeSummaries = getNodeSummaries(parentNode);
   const afterSummaries = adjustSummariesForSiblingInsert(beforeSummaries, insertIndex);
+  const beforeBoundaries = getNodeBoundaries(parentNode);
+  const afterBoundaries = adjustBoundariesForSiblingInsert(beforeBoundaries, insertIndex);
 
   return {
     name: commandName,
@@ -11769,6 +14621,7 @@ function createAddSiblingCommandAt(nodeId: string, options?: { insertBefore?: bo
         ms: roundPerfMs(performance.now() - selectionStartedAt),
       });
       setNodeSummaries(currentParent, afterSummaries);
+      setNodeBoundaries(currentParent, afterBoundaries);
       void applyDocumentMutation(`history:${mutationReason}`, {
         ensureVisibleNodeId: newNodeId,
         invalidateSubtreeHeightNodeIds: [newNodeId, ...collectAncestorNodeIds(parentId)],
@@ -11783,6 +14636,7 @@ function createAddSiblingCommandAt(nodeId: string, options?: { insertBefore?: bo
       const nextIndex = currentParent.children.indexOf(newNodeId);
       if (nextIndex >= 0) currentParent.children.splice(nextIndex, 1);
       setNodeSummaries(currentParent, beforeSummaries);
+      setNodeBoundaries(currentParent, beforeBoundaries);
       delete currentNodes[newNodeId];
       const restoredSelectionId = resolveFallbackSelection(previousSelectionId, parentId);
       setSingleSelected(restoredSelectionId, { suppressRender: true, suppressFocus: true });
@@ -11803,6 +14657,7 @@ function createAddSiblingCommandAt(nodeId: string, options?: { insertBefore?: bo
       const nextIndex = Math.min(insertIndex, currentParent.children.length);
       if (!currentParent.children.includes(newNodeId)) currentParent.children.splice(nextIndex, 0, newNodeId);
       setNodeSummaries(currentParent, afterSummaries);
+      setNodeBoundaries(currentParent, afterBoundaries);
       setSingleSelected(newNodeId, { suppressRender: true });
       markNodePendingSpaceSelectAll(newNodeId);
       void applyDocumentMutation(`history:redo-${mutationReason}`, {
@@ -11924,10 +14779,13 @@ function rebuildSpatialCaches() {
   descendantCounts.value = buildDescendantCountMap(props.doc);
   parentIndexByNodeId.value = buildParentIndex(getMindNodes());
   spatialIndex.rebuild(worldBoxes.value);
-  rebuildEdgeCache(props.doc, worldBoxes.value);
+  rebuildEdgeCache(props.doc, worldBoxes.value, { drillRootId: drillDownRootId.value });
   rebuildRelationCache(props.doc, worldBoxes.value);
   if (selectedRelationId.value && !findRelationById(selectedRelationId.value)) {
     selectedRelationId.value = null;
+  }
+  if (selectedBoundaryId.value && !findBoundaryById(selectedBoundaryId.value)) {
+    selectedBoundaryId.value = null;
   }
   if (allRelationsSelected.value && !getMindRelations().length) {
     allRelationsSelected.value = false;
@@ -12110,6 +14968,9 @@ async function redrawAllInternal(
   resizeToViewport();
 
   if (props.doc) ensureMindRoots(props.doc);
+  if (drillDownRootId.value && !getMindNodes()?.[drillDownRootId.value]) {
+    drillDownRootId.value = null;
+  }
 
   if (options.invalidateSubtreeHeightNodeIds?.length) {
     invalidateSubtreeHeightCache(options.invalidateSubtreeHeightNodeIds);
@@ -12130,7 +14991,9 @@ async function redrawAllInternal(
   let nextWorldBoxes = buildWorldBoxes(props.doc, layoutLocal);
   worldBoxes.value = nextWorldBoxes;
   let worldBoxesBuildMs = performance.now() - worldBoxesStartedAt;
+  let didRunAnchorPass = false;
   if (options.rootAnchorSnapshots?.length && restoreRootBodyAnchors(options.rootAnchorSnapshots, nextWorldBoxes)) {
+    didRunAnchorPass = true;
     const anchorLayoutStartedAt = performance.now();
     rebuildLayout({
       preserveSubtreeHeightCache: options.preserveSubtreeHeightCache,
@@ -12139,8 +15002,15 @@ async function redrawAllInternal(
     });
     layoutRebuildMs += performance.now() - anchorLayoutStartedAt;
     layoutPerfMetrics = getLastLayoutPerfMetrics();
-    layoutTranslationOps = getLastLayoutTranslationOps();
-    layoutChangedNodeIds = options.useLayoutChangedNodeIds ? getLastLayoutChangedNodeIds() : [];
+    // Pass-2 layoutTranslationOps only reflect State 1 -> State 2, not State 0 -> State 2.
+    layoutTranslationOps = [];
+    if (options.useLayoutChangedNodeIds) {
+      const mergedChanged = new Set(layoutChangedNodeIds);
+      getLastLayoutChangedNodeIds().forEach((id) => mergedChanged.add(id));
+      layoutChangedNodeIds = Array.from(mergedChanged);
+    } else {
+      layoutChangedNodeIds = [];
+    }
     const anchorWorldBoxesStartedAt = performance.now();
     nextWorldBoxes = buildWorldBoxes(props.doc, layoutLocal);
     worldBoxes.value = nextWorldBoxes;
@@ -12200,16 +15070,15 @@ async function redrawAllInternal(
   const descendantCountsMs = performance.now() - descendantCountsStartedAt;
   parentIndexByNodeId.value = nextParentIndex;
   const spatialIndexStartedAt = performance.now();
-  if (changedNodeIds.length) {
-    spatialIndex.updateMany(worldBoxes.value, changedNodeIds);
-  } else {
-    spatialIndex.rebuild(worldBoxes.value);
-  }
+  // Always synchronize spatialIndex directly against previousWorldBoxes -> worldBoxes.value
+  // so collapse/delete/anchor-pass/coalesced mutations can NEVER leave shifted nodes in stale grid cells.
+  spatialIndex.syncWithWorldBoxes(previousWorldBoxes, worldBoxes.value);
   const spatialIndexMs = performance.now() - spatialIndexStartedAt;
   const edgeCacheStartedAt = performance.now();
   let edgeAffectedParentCount = 0;
   let edgeTranslatedParentCount = 0;
   if (
+    !didRunAnchorPass &&
     (changedNodeIds.length || options.touchedParentIds?.length) &&
     !options.removedNodeIds?.length &&
     !options.hiddenNodeIds?.length &&
@@ -12249,14 +15118,18 @@ async function redrawAllInternal(
       previousWorldBoxes,
       translatedParentOffsets,
       affectedParents: Array.from(affectedParents.entries()).map(([parentId, rootId]) => ({ parentId, rootId })),
+      drillRootId: drillDownRootId.value,
     });
     edgeTranslatedParentCount = edgeCacheResult?.translatedParentCount ?? 0;
   } else {
-    rebuildEdgeCache(props.doc, worldBoxes.value);
+    rebuildEdgeCache(props.doc, worldBoxes.value, { drillRootId: drillDownRootId.value });
   }
   rebuildRelationCache(props.doc, worldBoxes.value);
   if (selectedRelationId.value && !findRelationById(selectedRelationId.value)) {
     selectedRelationId.value = null;
+  }
+  if (selectedBoundaryId.value && !findBoundaryById(selectedBoundaryId.value)) {
+    selectedBoundaryId.value = null;
   }
   if (allRelationsSelected.value && !getMindRelations().length) {
     allRelationsSelected.value = false;
@@ -12420,6 +15293,15 @@ function updateHoverFromScreenPoint(screenX: number, screenY: number) {
   const markerHit = nextCollapseTagHoverId ? null : getMarkerHitAtWorldPoint(worldPoint);
   const nextHoverId = nextCollapseTagHoverId ?? markerHit?.nodeId ?? hitTest(screenX, screenY);
   const nextHoverRelationId = nextHoverId ? null : hitTestRelation(screenX, screenY, camera.value);
+  let nextHoverBoundaryId: string | null = null;
+  if (!nextHoverId && !nextHoverRelationId) {
+    const boundaryItems = collectMindBoundaryRects(getMindNodes() ?? {}, worldBoxes.value);
+    if (boundaryItems.length) {
+      const tolWorld = 8 / Math.max(camera.value.scale, 0.0001);
+      const bHit = hitTestMindBoundary(boundaryItems, worldPoint.x, worldPoint.y, tolWorld);
+      if (bHit) nextHoverBoundaryId = bHit.boundary.id;
+    }
+  }
 
   // Detect marker hover within the hovered node
   let nextHoveredMarker: { nodeId: string; index: number } | null = null;
@@ -12437,15 +15319,52 @@ function updateHoverFromScreenPoint(screenX: number, screenY: number) {
   const prevMarker = hoveredMarker.value;
   const markerChanged = (prevMarker?.nodeId !== nextHoveredMarker?.nodeId) || (prevMarker?.index !== nextHoveredMarker?.index);
 
+  // Detect accessory (note / link) hover within the hovered node
+  let nextHoveredAccessory: {
+    nodeId: string;
+    kind: NodeAccessoryKind;
+    value: string;
+    screenX: number;
+    screenY: number;
+  } | null = null;
+  if (nextHoverId && !nextCollapseTagHoverId && !nextHoveredMarker) {
+    const bodyRect = worldBoxes.value.get(nextHoverId);
+    const node = getMindNodes()?.[nextHoverId];
+    if (bodyRect && node) {
+      const accHit = hitTestNodeAccessory(node, bodyRect, worldPoint.x, worldPoint.y);
+      if (accHit) {
+        nextHoveredAccessory = {
+          nodeId: nextHoverId,
+          kind: accHit.kind,
+          value: accHit.value,
+          screenX,
+          screenY,
+        };
+      }
+    }
+  }
+  const prevAcc = hoveredAccessory.value;
+  const accessoryChanged =
+    prevAcc?.nodeId !== nextHoveredAccessory?.nodeId ||
+    prevAcc?.kind !== nextHoveredAccessory?.kind ||
+    prevAcc?.value !== nextHoveredAccessory?.value;
+  if (nextHoveredAccessory && !accessoryChanged) {
+    hoveredAccessory.value = nextHoveredAccessory;
+  }
+
   if (
     nextHoverId === hoverNodeId.value &&
     nextCollapseTagHoverId === collapseTagHoverNodeId.value &&
     nextHoverRelationId === hoverRelationId.value &&
-    !markerChanged
+    nextHoverBoundaryId === hoverBoundaryId.value &&
+    !markerChanged &&
+    !accessoryChanged
   ) return;
   hoverNodeId.value = nextHoverId;
   hoverRelationId.value = nextHoverRelationId;
+  hoverBoundaryId.value = nextHoverBoundaryId;
   hoveredMarker.value = nextHoveredMarker;
+  hoveredAccessory.value = nextHoveredAccessory;
   collapseTagHoverNodeId.value = nextCollapseTagHoverId;
   const nextActiveTagNodeId = nextCollapseTagHoverId ?? nextHoverId;
   if (nextActiveTagNodeId) keepCollapseTagVisible(nextActiveTagNodeId);
@@ -12562,12 +15481,86 @@ function onCanvasPointerDown(event: PointerEvent) {
     pointerDownNeedsRender = true;
   }
 
+  if (!isSecondaryPointerDown && selectedRelationId.value && !allRelationsSelected.value) {
+    const relHandle = hitTestRelationControlHandle(screenPoint.x, screenPoint.y, camera.value, selectedRelationId.value);
+    if (relHandle) {
+      const rel = findRelationById(selectedRelationId.value);
+      const geom = relationGeoms.value.get(selectedRelationId.value);
+      if (rel && geom) {
+        event.preventDefault();
+        event.stopPropagation();
+        editingNodeId.value = null;
+        capturePointer(event.pointerId, 'relation-handle-drag');
+        const snap = snapshotRelationEditableProps(rel);
+        relationHandleDrag.value = {
+          relationId: selectedRelationId.value,
+          handle: relHandle,
+          pointerId: event.pointerId,
+          beforeCp1: snap.cp1Offset ?? null,
+          beforeCp2: snap.cp2Offset ?? null,
+          startPoint: { ...geom.startPoint },
+          endPoint: { ...geom.endPoint },
+        };
+        setCanvasCursor('grabbing');
+        return;
+      }
+    }
+  }
+
+  if (!isSecondaryPointerDown && selectedIds.value.size === 1) {
+    const singleSelectedId = getPrimarySelectedId();
+    const nodes = getMindNodes();
+    if (singleSelectedId && nodes && isSummaryNode(nodes[singleSelectedId])) {
+      const tolWorld = 10 / Math.max(camera.value.scale, 0.0001);
+      const summaryHit = hitTestSummaryBracketHandle(nodes, worldBoxes.value, singleSelectedId, downWorld.x, downWorld.y, tolWorld);
+      if (summaryHit) {
+        event.preventDefault();
+        event.stopPropagation();
+        editingNodeId.value = null;
+        capturePointer(event.pointerId, 'summary-handle-drag');
+        summaryHandleDrag.value = {
+          parentId: summaryHit.geom.parentId,
+          summaryId: summaryHit.geom.summaryId,
+          summaryNodeId: summaryHit.geom.summaryNodeId,
+          handle: summaryHit.kind,
+          pointerId: event.pointerId,
+          beforeStart: summaryHit.geom.startIndex,
+          beforeEnd: summaryHit.geom.endIndex,
+          currentStart: summaryHit.geom.startIndex,
+          currentEnd: summaryHit.geom.endIndex,
+        };
+        setCanvasCursor('ns-resize');
+        return;
+      }
+    }
+  }
+
   if (!isSecondaryPointerDown && collapseTagNodeId) {
     event.preventDefault();
     event.stopPropagation();
     editingNodeId.value = null;
     void toggleNodeCollapsed(collapseTagNodeId);
     return;
+  }
+
+  if (!isSecondaryPointerDown && hitId && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    const hitBodyRect = worldBoxes.value.get(hitId);
+    const hitNode = getMindNodes()?.[hitId];
+    if (hitBodyRect && hitNode) {
+      const accHit = hitTestNodeAccessory(hitNode, hitBodyRect, downWorld.x, downWorld.y);
+      if (accHit) {
+        event.preventDefault();
+        event.stopPropagation();
+        editingNodeId.value = null;
+        setSingleSelected(hitId);
+        if (accHit.kind === 'note') {
+          openAccessoryPopoverForNode(hitId, 'note', { x: event.clientX, y: event.clientY });
+        } else if (accHit.kind === 'link') {
+          openNodeExternalLink(accHit.value);
+        }
+        return;
+      }
+    }
   }
 
   capturePointer(event.pointerId, 'pointerdown');
@@ -12673,6 +15666,23 @@ function onCanvasPointerDown(event: PointerEvent) {
     return;
   }
 
+  {
+    const boundaryItems = collectMindBoundaryRects(getMindNodes() ?? {}, worldBoxes.value);
+    if (boundaryItems.length) {
+      const tolWorld = 8 / Math.max(camera.value.scale, 0.0001);
+      const hitBoundary = hitTestMindBoundary(boundaryItems, downWorld.x, downWorld.y, tolWorld);
+      if (hitBoundary) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearRelationDraft({ suppressRender: true });
+        setSelectedBoundary(hitBoundary.boundary.id);
+        hoverBoundaryId.value = hitBoundary.boundary.id;
+        resetInteractionToIdle('pointerdown-boundary');
+        return;
+      }
+    }
+  }
+
   interactionState.value = {
     mode: 'pointerDownBlank',
     pointerId: event.pointerId,
@@ -12690,8 +15700,9 @@ function onCanvasPointerDown(event: PointerEvent) {
     shouldClearSelectionOnClick: !(event.ctrlKey || event.metaKey || event.shiftKey),
     dragCandidate: null,
   };
-  if (selectedRelationId.value || allRelationsSelected.value) {
+  if (selectedRelationId.value || selectedBoundaryId.value || allRelationsSelected.value) {
     selectedRelationId.value = null;
+    selectedBoundaryId.value = null;
     allRelationsSelected.value = false;
     pointerDownNeedsRender = true;
   }
@@ -12731,9 +15742,31 @@ async function onCanvasDoubleClick(event: MouseEvent) {
   if (collapseTagNodeId) return;
   const hitId = hitTest(screenX, screenY);
   if (!hitId) {
+    const hitRelId = hitTestRelation(screenX, screenY, camera.value);
+    if (hitRelId) {
+      event.preventDefault();
+      event.stopPropagation();
+      setSelection([], null, { suppressRender: true });
+      setSelectedRelation(hitRelId);
+      relationFocusLabelToken.value += 1;
+      return;
+    }
+    const dblWorldPoint = screenToWorld(camera.value, screenX, screenY);
+    const boundaryItems = collectMindBoundaryRects(getMindNodes() ?? {}, worldBoxes.value);
+    if (boundaryItems.length) {
+      const tolWorld = 8 / Math.max(camera.value.scale, 0.0001);
+      const hitBoundary = hitTestMindBoundary(boundaryItems, dblWorldPoint.x, dblWorldPoint.y, tolWorld);
+      if (hitBoundary) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSelectedBoundary(hitBoundary.boundary.id);
+        boundaryFocusTitleToken.value += 1;
+        return;
+      }
+    }
     event.preventDefault();
     event.stopPropagation();
-    const worldPoint = screenToWorld(camera.value, screenX, screenY);
+    const worldPoint = dblWorldPoint;
     const { command } = createFreeRootCommandAt(worldPoint);
     executeCommand(command);
     return;
@@ -12754,12 +15787,296 @@ async function onCanvasDoubleClick(event: MouseEvent) {
   startEditing(hitId, { mode: 'append', caretPlacement: 'end' });
 }
 
+type CopiedNodeStylePayload = {
+  style: Record<string, any> | null;
+  textMarks: RichTextMarks;
+};
+
+const copiedNodeStylePayload = ref<CopiedNodeStylePayload | null>(null);
+
+function extractUniformInlineMarksForStyleCopy(node: any): RichTextMarks {
+  const richText = getNodeRichText(node);
+  const firstInline = richText.blocks.flatMap((block) => block.inlines).find((inline) => inline.text.length > 0);
+  const marks: RichTextMarks = {};
+  if (firstInline?.marks?.bold) marks.bold = true;
+  if (firstInline?.marks?.italic) marks.italic = true;
+  if (firstInline?.marks?.underline) marks.underline = true;
+  if (firstInline?.marks?.strike) marks.strike = true;
+  if (firstInline?.marks?.color) marks.color = firstInline.marks.color;
+  if (Number.isFinite(firstInline?.marks?.fontSize)) marks.fontSize = firstInline!.marks!.fontSize;
+  if (firstInline?.marks?.fontFamily) marks.fontFamily = firstInline.marks.fontFamily;
+  return marks;
+}
+
+function copyNodeStyleFrom(nodeId: string) {
+  const node = getNodeById(nodeId);
+  if (!node) return false;
+  const resolvedTextStyle = getNodeTextStyle(node, { doc: props.doc, nodeId });
+  const clonedStyle = cloneNodeStyleSnapshot(node.style) ?? {};
+  if (!clonedStyle.text) clonedStyle.text = {};
+  if (clonedStyle.text.color == null && resolvedTextStyle.color) clonedStyle.text.color = resolvedTextStyle.color;
+  if (clonedStyle.text.fontSizePx == null && Number.isFinite(resolvedTextStyle.fontSizePx)) {
+    clonedStyle.text.fontSizePx = resolvedTextStyle.fontSizePx;
+  }
+  if (clonedStyle.text.fontWeight == null && Number.isFinite(resolvedTextStyle.fontWeight)) {
+    clonedStyle.text.fontWeight = resolvedTextStyle.fontWeight;
+  }
+  if (clonedStyle.text.fontStyle == null && resolvedTextStyle.fontStyle) {
+    clonedStyle.text.fontStyle = resolvedTextStyle.fontStyle;
+  }
+  if (clonedStyle.text.fontFamily == null && resolvedTextStyle.fontFamily) {
+    clonedStyle.text.fontFamily = resolvedTextStyle.fontFamily;
+  }
+  copiedNodeStylePayload.value = {
+    style: clonedStyle,
+    textMarks: extractUniformInlineMarksForStyleCopy(node),
+  };
+  return true;
+}
+
+function pasteCopiedNodeStyleTo(targetNodeIds: string[]) {
+  const copied = copiedNodeStylePayload.value;
+  if (!copied || !targetNodeIds.length) return false;
+  const command = createBatchNodePresentationCommand(targetNodeIds, {
+    name: 'BatchPasteNodeStyleCommand',
+    mutationReason: 'context-paste-style',
+    includeStyle: true,
+    includeLexical: true,
+    updateDraftNode: (draftNode) => {
+      draftNode.style = cloneNodeStyleSnapshot(copied.style) ?? {};
+      const copiedText = draftNode.style?.text ?? {};
+      const nextMarks = copied.textMarks;
+      setNodeLexicalState(
+        draftNode,
+        updateLexicalStateTextMarks(getNodeLexicalState(draftNode), (marks) => {
+          delete marks.bold;
+          delete marks.italic;
+          delete marks.underline;
+          delete marks.strike;
+          delete marks.color;
+          delete marks.fontSize;
+          delete marks.fontFamily;
+          if (nextMarks.bold || Number(copiedText.fontWeight) >= 700) marks.bold = true;
+          if (nextMarks.italic || copiedText.fontStyle === 'italic') marks.italic = true;
+          if (nextMarks.underline) marks.underline = true;
+          if (nextMarks.strike) marks.strike = true;
+          const color = nextMarks.color ?? copiedText.color;
+          if (typeof color === 'string' && color.trim()) marks.color = color;
+          const fontSize = nextMarks.fontSize ?? copiedText.fontSizePx;
+          if (Number.isFinite(fontSize)) marks.fontSize = Number(fontSize);
+          const fontFamily = nextMarks.fontFamily ?? copiedText.fontFamily;
+          if (typeof fontFamily === 'string' && fontFamily.trim()) marks.fontFamily = fontFamily;
+        })
+      );
+    },
+  });
+  if (!command) return false;
+  executeCommand(command);
+  scheduleStylePanelSync();
+  return true;
+}
+
+function resetNodeStyleFor(targetNodeIds: string[]) {
+  if (!targetNodeIds.length) return false;
+  const command = createBatchNodePresentationCommand(targetNodeIds, {
+    name: 'BatchResetNodeStyleCommand',
+    mutationReason: 'context-reset-style',
+    includeStyle: true,
+    includeLexical: true,
+    updateDraftNode: (draftNode, nodeId) => {
+      const parentInfo = findParentAndIndex(nodeId);
+      const role = getMindNodeRole(props.doc, nodeId);
+      const defaultStyle = createInitialNodeStyleForInsert({
+        role,
+        doc: props.doc,
+        parentId: parentInfo?.parentId ?? null,
+        insertIndex: parentInfo?.index ?? 0,
+      });
+      if (isSummaryNode(draftNode)) {
+        draftNode.style = {
+          shape: {
+            ...(defaultStyle?.shape ?? {}),
+            fill: '#F49D00',
+            stroke: '#111111',
+            fillPreset: 'solid',
+            borderPreset: 'clean',
+            strokeWidthPx: 2,
+          },
+          text: {
+            ...(defaultStyle?.text ?? {}),
+            color: '#111111',
+            fontWeight: 400,
+            fontStyle: 'normal',
+          },
+        };
+      } else {
+        draftNode.style = defaultStyle;
+      }
+      setNodeLexicalState(draftNode, lexicalStateFromPlainText(getNodePlainText(draftNode)));
+    },
+  });
+  if (!command) return false;
+  executeCommand(command);
+  scheduleStylePanelSync();
+  return true;
+}
+
+async function hasContextMenuPasteContent() {
+  if (getInternalClipboard().type !== 'empty') return true;
+  try {
+    const probe = await window.electronAPI?.mindClipboard?.readPastePayload?.({ probeOnly: true });
+    if (probe && typeof probe.hasContent === 'boolean') return probe.hasContent;
+  } catch {
+    // Fallback below when clipboard IPC is unavailable.
+  }
+  return false;
+}
+
+async function pasteFromContextMenu(targetParentIds: string[]) {
+  if (!targetParentIds.length) return false;
+  let electronPayload: Awaited<ReturnType<NonNullable<NonNullable<typeof window.electronAPI.mindClipboard>['readPastePayload']>>> | null = null;
+  try {
+    electronPayload = (await window.electronAPI?.mindClipboard?.readPastePayload?.({ probeOnly: false })) ?? null;
+  } catch {
+    electronPayload = null;
+  }
+
+  const nodeStateFromElectron = electronPayload?.nodePayload
+    ? deserializeNodeClipboardPayload(electronPayload.nodePayload)
+    : null;
+  const internalState = getInternalClipboard();
+  const nodeClipboardState =
+    nodeStateFromElectron ?? (internalState.type !== 'empty' ? internalState : null);
+
+  if (nodeClipboardState && nodeClipboardState.type !== 'empty' && nodeClipboardState.items.length) {
+    setInternalClipboard(nodeClipboardState);
+    executeCommand(
+      nodeClipboardState.type === 'multi-subtree'
+        ? createMultiTargetBatchPasteCommand(targetParentIds, nodeClipboardState)
+        : createMultiTargetPasteCommand(targetParentIds)
+    );
+    return true;
+  }
+
+  if (electronPayload?.hasImage && electronPayload.imagePngBase64) {
+    const binary = window.atob(electronPayload.imagePngBase64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const imageFile = new File([bytes], 'clipboard.png', { type: 'image/png' });
+    const afterImage = await createPastedNodeImage(imageFile);
+    executeCommand(
+      createCommandSequence(
+        'MultiTargetPasteImageCommand',
+        targetParentIds.map((targetNodeId) => {
+          const node = getNodeById(targetNodeId);
+          if (!node) return null;
+          return createSetNodeImageCommand(
+            {
+              getNodes: getMindNodes,
+              setSelection,
+              applyMutation: applyDocumentMutation,
+            },
+            {
+              nodeId: targetNodeId,
+              beforeImage: cloneNodeImage(getNodeImage(node)),
+              afterImage: cloneNodeImage(afterImage),
+              previousSelection: snapshotSelection(),
+              nextSelection: { ids: [targetNodeId], primaryId: targetNodeId },
+            }
+          );
+        })
+      )
+    );
+    return true;
+  }
+
+  let plainText = electronPayload?.text ?? '';
+  if (!plainText && navigator.clipboard?.readText) {
+    try {
+      plainText = await navigator.clipboard.readText();
+    } catch {
+      plainText = '';
+    }
+  }
+  const lines = parseIndentedPasteTextLines(plainText);
+  if (!lines.length) return false;
+  executeCommand(createMultiTargetPasteTextLinesCommand(targetParentIds, lines));
+  return true;
+}
+
+const canvasContextMenuRef = ref<InstanceType<typeof MindContextMenu> | null>(null);
+const isMacPlatform = computed(() => (window as any)?.electronAPI?.platform === 'darwin');
+
+function formatContextShortcut(
+  kind:
+    | 'space'
+    | 'tab'
+    | 'enter'
+    | 'add-sibling-before'
+    | 'add-parent'
+    | 'cut'
+    | 'copy'
+    | 'paste'
+    | 'delete'
+    | 'link'
+    | 'labels'
+    | 'drill'
+    | 'toggle-collapse'
+) {
+  const mac = isMacPlatform.value;
+  switch (kind) {
+    case 'space': return 'Space';
+    case 'tab': return 'Tab';
+    case 'enter': return mac ? '↵' : 'Enter';
+    case 'add-sibling-before': return mac ? '⇧↵' : 'Shift+Enter';
+    case 'add-parent': return mac ? '⌘↵' : 'Ctrl+Enter';
+    case 'cut': return mac ? '⌘X' : 'Ctrl+X';
+    case 'copy': return mac ? '⌘C' : 'Ctrl+C';
+    case 'paste': return mac ? '⌘V' : 'Ctrl+V';
+    case 'delete': return mac ? '⌫' : 'Del';
+    case 'link': return mac ? '⌘K' : 'Ctrl+K';
+    case 'labels': return mac ? '⌘L' : 'Ctrl+L';
+    case 'drill': return 'F6';
+    case 'toggle-collapse': return '/';
+  }
+}
+
+async function openCanvasPopupMenu(options: { x: number; y: number; items: MindContextMenuItem[] }) {
+  if (canvasContextMenuRef.value) {
+    return await canvasContextMenuRef.value.open(options);
+  }
+  return await window.electronAPI.wm.popupMenu(options);
+}
+
+function buildQuickMarkerContextSubmenu(hasAnyMarkers: boolean): MindContextMenuItem {
+  return {
+    id: 'quick-markers',
+    label: '标记',
+    icon: 'tag',
+    submenu: [
+      { id: 'marker:level:level1', label: '优先级 P1', imageSrc: getNodeMarkerItem('level:level1')?.src },
+      { id: 'marker:level:level2', label: '优先级 P2', imageSrc: getNodeMarkerItem('level:level2')?.src },
+      { id: 'marker:level:level3', label: '优先级 P3', imageSrc: getNodeMarkerItem('level:level3')?.src },
+      { type: 'separator' },
+      { id: 'marker:task:100', label: '通过（已完成）', imageSrc: getNodeMarkerItem('task:100')?.src },
+      { id: 'marker:other:error', label: '失败 / 阻塞', imageSrc: getNodeMarkerItem('other:error')?.src },
+      { id: 'marker:other:question', label: '待确认（问号）', imageSrc: getNodeMarkerItem('other:question')?.src },
+      { id: 'marker:other:ignore', label: '忽略 / 跳过', imageSrc: getNodeMarkerItem('other:ignore')?.src },
+      { type: 'separator' },
+      { id: 'clear-markers', label: '清除所有标记', icon: 'eraser', enabled: hasAnyMarkers },
+    ],
+  };
+}
+
 async function onCanvasContextMenu(event: MouseEvent) {
   if (performance.now() <= suppressCanvasContextMenuUntil) {
     suppressCanvasContextMenuUntil = 0;
     event.preventDefault();
     event.stopPropagation();
     return;
+  }
+  if (interactionState.value.mode === 'pointerDownSecondary') {
+    resetInteractionToIdle('contextmenu-open');
   }
   const canvas = canvasRef.value;
   if (!canvas) return;
@@ -12771,10 +16088,10 @@ async function onCanvasContextMenu(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
     focusViewportWithoutScroll();
-    const action = await window.electronAPI.wm.popupMenu({
+    const action = await openCanvasPopupMenu({
       x: event.clientX,
       y: event.clientY,
-      items: [{ id: 'delete-marker', label: '删除' }],
+      items: [{ id: 'delete-marker', label: '删除标记', icon: 'delete', danger: true }],
     });
     if (action === 'delete-marker') {
       deleteContextMarker(markerHit.markerKey, markerHit.nodeId);
@@ -12787,12 +16104,24 @@ async function onCanvasContextMenu(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
     focusViewportWithoutScroll();
-    const action = await window.electronAPI.wm.popupMenu({
+    const action = await openCanvasPopupMenu({
       x: event.clientX,
       y: event.clientY,
-      items: [{ id: 'delete-image', label: '删除' }],
+      items: [
+        { id: 'copy-image', label: '复制图片', icon: 'copy', shortcut: formatContextShortcut('copy') },
+        { id: 'save-image-as', label: '另存为图片…', icon: 'download' },
+        { id: 'reset-image-size', label: '重置原始尺寸', icon: 'reset' },
+        { type: 'separator' },
+        { id: 'delete-image', label: '删除图片', icon: 'delete', shortcut: formatContextShortcut('delete'), danger: true },
+      ],
     });
-    if (action === 'delete-image') {
+    if (action === 'copy-image') {
+      await copySelectedImageToClipboard();
+    } else if (action === 'save-image-as') {
+      await saveSelectedImageAs();
+    } else if (action === 'reset-image-size') {
+      resetSelectedImageSize();
+    } else if (action === 'delete-image') {
       deleteSelectedImage();
     }
     return;
@@ -12804,10 +16133,10 @@ async function onCanvasContextMenu(event: MouseEvent) {
       event.preventDefault();
       event.stopPropagation();
       focusViewportWithoutScroll();
-      const action = await window.electronAPI.wm.popupMenu({
+      const action = await openCanvasPopupMenu({
         x: event.clientX,
         y: event.clientY,
-        items: [{ id: 'delete-relation', label: '删除联系' }],
+        items: [{ id: 'delete-relation', label: '删除联系', icon: 'delete', danger: true }],
       });
       if (action === 'delete-relation') {
         setSelectedRelation(hitRelationId, { suppressRender: true });
@@ -12818,16 +16147,19 @@ async function onCanvasContextMenu(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
     focusViewportWithoutScroll();
-    const action = await window.electronAPI.wm.popupMenu({
+    const blankSelectItem = buildBlankSelectionMenuItem();
+    const action = await openCanvasPopupMenu({
       x: event.clientX,
       y: event.clientY,
       items: [
-        { id: 'insert-free-topic', label: '插入自由主题' },
-        { id: 'create-relation-from-blank', label: '连线' },
-        { id: 'expand-all', label: '全部展开' },
-        { id: 'collapse-all', label: '全部收起' },
-        buildBlankSelectionMenuItem(),
-        { id: 'center-root-topic', label: '前往中心主题' },
+        { id: 'insert-free-topic', label: '插入自由主题', icon: 'plus' },
+        { id: 'create-relation-from-blank', label: '连线', icon: 'link' },
+        { type: 'separator' },
+        { id: 'expand-all', label: '全部展开', icon: 'expand-all' },
+        { id: 'collapse-all', label: '全部收起', icon: 'collapse-all' },
+        { type: 'separator' },
+        { ...blankSelectItem, icon: 'select' },
+        { id: 'center-root-topic', label: '前往中心主题', icon: 'center' },
       ],
     });
     if (applyBlankSelectionMenuAction(action)) return;
@@ -12860,28 +16192,310 @@ async function onCanvasContextMenu(event: MouseEvent) {
   event.stopPropagation();
   focusViewportWithoutScroll();
 
+  if (!selectedIds.value.has(hitId)) {
+    setSingleSelected(hitId);
+  }
+
+  const nodes = getMindNodes() ?? {};
   const isRootHit = isRootNode(hitId);
+  const selectedNodeIds = Array.from(new Set(getSelectedNodeIds().filter((id) => !!nodes[id])));
   const targetNodeIds = resolveContextMenuTargetNodeIds(hitId);
-  const secrecyMenuItem = isRootHit ? buildRootSecrecyMenuItem(hitId) : null;
-  const relationMenuItem = canStartRelationFromNode(hitId)
-    ? { id: 'create-relation', label: '联系' }
+  const isMultiSelection = selectedNodeIds.length > 1;
+
+  const normalizedNonRoot = normalizeSelectedTargets({ allowRoot: false });
+  const deletableTargetIds = normalizedNonRoot.finalTargets.map((target) => target.nodeId);
+  const canDeleteOrCut = deletableTargetIds.length > 0;
+
+  const siblingTargetInfos = selectedNodeIds
+    .map((nodeId) => getSelectionTargetInfo(nodes, nodeId))
+    .filter((value): value is NonNullable<typeof value> => !!value && value.parentId != null && !isSummaryNode(nodes[value.nodeId]))
+    .sort(compareSelectionTargetInfo);
+  const siblingTargetIds = siblingTargetInfos.map((info) => info.nodeId);
+  const canAddSibling = siblingTargetIds.length > 0;
+
+  const addParentTargets = normalizedNonRoot.finalTargets.filter(
+    (target) => target.parentId != null && !isSummaryNode(nodes[target.nodeId])
+  );
+  const canAddParent = addParentTargets.length > 0;
+
+  const canPaste = await hasContextMenuPasteContent();
+  const hasCopiedStyle = copiedNodeStylePayload.value !== null;
+  const hasAnyMarkers = selectedNodeIds.some((nodeId) => {
+    const node = nodes[nodeId];
+    return Array.isArray(node?.markers) && node.markers.length > 0;
+  });
+  const expandableTargets = selectedNodeIds.filter((nodeId) => {
+    const node = nodes[nodeId];
+    return Array.isArray(node?.children) && node.children.length > 0;
+  });
+  const clickedNode = nodes[hitId];
+  const shouldExpandSingleBranch = expandableTargets.length > 0 && (
+    Array.isArray(clickedNode?.children) && clickedNode.children.length > 0
+      ? !!clickedNode.collapsed
+      : expandableTargets.some((nodeId) => !!nodes[nodeId]?.collapsed)
+  );
+
+  const secrecyMenuRaw = isRootHit && !isMultiSelection ? buildRootSecrecyMenuItem(hitId) : null;
+  const secrecyMenuItem: MindContextMenuItem | null = secrecyMenuRaw
+    ? { ...secrecyMenuRaw, icon: 'shield' }
     : null;
-  const summaryMenuItem = canCreateSummaryFromCurrentSelection(hitId)
-    ? { id: 'create-summary', label: '概要' }
+  const relationMenuItem: MindContextMenuItem | null = !isMultiSelection && canStartRelationFromNode(hitId)
+    ? { id: 'create-relation', label: '联系', icon: 'link' }
     : null;
-  const action = await window.electronAPI.wm.popupMenu({
+  const summaryMenuItem: MindContextMenuItem | null = canCreateSummaryFromCurrentSelection(hitId)
+    ? { id: 'create-summary', label: '概要', icon: 'summary' }
+    : null;
+  const boundaryMenuItem: MindContextMenuItem | null = resolveBoundaryCreationCandidate()
+    ? { id: 'create-boundary', label: '外框', icon: 'boundary' }
+    : null;
+
+  const isCurrentDrillRoot = drillDownRootId.value === hitId;
+  const canDrillDownHit =
+    !isMultiSelection &&
+    (isCurrentDrillRoot || !isRootHit || (getActiveMind(props.doc)?.roots?.length ?? 0) > 1);
+  const clickedHasNote = !isMultiSelection && hasNodeNote(clickedNode);
+  const clickedHasLink = !isMultiSelection && hasNodeHref(clickedNode);
+
+  const menuItems: MindContextMenuItem[] = [
+    ...(!isMultiSelection
+      ? [{ id: 'edit-text', label: '编辑文本', icon: 'edit' as const, shortcut: formatContextShortcut('space') }]
+      : []),
+    { id: 'add-child', label: '新增子主题', icon: 'add-child', shortcut: formatContextShortcut('tab') },
+    { id: 'add-sibling', label: '新增同级主题', icon: 'add-sibling', shortcut: formatContextShortcut('enter'), enabled: canAddSibling },
+    ...(!isMultiSelection
+      ? [{
+          id: 'add-sibling-before',
+          label: '上方插入同级主题',
+          icon: 'add-sibling-before' as const,
+          shortcut: formatContextShortcut('add-sibling-before'),
+          enabled: canAddSibling,
+        }]
+      : []),
+    { id: 'add-parent', label: '插入父主题', icon: 'add-parent', shortcut: formatContextShortcut('add-parent'), enabled: canAddParent },
+    { type: 'separator' },
+    { id: 'cut-nodes', label: '剪切', icon: 'cut', shortcut: formatContextShortcut('cut'), enabled: canDeleteOrCut },
+    { id: 'copy-nodes', label: '复制', icon: 'copy', shortcut: formatContextShortcut('copy') },
+    { id: 'paste-nodes', label: '粘贴', icon: 'paste', shortcut: formatContextShortcut('paste'), enabled: canPaste },
+    { id: 'copy-branch-image', label: '复制分支为图片', icon: 'image' },
+    ...(!isMultiSelection
+      ? [
+          {
+            id: 'export-branch-menu',
+            label: '导出此分支…',
+            icon: 'download' as const,
+            submenu: [
+              { id: 'export-branch-png', label: '导出为 PNG 图片', icon: 'image' as const },
+              { id: 'export-branch-svg', label: '导出为 SVG 矢量图', icon: 'download' as const },
+              { id: 'export-branch-pdf', label: '导出为 PDF 文档', icon: 'download' as const },
+              { type: 'separator' as const },
+              { id: 'export-branch-xmind', label: '导出为 XMind', icon: 'download' as const },
+              { id: 'export-branch-markdown', label: '导出为 Markdown', icon: 'note' as const },
+            ],
+          },
+          { type: 'separator' as const },
+          { id: 'insert-local-image', label: '插入本地图片…', icon: 'upload' as const },
+          {
+            id: 'edit-note',
+            label: clickedHasNote ? '编辑备注' : '添加备注',
+            icon: 'note' as const,
+          },
+          {
+            id: 'edit-link',
+            label: clickedHasLink ? '编辑超链接' : '添加超链接',
+            icon: 'external-link' as const,
+            shortcut: formatContextShortcut('link'),
+          },
+          {
+            id: 'edit-labels',
+            label: '管理自由标签…',
+            icon: 'tags' as const,
+            shortcut: formatContextShortcut('labels'),
+          },
+        ]
+      : []),
+    { type: 'separator' },
+    {
+      id: 'node-style',
+      label: '样式',
+      icon: 'palette',
+      submenu: [
+        { id: 'copy-style', label: '复制样式', icon: 'copy' },
+        { id: 'paste-style', label: '粘贴样式', icon: 'paintbrush', enabled: hasCopiedStyle },
+        { type: 'separator' },
+        { id: 'reset-style', label: '重置样式', icon: 'reset' },
+      ],
+    },
+    buildQuickMarkerContextSubmenu(hasAnyMarkers),
+    ...(secrecyMenuItem ? [secrecyMenuItem] : []),
+    ...(relationMenuItem ? [relationMenuItem] : []),
+    ...(summaryMenuItem ? [summaryMenuItem] : []),
+    ...(boundaryMenuItem ? [boundaryMenuItem] : []),
+    { type: 'separator' },
+    ...(canDrillDownHit
+      ? [{
+          id: 'toggle-drill-down',
+          label: isCurrentDrillRoot ? '退出下钻（返回全景）' : '仅显示此分支',
+          icon: 'drill' as const,
+          shortcut: formatContextShortcut('drill'),
+        }]
+      : []),
+    ...(expandableTargets.length > 0
+      ? [{
+          id: shouldExpandSingleBranch ? 'expand-branch-single' : 'collapse-branch-single',
+          label: shouldExpandSingleBranch ? '展开当前分支' : '收起当前分支',
+          icon: shouldExpandSingleBranch ? ('expand-single' as const) : ('collapse-single' as const),
+          shortcut: formatContextShortcut('toggle-collapse'),
+        }]
+      : []),
+    { id: 'expand-all', label: '全部展开', icon: 'expand-all' },
+    { id: 'collapse-all', label: '全部收起', icon: 'collapse-all' },
+    { type: 'separator' },
+    {
+      id: 'delete-nodes',
+      label: deletableTargetIds.length > 1 ? `删除 (${deletableTargetIds.length})` : '删除',
+      icon: 'delete',
+      shortcut: formatContextShortcut('delete'),
+      enabled: canDeleteOrCut,
+      danger: true,
+    },
+  ];
+
+  const action = await openCanvasPopupMenu({
     x: event.clientX,
     y: event.clientY,
-    items: [
-      { id: 'expand-all', label: '全部展开' },
-      { id: 'collapse-all', label: '全部收起' },
-      ...(secrecyMenuItem ? [secrecyMenuItem] : []),
-      ...(relationMenuItem ? [relationMenuItem] : []),
-      ...(summaryMenuItem ? [summaryMenuItem] : []),
-    ],
+    items: menuItems,
   });
 
+  if (!action) return;
   if (applyBlankSelectionMenuAction(action)) return;
+  if (action === 'edit-text') {
+    startEditing(hitId, { mode: 'append', caretPlacement: 'end' });
+    return;
+  }
+  if (action === 'add-child') {
+    executeCommand(
+      selectedNodeIds.length >= 2
+        ? createBatchAddChildSelectionCommand(selectedNodeIds)
+        : createAddChildCommand(hitId)
+    );
+    return;
+  }
+  if (action === 'add-sibling') {
+    if (!canAddSibling) return;
+    executeCommand(
+      siblingTargetIds.length >= 2
+        ? createBatchAddSiblingSelectionCommand(siblingTargetIds)
+        : createAddSiblingCommand(siblingTargetIds[0])
+    );
+    return;
+  }
+  if (action === 'add-sibling-before') {
+    if (!canAddSibling) return;
+    executeCommand(createAddSiblingBeforeCommand(siblingTargetIds[0]));
+    return;
+  }
+  if (action === 'add-parent') {
+    if (!canAddParent) return;
+    executeCommand(createBatchAddParentSelectionCommand(addParentTargets));
+    return;
+  }
+  if (action === 'cut-nodes') {
+    if (!canDeleteOrCut) return;
+    setFilteredOutDescendantsCount(normalizedNonRoot.filteredOutDescendantsCount);
+    performCopy(deletableTargetIds);
+    const clipboardState = getInternalClipboard();
+    if (clipboardState.type !== 'empty') {
+      void syncClipboardStateToSystemClipboard(clipboardState);
+    }
+    stopEditingSession();
+    executeCommand(
+      deletableTargetIds.length === 1
+        ? createCutCommand(deletableTargetIds[0])
+        : createBatchCutSelectionCommand(deletableTargetIds)
+    );
+    return;
+  }
+  if (action === 'copy-nodes') {
+    performCopy(targetNodeIds);
+    const clipboardState = getInternalClipboard();
+    if (clipboardState.type !== 'empty') {
+      void syncClipboardStateToSystemClipboard(clipboardState);
+    }
+    return;
+  }
+  if (action === 'paste-nodes') {
+    await pasteFromContextMenu(getPasteTargetNodeIds());
+    return;
+  }
+  if (action === 'copy-branch-image') {
+    await copyBranchAsImage(hitId);
+    return;
+  }
+  if (action === 'export-branch-png') {
+    await exportBranchAs(hitId, 'png');
+    return;
+  }
+  if (action === 'export-branch-svg') {
+    await exportBranchAs(hitId, 'svg');
+    return;
+  }
+  if (action === 'export-branch-pdf') {
+    await exportBranchAs(hitId, 'pdf');
+    return;
+  }
+  if (action === 'export-branch-xmind') {
+    await exportBranchAs(hitId, 'xmind');
+    return;
+  }
+  if (action === 'export-branch-markdown') {
+    await exportBranchAs(hitId, 'markdown');
+    return;
+  }
+  if (action === 'insert-local-image') {
+    triggerLocalImagePicker([hitId]);
+    return;
+  }
+  if (action === 'edit-note') {
+    openAccessoryPopoverForNode(hitId, 'note', { x: event.clientX, y: event.clientY });
+    return;
+  }
+  if (action === 'edit-link') {
+    openAccessoryPopoverForNode(hitId, 'link', { x: event.clientX, y: event.clientY });
+    return;
+  }
+  if (action === 'edit-labels') {
+    openLabelPopoverForNode(hitId, { x: event.clientX, y: event.clientY });
+    return;
+  }
+  if (action === 'toggle-drill-down') {
+    if (drillDownRootId.value === hitId) {
+      exitDrillDown();
+    } else {
+      enterDrillDown(hitId);
+    }
+    return;
+  }
+  if (action === 'copy-style') {
+    copyNodeStyleFrom(hitId);
+    return;
+  }
+  if (action === 'paste-style') {
+    pasteCopiedNodeStyleTo(selectedNodeIds);
+    return;
+  }
+  if (action === 'reset-style') {
+    resetNodeStyleFor(selectedNodeIds);
+    return;
+  }
+  if (typeof action === 'string' && action.startsWith('marker:')) {
+    const markerKey = action.slice('marker:'.length);
+    if (markerKey) await applyMarkerToSelectedNodes(markerKey);
+    return;
+  }
+  if (action === 'clear-markers') {
+    await clearSelectedNodeMarkers();
+    return;
+  }
   if (typeof action === 'string' && action.startsWith('secrecy-')) {
     applyRootSecrecyAction(hitId, action);
     return;
@@ -12890,8 +16504,26 @@ async function onCanvasContextMenu(event: MouseEvent) {
     createSummaryFromCurrentSelection();
     return;
   }
+  if (action === 'create-boundary') {
+    createBoundaryFromCurrentSelection();
+    return;
+  }
   if (action === 'create-relation') {
     startRelationDraftFromNode(hitId);
+    return;
+  }
+  if (action === 'expand-branch-single') {
+    executeCommand(createCollapsedStateCommand(expandableTargets, false, {
+      name: 'ExpandBranchSingleCommand',
+      recursive: false,
+    }));
+    return;
+  }
+  if (action === 'collapse-branch-single') {
+    executeCommand(createCollapsedStateCommand(expandableTargets, true, {
+      name: 'CollapseBranchSingleCommand',
+      recursive: false,
+    }));
     return;
   }
   if (action === 'expand-all') {
@@ -12900,6 +16532,17 @@ async function onCanvasContextMenu(event: MouseEvent) {
   }
   if (action === 'collapse-all') {
     await setCollapsedStateForSubtrees(targetNodeIds, true);
+    return;
+  }
+  if (action === 'delete-nodes') {
+    if (!canDeleteOrCut) return;
+    setFilteredOutDescendantsCount(normalizedNonRoot.filteredOutDescendantsCount);
+    stopEditingSession();
+    executeCommand(
+      deletableTargetIds.length === 1
+        ? createDeleteCommand(deletableTargetIds[0])
+        : createBatchDeleteSelectionCommand(deletableTargetIds)
+    );
   }
 }
 
@@ -12925,6 +16568,52 @@ function onCanvasPointerMove(event: PointerEvent) {
     return;
   }
 
+  if (relationHandleDrag.value && relationHandleDrag.value.pointerId === event.pointerId) {
+    const drag = relationHandleDrag.value;
+    const rel = findRelationById(drag.relationId);
+    if (rel) {
+      const worldPt = screenToWorld(camera.value, screenPoint.x, screenPoint.y);
+      if (drag.handle === 'cp1') {
+        rel.cp1Offset = {
+          dx: Math.round((worldPt.x - drag.startPoint.x) * 10) / 10,
+          dy: Math.round((worldPt.y - drag.startPoint.y) * 10) / 10,
+        };
+      } else {
+        rel.cp2Offset = {
+          dx: Math.round((worldPt.x - drag.endPoint.x) * 10) / 10,
+          dy: Math.round((worldPt.y - drag.endPoint.y) * 10) / 10,
+        };
+      }
+      rebuildRelationCache(props.doc, worldBoxes.value);
+      requestRender();
+    }
+    return;
+  }
+
+  if (summaryHandleDrag.value && summaryHandleDrag.value.pointerId === event.pointerId) {
+    const drag = summaryHandleDrag.value;
+    const nodes = getMindNodes();
+    if (nodes) {
+      const worldPt = screenToWorld(camera.value, screenPoint.x, screenPoint.y);
+      const targetIndex = resolveSummaryRangeIndexForWorldY(nodes, worldBoxes.value, drag.parentId, worldPt.y);
+      const parentNode = nodes[drag.parentId];
+      if (targetIndex != null && parentNode) {
+        const nextStart = drag.handle === 'start' ? Math.min(targetIndex, drag.currentEnd) : drag.currentStart;
+        const nextEnd = drag.handle === 'end' ? Math.max(targetIndex, drag.currentStart) : drag.currentEnd;
+        if (nextStart !== drag.currentStart || nextEnd !== drag.currentEnd) {
+          drag.currentStart = nextStart;
+          drag.currentEnd = nextEnd;
+          const updated = getNodeSummaries(parentNode).map((item) =>
+            item.id === drag.summaryId ? { ...item, startIndex: nextStart, endIndex: nextEnd } : item
+          );
+          setNodeSummaries(parentNode, updated);
+          void redrawAllInternal('summary-range-drag-preview', { restoreViewport: false, forceFullEdgeRebuild: true });
+        }
+      }
+    }
+    return;
+  }
+
   if (nodeWidthInteraction.value?.resizing && nodeWidthInteraction.value.pointerId === event.pointerId) {
     updateNodeWidthCursor(screenPoint.x, screenPoint.y);
     updateNodeWidthResizePreview(screenPoint.x, screenPoint.y);
@@ -12938,9 +16627,27 @@ function onCanvasPointerMove(event: PointerEvent) {
   }
 
   if (interactionState.value.pointerId == null || event.pointerId !== interactionState.value.pointerId) {
+    if (selectedRelationId.value && !allRelationsSelected.value) {
+      if (hitTestRelationControlHandle(screenPoint.x, screenPoint.y, camera.value, selectedRelationId.value)) {
+        setCanvasCursor('grab');
+        return;
+      }
+    }
+    if (selectedIds.value.size === 1) {
+      const singleSelectedId = getPrimarySelectedId();
+      const nodes = getMindNodes();
+      if (singleSelectedId && nodes && isSummaryNode(nodes[singleSelectedId])) {
+        const worldPt = screenToWorld(camera.value, screenPoint.x, screenPoint.y);
+        const tolWorld = 10 / Math.max(camera.value.scale, 0.0001);
+        if (hitTestSummaryBracketHandle(nodes, worldBoxes.value, singleSelectedId, worldPt.x, worldPt.y, tolWorld)) {
+          setCanvasCursor('ns-resize');
+          return;
+        }
+      }
+    }
     updateHoverFromScreenPoint(screenPoint.x, screenPoint.y);
-    if (collapseTagHoverNodeId.value) setCanvasCursor('pointer');
-    else if (hoverRelationId.value) setCanvasCursor('pointer');
+    if (collapseTagHoverNodeId.value || hoveredAccessory.value) setCanvasCursor('pointer');
+    else if (hoverRelationId.value || hoverBoundaryId.value) setCanvasCursor('pointer');
     else {
       const nodeWidthTarget = getPrimarySelectedNodeWidthTarget(screenPoint.x, screenPoint.y);
       if (nodeWidthTarget) {
@@ -13015,7 +16722,7 @@ function onCanvasPointerMove(event: PointerEvent) {
   }
 
   updateHoverFromScreenPoint(screenPoint.x, screenPoint.y);
-  if (collapseTagHoverNodeId.value) setCanvasCursor('pointer');
+  if (collapseTagHoverNodeId.value || hoveredAccessory.value) setCanvasCursor('pointer');
   else if (hoverRelationId.value) setCanvasCursor('pointer');
   else updateImageHover(screenPoint.x, screenPoint.y);
 }
@@ -13023,6 +16730,8 @@ function onCanvasPointerMove(event: PointerEvent) {
 function onCanvasPointerLeave() {
   let imageHoverChanged = false;
   let nodeWidthHoverChanged = false;
+  const hadHoveredAccessory = hoveredAccessory.value !== null;
+  hoveredAccessory.value = null;
   scheduleCollapseTagHide();
   setCanvasCursor('');
   if (imageInteraction.value?.hovered && !imageInteraction.value.resizing) {
@@ -13041,7 +16750,7 @@ function onCanvasPointerLeave() {
       return;
     }
   }
-  if (hoverNodeId.value) {
+  if (hoverNodeId.value || hadHoveredAccessory) {
     hoverNodeId.value = null;
     hoverRelationId.value = null;
     collapseTagHoverNodeId.value = null;
@@ -13062,6 +16771,14 @@ function onCanvasPointerLeave() {
 }
 
 function onCanvasPointerUp(event: PointerEvent) {
+  if (relationHandleDrag.value && relationHandleDrag.value.pointerId === event.pointerId) {
+    finishRelationHandleDrag(true);
+    return;
+  }
+  if (summaryHandleDrag.value && summaryHandleDrag.value.pointerId === event.pointerId) {
+    finishSummaryHandleDrag(true);
+    return;
+  }
   if (nodeWidthInteraction.value?.resizing && nodeWidthInteraction.value.pointerId === event.pointerId) {
     finishNodeWidthResize(true, 'node-width-pointerup');
     return;
@@ -13082,6 +16799,14 @@ function onCanvasPointerUp(event: PointerEvent) {
 }
 
 function onCanvasPointerCancel(event: PointerEvent) {
+  if (relationHandleDrag.value && relationHandleDrag.value.pointerId === event.pointerId) {
+    finishRelationHandleDrag(false);
+    return;
+  }
+  if (summaryHandleDrag.value && summaryHandleDrag.value.pointerId === event.pointerId) {
+    finishSummaryHandleDrag(false);
+    return;
+  }
   if (nodeWidthInteraction.value?.resizing && nodeWidthInteraction.value.pointerId === event.pointerId) {
     finishNodeWidthResize(false, 'node-width-pointercancel');
     return;
@@ -13096,6 +16821,14 @@ function onCanvasPointerCancel(event: PointerEvent) {
 }
 
 function onCanvasLostPointerCapture(event: PointerEvent) {
+  if (relationHandleDrag.value && relationHandleDrag.value.pointerId === event.pointerId) {
+    finishRelationHandleDrag(false);
+    return;
+  }
+  if (summaryHandleDrag.value && summaryHandleDrag.value.pointerId === event.pointerId) {
+    finishSummaryHandleDrag(false);
+    return;
+  }
   if (nodeWidthInteraction.value?.resizing && nodeWidthInteraction.value.pointerId === event.pointerId) {
     finishNodeWidthResize(false, 'node-width-lostpointercapture');
     return;
@@ -13238,7 +16971,21 @@ async function onWindowPaste(event: ClipboardEvent) {
   const imageItem = items.find((item) => item.type.startsWith('image/'));
   const plainText = clipboardData?.getData('text/plain') ?? '';
   const electronNodeState = clipboardEventNodeState || imageItem ? null : await readElectronNodeClipboardPayload();
-  const nodeClipboardState = clipboardEventNodeState ?? electronNodeState;
+  const normalizedPlainText = plainText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const internalState = getInternalClipboard();
+  const internalFallbackState =
+    !clipboardEventNodeState &&
+    !electronNodeState &&
+    !imageItem &&
+    internalState.type !== 'empty' &&
+    normalizedPlainText.length > 0 &&
+    normalizedPlainText ===
+      (lastCopiedNodeClipboardPlainText ?? getNodeClipboardSystemText(internalState))
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n')
+      ? internalState
+      : null;
+  const nodeClipboardState = clipboardEventNodeState ?? electronNodeState ?? internalFallbackState;
   if (nodeClipboardState && pasteTargetNodeIds.length && !editingTextActive) {
     event.preventDefault();
     event.stopPropagation();
@@ -13377,6 +17124,18 @@ async function onCloseDialogSave() {
 }
 
 function onWindowKeyDown(event: KeyboardEvent) {
+  if (shortcutsModalVisible.value && event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    shortcutsModalVisible.value = false;
+    return;
+  }
+  if (accessoryPopover.value.visible && event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeAccessoryPopover();
+    return;
+  }
   if (imagePreviewState.value.visible && event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
@@ -13423,8 +17182,18 @@ function onWindowKeyDown(event: KeyboardEvent) {
   const isSaveShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 's';
   const isSaveAsShortcut = isModifierPressed && !event.altKey && event.shiftKey && lowerKey === 's';
   const isToggleSearchPanelShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'f';
-  const isToggleFormatPanelShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'w';
+  const isToggleFormatPanelShortcut =
+    isModifierPressed && !event.altKey && !event.shiftKey && (event.key === '.' || event.code === 'Period');
+  const isToggleOutlinerShortcut =
+    isModifierPressed && !event.altKey && event.shiftKey && lowerKey === 'o';
+  const isToggleShortcutsModShortcut =
+    isModifierPressed && !event.altKey && !event.shiftKey && (event.key === '/' || event.code === 'Slash');
+  const isCenterOnRootShortcut = isModifierPressed && !event.altKey && !event.shiftKey && (event.key === '0' || event.code === 'Digit0');
+  const isFitToCanvasShortcut = isModifierPressed && !event.altKey && event.shiftKey && (event.key === '0' || event.code === 'Digit0');
   const isBoldShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'b';
+  const isItalicShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'i';
+  const isUnderlineShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'u';
+  const isStrikeShortcut = isModifierPressed && !event.altKey && event.shiftKey && lowerKey === 'x';
   if (isSaveShortcut) {
     event.preventDefault();
     event.stopPropagation();
@@ -13449,6 +17218,36 @@ function onWindowKeyDown(event: KeyboardEvent) {
     emit('toggleFormatPanel');
     return;
   }
+  if (isToggleOutlinerShortcut) {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleViewMode();
+    return;
+  }
+  if (isToggleShortcutsModShortcut) {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleShortcutsModal();
+    return;
+  }
+  if (isStrikeShortcut && editingSession.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    void onTextToggleClick('strike');
+    return;
+  }
+  if (isCenterOnRootShortcut) {
+    event.preventDefault();
+    event.stopPropagation();
+    centerOnRoot();
+    return;
+  }
+  if (isFitToCanvasShortcut) {
+    event.preventDefault();
+    event.stopPropagation();
+    fitToCanvas();
+    return;
+  }
   if (editingSession.value && !isTextEditingActive(event.target)) {
     return;
   }
@@ -13458,14 +17257,31 @@ function onWindowKeyDown(event: KeyboardEvent) {
   if (event.isComposing || isTextEditingActive(event.target)) {
     return;
   }
+  if (accessoryPopover.value.visible || labelPopover.value.visible) {
+    return;
+  }
+
+  const isHelpQuestionShortcut = !isModifierPressed && !event.altKey && event.key === '?';
+  if (isHelpQuestionShortcut) {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleShortcutsModal();
+    return;
+  }
+  if (shortcutsModalVisible.value) {
+    return;
+  }
 
   const isUndoShortcut = isModifierPressed && !event.altKey && lowerKey === 'z' && !event.shiftKey;
   const isRedoShortcut =
     isModifierPressed && !event.altKey && (lowerKey === 'y' || (lowerKey === 'z' && event.shiftKey));
   const isSelectAllShortcut = isModifierPressed && !event.altKey && lowerKey === 'a';
-  const isSelectLeafNodesShortcut = isModifierPressed && !event.altKey && lowerKey === 't';
+  const isSelectLeafNodesShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 't';
   const isCopyShortcut = isModifierPressed && !event.altKey && lowerKey === 'c';
-  const isCutShortcut = isModifierPressed && !event.altKey && lowerKey === 'x';
+  const isCutShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'x';
+  const isEditLinkShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'k';
+  const isEditLabelsShortcut = isModifierPressed && !event.altKey && !event.shiftKey && lowerKey === 'l';
+  const isDrillDownShortcut = !isModifierPressed && !event.altKey && !event.shiftKey && event.key === 'F6';
   const isLevelMarkerShortcut =
     isModifierPressed &&
     !event.altKey &&
@@ -13476,30 +17292,52 @@ function onWindowKeyDown(event: KeyboardEvent) {
   const isDeleteShortcut = event.key === 'Backspace' || event.key === 'Delete';
   const isEnterKey = event.key === 'Enter';
   const isAddParentShortcut = isEnterKey && isModifierPressed && !event.altKey && !event.shiftKey;
+  const isAddSiblingBeforeShortcut = isEnterKey && !isModifierPressed && !event.altKey && event.shiftKey;
   const isEnterShortcut = isEnterKey && !isModifierPressed && !event.altKey && !event.shiftKey;
-  const isArrowNavigationShortcut = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key);
-  const isTabShortcut = event.key === 'Tab';
+  const isReorderSiblingUpShortcut = !isModifierPressed && event.altKey && !event.shiftKey && event.key === 'ArrowUp';
+  const isReorderSiblingDownShortcut = !isModifierPressed && event.altKey && !event.shiftKey && event.key === 'ArrowDown';
+  const isArrowNavigationShortcut =
+    !isModifierPressed &&
+    !event.altKey &&
+    ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key);
+  const isTabShortcut = event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey;
   const isSpaceShortcut = event.key === ' ' && !isModifierPressed && !event.altKey;
+  const slashCandidateTargets =
+    !isModifierPressed && !event.altKey && !event.shiftKey && event.key === '/'
+      ? getSelectedNodeIds().filter((nodeId) => {
+          const node = getNodeById(nodeId);
+          return Array.isArray(node?.children) && node.children.length > 0;
+        })
+      : [];
+  const isSlashCollapseShortcut = slashCandidateTargets.length > 0;
   const isPrintableCharacter =
     event.key.length === 1 &&
     !isModifierPressed &&
     !event.altKey &&
     event.key !== ' ' &&
+    !isSlashCollapseShortcut &&
     !event.ctrlKey &&
     !event.metaKey;
   const shouldPreventDefault =
     isTabShortcut ||
     isAddParentShortcut ||
+    isAddSiblingBeforeShortcut ||
     isEnterShortcut ||
+    isReorderSiblingUpShortcut ||
+    isReorderSiblingDownShortcut ||
     (isArrowNavigationShortcut && selectedIds.value.size > 0) ||
     isDeleteShortcut ||
     isSelectLeafNodesShortcut ||
     isSelectAllShortcut ||
     isCutShortcut ||
+    isEditLinkShortcut ||
+    isEditLabelsShortcut ||
+    isDrillDownShortcut ||
+    isSlashCollapseShortcut ||
     isLevelMarkerShortcut ||
     isErrorMarkerShortcut ||
     isTaskDoneMarkerShortcut ||
-    (isBoldShortcut && selectedIds.value.size > 0) ||
+    ((isBoldShortcut || isItalicShortcut || isUnderlineShortcut || isStrikeShortcut) && selectedIds.value.size > 0) ||
     isUndoShortcut ||
     isRedoShortcut ||
     isSpaceShortcut;
@@ -13558,6 +17396,61 @@ function onWindowKeyDown(event: KeyboardEvent) {
 
   if (isBoldShortcut && selectedCount > 0) {
     void onTextToggleClick('bold');
+    return;
+  }
+
+  if (isItalicShortcut && selectedCount > 0) {
+    void onTextToggleClick('italic');
+    return;
+  }
+
+  if (isUnderlineShortcut && selectedCount > 0) {
+    void onTextToggleClick('underline');
+    return;
+  }
+
+  if (isStrikeShortcut && selectedCount > 0) {
+    void onTextToggleClick('strike');
+    return;
+  }
+
+  if (isDrillDownShortcut) {
+    toggleDrillDownOnSelection();
+    return;
+  }
+
+  if (isEditLinkShortcut && primarySelectedId) {
+    openAccessoryPopoverForNode(primarySelectedId, 'link');
+    return;
+  }
+
+  if (isEditLabelsShortcut && primarySelectedId) {
+    openLabelPopoverForNode(primarySelectedId);
+    return;
+  }
+
+  if (isSlashCollapseShortcut) {
+    const primaryNode = primarySelectedId ? getNodeById(primarySelectedId) : null;
+    const shouldExpand =
+      primaryNode && Array.isArray(primaryNode.children) && primaryNode.children.length > 0
+        ? !!primaryNode.collapsed
+        : slashCandidateTargets.some((nodeId) => !!getNodeById(nodeId)?.collapsed);
+    executeCommand(
+      createCollapsedStateCommand(slashCandidateTargets, !shouldExpand, {
+        name: shouldExpand ? 'ExpandBranchShortcutCommand' : 'CollapseBranchShortcutCommand',
+        recursive: false,
+      })
+    );
+    return;
+  }
+
+  if (isReorderSiblingUpShortcut && selectedCount > 0) {
+    reorderSelectedSiblings(-1);
+    return;
+  }
+
+  if (isReorderSiblingDownShortcut && selectedCount > 0) {
+    reorderSelectedSiblings(1);
     return;
   }
 
@@ -13689,6 +17582,12 @@ function onWindowKeyDown(event: KeyboardEvent) {
     return;
   }
 
+  if (isDeleteShortcut && selectedBoundaryId.value) {
+    const cmd = createDeleteBoundaryCommand(selectedBoundaryId.value);
+    if (cmd) executeCommand(cmd);
+    return;
+  }
+
   if (!primarySelectedId) return;
 
   if (isArrowNavigationShortcut) {
@@ -13782,6 +17681,12 @@ function onWindowKeyDown(event: KeyboardEvent) {
     }
     noteMindPerfStep('command-created', { commandName: command.name });
     executeCommand(command);
+    return;
+  }
+
+  if (isAddSiblingBeforeShortcut) {
+    const command = createAddSiblingBeforeCommand(primarySelectedId);
+    if (command) executeCommand(command);
     return;
   }
 
@@ -14029,11 +17934,22 @@ function mcpCloneJson<T>(value: T): T {
 }
 
 function mcpGetNodeText(node: any) {
-  if (typeof node?.text === 'string') return node.text;
-  if (Array.isArray(node?.richText)) {
+  if (!node || typeof node !== 'object') return '';
+  if (typeof node.text === 'string') return node.text;
+  if (typeof node.text?.plain === 'string') return node.text.plain;
+  if (typeof node.textPlain === 'string') return node.textPlain;
+  if (typeof node.title === 'string') return node.title;
+  if (Array.isArray(node.richText)) {
     return node.richText.map((run: any) => (typeof run?.text === 'string' ? run.text : '')).join('');
   }
-  const lexicalRoot = node?.textLexical?.root ?? node?.textLexical;
+  if (Array.isArray(node.richText?.blocks)) {
+    return node.richText.blocks
+      .map((block: any) => (Array.isArray(block?.inlines)
+        ? block.inlines.map((inline: any) => (typeof inline?.text === 'string' ? inline.text : '')).join('')
+        : ''))
+      .join('\n');
+  }
+  const lexicalRoot = node.textLexical?.root ?? node.textLexical;
   if (lexicalRoot && Array.isArray(lexicalRoot.children)) {
     const readLexical = (entry: any): string => {
       if (!entry || typeof entry !== 'object') return '';
@@ -14075,8 +17991,22 @@ function mcpGetImageSummary(node: any) {
   return images;
 }
 
+function mcpResolveBoard(boardId?: string) {
+  const mind = (props.doc as any)?.mind;
+  const resolvedBoardId = (typeof boardId === 'string' && boardId.trim())
+    ? boardId.trim()
+    : (mind?.activeMindId ?? mind?.order?.[0] ?? null);
+  const board = resolvedBoardId ? mind?.minds?.[resolvedBoardId] : null;
+  if (!board) throw new Error(`Mind board not found: ${resolvedBoardId || '<active>'}`);
+  return {
+    boardId: resolvedBoardId as string,
+    nodes: (board.nodes ?? {}) as Record<string, any>,
+    roots: Array.isArray(board.roots) ? board.roots : [],
+  };
+}
+
 function mcpSerializeNode(nodeId: string, options: any = {}) {
-  const nodes = getMindNodes();
+  const nodes = options._nodes ?? (options.boardId ? mcpResolveBoard(options.boardId).nodes : getMindNodes());
   const node = nodes?.[nodeId];
   if (!node) return null;
   const childIds = Array.isArray(node.children) ? [...node.children] : [];
@@ -14087,6 +18017,18 @@ function mcpSerializeNode(nodeId: string, options: any = {}) {
     childIds,
     hasChildren: childIds.length > 0,
   };
+  if (Number.isInteger(options.depth)) result.depth = options.depth;
+  if (options.includeCollapsed) result.collapsed = !!node.collapsed;
+  if (options.includeMarkers) {
+    result.markers = Array.isArray(node.markers)
+      ? [...node.markers]
+      : (Array.isArray(node.markerKeys) ? [...node.markerKeys] : []);
+  }
+  if (options.includeLabels) {
+    result.labels = getNodeLabels(node);
+  }
+  if (options.includeRichText) result.richText = cloneRichText(getNodeRichText(node));
+  if (options.includeStyle) result.style = mcpCloneJson(node.style ?? null);
   if (options.includeNotes) result.note = mcpGetNodeNote(node);
   if (options.includeImages) {
     result.images = mcpGetImageSummary(node);
@@ -14097,6 +18039,7 @@ function mcpSerializeNode(nodeId: string, options: any = {}) {
       collapsed: !!node.collapsed,
       icon: node.icon ?? null,
       markers: mcpCloneJson(node.markers ?? node.markerKeys ?? null),
+      labels: getNodeLabels(node),
       style: mcpCloneJson(node.style ?? null),
       secrecy: mcpCloneJson(node.secrecy ?? null),
       nodeKind: node.nodeKind ?? null,
@@ -14110,6 +18053,7 @@ function mcpBuildOutlineNode(
   depth: number,
   maxDepth: number | null,
   budget: { remaining: number } | null = null,
+  options: any = {},
 ): any {
   if (budget && budget.remaining <= 0) return null;
   const node = getMindNodes()?.[nodeId];
@@ -14121,9 +18065,18 @@ function mcpBuildOutlineNode(
     text: mcpGetNodeText(node),
     childCount: children.length,
   };
+  if (options.includeCollapsed) result.collapsed = !!node.collapsed;
+  if (options.includeMarkers) {
+    result.markers = Array.isArray(node.markers)
+      ? [...node.markers]
+      : (Array.isArray(node.markerKeys) ? [...node.markerKeys] : []);
+  }
+  if (options.includeLabels) {
+    result.labels = getNodeLabels(node);
+  }
   if (maxDepth == null || depth < maxDepth) {
     const childOutlines = children
-      .map((childId: string) => mcpBuildOutlineNode(childId, depth + 1, maxDepth, budget))
+      .map((childId: string) => mcpBuildOutlineNode(childId, depth + 1, maxDepth, budget, options))
       .filter(Boolean);
     if (childOutlines.length) result.children = childOutlines;
   }
@@ -14138,7 +18091,7 @@ function mcpGetDocumentOutline(params: any = {}) {
   const limit = Number.isInteger(params.limit) ? Math.max(1, params.limit) : null;
   const budget = limit == null ? null : { remaining: limit };
   const outlineRoots = roots
-    .map((root: any) => mcpBuildOutlineNode(root.rootId, 0, maxDepth, budget))
+    .map((root: any) => mcpBuildOutlineNode(root.rootId, 0, maxDepth, budget, params))
     .filter(Boolean);
   const countOutlineNodes = (items: any[]): number => items.reduce(
     (total, item) => total + 1 + countOutlineNodes(Array.isArray(item?.children) ? item.children : []),
@@ -14209,46 +18162,249 @@ function mcpGetChildren(nodeId: string, params: any = {}) {
   return { nodeId, children: childIds.map((childId) => mcpSerializeNode(childId, params)).filter(Boolean) };
 }
 
+function mcpCollectReachableEntries(
+  nodes: Record<string, any>,
+  roots: any[],
+  parentId: string | null = null,
+  includeSelf = false,
+) {
+  const depthByNodeId = new Map<string, number>();
+  const ordered: Array<{ nodeId: string; node: any; depth: number }> = [];
+  const seen = new Set<string>();
+  const walkFull = (nodeId: string, depth: number) => {
+    if (!nodeId || seen.has(nodeId) || !nodes[nodeId]) return;
+    seen.add(nodeId);
+    depthByNodeId.set(nodeId, depth);
+    ordered.push({ nodeId, node: nodes[nodeId], depth });
+    const children = Array.isArray(nodes[nodeId].children) ? nodes[nodeId].children : [];
+    for (const childId of children) walkFull(childId, depth + 1);
+  };
+  for (const root of roots) walkFull(root?.rootId, 0);
+
+  if (!parentId) return ordered;
+  if (!nodes[parentId] || !depthByNodeId.has(parentId)) {
+    const error: any = new Error(`Parent node not found in reachable tree: ${parentId}`);
+    error.code = 'INVALID_ARGUMENT';
+    throw error;
+  }
+  const subtree: Array<{ nodeId: string; node: any; depth: number }> = [];
+  const subSeen = new Set<string>();
+  const walkSub = (nodeId: string, isRoot: boolean) => {
+    if (!nodeId || subSeen.has(nodeId) || !nodes[nodeId]) return;
+    subSeen.add(nodeId);
+    if (!isRoot || includeSelf) {
+      subtree.push({ nodeId, node: nodes[nodeId], depth: depthByNodeId.get(nodeId) ?? 0 });
+    }
+    const children = Array.isArray(nodes[nodeId].children) ? nodes[nodeId].children : [];
+    for (const childId of children) walkSub(childId, false);
+  };
+  walkSub(parentId, true);
+  return subtree;
+}
+
 function mcpSearchNodes(params: any = {}) {
-  const query = String(params.query || '').trim();
-  if (!query) throw new Error('query is required');
+  const { boardId, nodes, roots } = mcpResolveBoard(params.boardId);
+  if (!nodes) throw new Error('Mind document is not ready');
+
+  const query = typeof params.query === 'string' ? params.query.trim() : '';
+  const textIncludes = typeof params.textIncludes === 'string' ? params.textIncludes.trim() : '';
+  const noteIncludes = typeof params.noteIncludes === 'string' ? params.noteIncludes.trim() : '';
+  const rawMarkerKeys = Array.isArray(params.markerKeys)
+    ? params.markerKeys
+    : (typeof params.markerKey === 'string' && params.markerKey.trim() ? [params.markerKey.trim()] : []);
+  const markerKeys = rawMarkerKeys.map((key: unknown) => assertValidMindMarkerKey(key).key);
+  const markerMatchMode = params.markerMatchMode ?? 'all';
+  if (!['all', 'any', 'none'].includes(markerMatchMode)) {
+    const error: any = new Error(`Invalid markerMatchMode: ${markerMatchMode}. Allowed: all, any, none`);
+    error.code = 'INVALID_ARGUMENT';
+    throw error;
+  }
+
+  const rawLabels = Array.isArray(params.labels)
+    ? params.labels
+    : (typeof params.label === 'string' && params.label.trim() ? [params.label.trim()] : []);
+  const filterLabels: string[] = rawLabels
+    .map((item: unknown) => (typeof item === 'string' ? item.replace(/\s+/g, ' ').trim() : ''))
+    .filter(Boolean);
+  const labelMatchMode = params.labelMatchMode ?? 'all';
+  if (!['all', 'any', 'none'].includes(labelMatchMode)) {
+    const error: any = new Error(`Invalid labelMatchMode: ${labelMatchMode}. Allowed: all, any, none`);
+    error.code = 'INVALID_ARGUMENT';
+    throw error;
+  }
+
+  const hasMinDepth = Number.isInteger(params.minDepth);
+  const hasMaxDepth = Number.isInteger(params.maxDepth);
+  const hasAnyFilter = Boolean(
+    query
+    || textIncludes
+    || noteIncludes
+    || markerKeys.length
+    || typeof params.hasMarkers === 'boolean'
+    || filterLabels.length
+    || typeof params.hasLabels === 'boolean'
+    || typeof params.collapsed === 'boolean'
+    || typeof params.hasChildren === 'boolean'
+    || typeof params.hasNote === 'boolean'
+    || typeof params.hasImage === 'boolean'
+    || hasMinDepth
+    || hasMaxDepth
+    || params.parentId
+    || params.countOnly === true
+    || params.includeMarkerStats === true
+    || params.includeLabelStats === true
+  );
+  if (!hasAnyFilter) {
+    const error: any = new Error('Provide query or at least one filter (markerKeys, hasMarkers, labels, hasLabels, parentId, minDepth, maxDepth, collapsed, hasChildren, hasNote, countOnly, includeMarkerStats, includeLabelStats)');
+    error.code = 'INVALID_ARGUMENT';
+    throw error;
+  }
+
   const caseSensitive = params.caseSensitive === true;
   const needle = caseSensitive ? query : query.toLowerCase();
-  const limit = Math.max(1, Math.min(200, Number.parseInt(String(params.limit ?? 50), 10) || 50));
-  const nodes = getMindNodes();
-  if (!nodes) throw new Error('Mind document is not ready');
-  const results: any[] = [];
-  for (const [nodeId, node] of Object.entries(nodes)) {
-    const text = mcpGetNodeText(node);
-    const note = typeof mcpGetNodeNote(node) === 'string' ? mcpGetNodeNote(node) : '';
-    const haystack = caseSensitive ? `${text}\n${note}` : `${text}\n${note}`.toLowerCase();
-    if (!haystack.includes(needle)) continue;
-    results.push(mcpSerializeNode(nodeId, params));
-    if (results.length >= limit) break;
+  const normalizedTextIncludes = caseSensitive ? textIncludes : textIncludes.toLowerCase();
+  const normalizedNoteIncludes = caseSensitive ? noteIncludes : noteIncludes.toLowerCase();
+  const countOnly = params.countOnly === true;
+  const includeMarkerStats = params.includeMarkerStats === true || countOnly;
+  const includeLabelStats = params.includeLabelStats === true;
+  const limit = Math.max(1, Math.min(500, Number.parseInt(String(params.limit ?? 50), 10) || 50));
+  const offset = Math.max(0, Number.parseInt(String(params.offset ?? 0), 10) || 0);
+
+  const candidates = mcpCollectReachableEntries(
+    nodes,
+    roots,
+    typeof params.parentId === 'string' && params.parentId.trim() ? params.parentId.trim() : null,
+    params.includeSelf === true,
+  );
+
+  const matched: Array<{ nodeId: string; node: any; depth: number }> = [];
+  const byMarker: Record<string, number> = {};
+  const byGroup: Record<string, number> = {};
+  let markedCount = 0;
+  let unmarkedCount = 0;
+  const byLabel: Record<string, number> = {};
+  let labeledCount = 0;
+  let unlabeledCount = 0;
+
+  for (const entry of candidates) {
+    const { node, depth } = entry;
+    if (hasMinDepth && depth < params.minDepth) continue;
+    if (hasMaxDepth && depth > params.maxDepth) continue;
+    const childIds = Array.isArray(node.children) ? node.children : [];
+    if (typeof params.hasChildren === 'boolean' && (childIds.length > 0) !== params.hasChildren) continue;
+    if (typeof params.collapsed === 'boolean' && (!!node.collapsed) !== params.collapsed) continue;
+
+    const noteRaw = mcpGetNodeNote(node);
+    const noteStr = typeof noteRaw === 'string' ? noteRaw : '';
+    if (typeof params.hasNote === 'boolean' && (noteStr.trim().length > 0) !== params.hasNote) continue;
+    if (typeof params.hasImage === 'boolean') {
+      const hasImg = Boolean(node?.image) || (Array.isArray(node?.images) && node.images.length > 0);
+      if (hasImg !== params.hasImage) continue;
+    }
+
+    const rawNodeMarkers = Array.isArray(node.markers)
+      ? node.markers
+      : (Array.isArray(node.markerKeys) ? node.markerKeys : []);
+    const nodeMarkers: string[] = rawNodeMarkers
+      .map((item: unknown) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean);
+    if (typeof params.hasMarkers === 'boolean' && (nodeMarkers.length > 0) !== params.hasMarkers) continue;
+    if (markerKeys.length) {
+      if (markerMatchMode === 'all' && !markerKeys.every((key: string) => nodeMarkers.includes(key))) continue;
+      if (markerMatchMode === 'any' && !markerKeys.some((key: string) => nodeMarkers.includes(key))) continue;
+      if (markerMatchMode === 'none' && markerKeys.some((key: string) => nodeMarkers.includes(key))) continue;
+    }
+
+    const nodeLabels = getNodeLabels(node);
+    if (typeof params.hasLabels === 'boolean' && (nodeLabels.length > 0) !== params.hasLabels) continue;
+    if (filterLabels.length) {
+      if (labelMatchMode === 'all' && !filterLabels.every((lbl: string) => nodeLabels.includes(lbl))) continue;
+      if (labelMatchMode === 'any' && !filterLabels.some((lbl: string) => nodeLabels.includes(lbl))) continue;
+      if (labelMatchMode === 'none' && filterLabels.some((lbl: string) => nodeLabels.includes(lbl))) continue;
+    }
+
+    if (needle || normalizedTextIncludes || normalizedNoteIncludes) {
+      const text = mcpGetNodeText(node);
+      const cmpText = caseSensitive ? text : text.toLowerCase();
+      const cmpNote = caseSensitive ? noteStr : noteStr.toLowerCase();
+      if (needle && !cmpText.includes(needle) && !cmpNote.includes(needle)) continue;
+      if (normalizedTextIncludes && !cmpText.includes(normalizedTextIncludes)) continue;
+      if (normalizedNoteIncludes && !cmpNote.includes(normalizedNoteIncludes)) continue;
+    }
+
+    matched.push(entry);
+
+    if (includeMarkerStats) {
+      if (nodeMarkers.length) {
+        markedCount += 1;
+        const groupsSeen = new Set<string>();
+        for (const key of nodeMarkers) {
+          byMarker[key] = (byMarker[key] || 0) + 1;
+          const groupKey = getMindMarkerMeta(key)?.groupKey || key.split(':')[0] || 'unknown';
+          if (!groupsSeen.has(groupKey)) {
+            groupsSeen.add(groupKey);
+            byGroup[groupKey] = (byGroup[groupKey] || 0) + 1;
+          }
+        }
+      } else {
+        unmarkedCount += 1;
+      }
+    }
+
+    if (includeLabelStats) {
+      if (nodeLabels.length) {
+        labeledCount += 1;
+        for (const lbl of nodeLabels) {
+          byLabel[lbl] = (byLabel[lbl] || 0) + 1;
+        }
+      } else {
+        unlabeledCount += 1;
+      }
+    }
   }
-  return { query, results };
+
+  const totalMatchedCount = matched.length;
+  const results = countOnly
+    ? []
+    : matched.slice(offset, offset + limit).map(({ nodeId, depth }) => mcpSerializeNode(nodeId, {
+        ...params,
+        _nodes: nodes,
+        depth,
+        includeMarkers: params.includeMarkers === true || markerKeys.length > 0 || typeof params.hasMarkers === 'boolean',
+        includeLabels: params.includeLabels === true || filterLabels.length > 0 || typeof params.hasLabels === 'boolean',
+        includeCollapsed: params.includeCollapsed === true || typeof params.collapsed === 'boolean',
+      }));
+
+  const response: any = {
+    boardId,
+    query: query || null,
+    totalMatchedCount,
+    returnedCount: results.length,
+    truncated: !countOnly && offset + results.length < totalMatchedCount,
+    results,
+  };
+  if (includeMarkerStats) {
+    response.markerStats = {
+      totalMatched: totalMatchedCount,
+      markedCount,
+      unmarkedCount,
+      byMarker,
+      byGroup,
+    };
+  }
+  if (includeLabelStats) {
+    response.labelStats = {
+      totalMatched: totalMatchedCount,
+      labeledCount,
+      unlabeledCount,
+      byLabel,
+    };
+  }
+  return response;
 }
 
 function mcpFindNodesByFilter(params: any = {}) {
-  const nodes = getMindNodes();
-  if (!nodes) throw new Error('Mind document is not ready');
-  const limit = Math.max(1, Math.min(200, Number.parseInt(String(params.limit ?? 50), 10) || 50));
-  const textIncludes = typeof params.textIncludes === 'string' && params.textIncludes
-    ? params.textIncludes.toLowerCase()
-    : null;
-  const results: any[] = [];
-  for (const [nodeId, node] of Object.entries(nodes)) {
-    const images = mcpGetImageSummary(node);
-    const note = mcpGetNodeNote(node);
-    const childIds = Array.isArray((node as any).children) ? (node as any).children : [];
-    if (typeof params.hasNote === 'boolean' && (!!note) !== params.hasNote) continue;
-    if (typeof params.hasImage === 'boolean' && (images.length > 0) !== params.hasImage) continue;
-    if (typeof params.hasChildren === 'boolean' && (childIds.length > 0) !== params.hasChildren) continue;
-    if (textIncludes && !mcpGetNodeText(node).toLowerCase().includes(textIncludes)) continue;
-    results.push(mcpSerializeNode(nodeId, params));
-    if (results.length >= limit) break;
-  }
-  return { results };
+  return mcpSearchNodes(params);
 }
 
 function mcpUpdateNodeNote(nodeId: string, note: string) {
@@ -14371,7 +18527,9 @@ function mcpMoveNode(nodeId: string, newParentId: string, index?: number) {
     { getNodes: getMindNodes, setSelection, applyMutation: summaryChange.applyMutation },
     {
       movingRootIds: [nodeId], beforeChildrenByParent: beforeChildren, afterChildrenByParent: afterChildren,
-      touchedParentIds: parentIds, invalidateSubtreeHeightNodeIds: parentIds, forceFullEdgeRebuild: true,
+      touchedParentIds: parentIds,
+      invalidateSubtreeHeightNodeIds: Array.from(new Set(parentIds.flatMap((id) => collectAncestorNodeIds(id)))),
+      forceFullEdgeRebuild: true,
       previousSelection: snapshotSelection(), nextSelection: { ids: [nodeId], primaryId: nodeId },
       applyDoState: currentNodes => { currentNodes[nodeId].parentId = newParentId; summaryChange.apply(); },
       applyUndoState: currentNodes => {
@@ -14397,6 +18555,19 @@ function mcpCopySubtree(nodeId: string, newParentId: string, index?: number) {
       cloned.id = idMap[sourceId];
       cloned.parentId = sourceId === nodeId ? newParentId : idMap[cloned.parentId] ?? cloned.parentId;
       cloned.children = Array.isArray(cloned.children) ? cloned.children.map((childId: string) => idMap[childId]).filter(Boolean) : [];
+      if (Array.isArray(cloned.summaries) && cloned.summaries.length) {
+        cloned.summaries = cloned.summaries
+          .map((summary: any, summaryIndex: number) => {
+            const mappedSummaryNodeId = idMap[summary?.summaryNodeId];
+            if (!mappedSummaryNodeId) return null;
+            return {
+              ...summary,
+              id: `sum_${createNodeId()}_${summaryIndex}`,
+              summaryNodeId: mappedSummaryNodeId,
+            };
+          })
+          .filter(Boolean);
+      }
       return [idMap[sourceId], cloned];
     })
   );
@@ -14506,13 +18677,19 @@ async function handleMindMcpRequest(method: string, params: any = {}) {
       const patchBuildMs = performance.now() - patchStartedAt;
       let playback;
       const playbackStartedAt = performance.now();
+      const preferInstant =
+        !isDocumentActive.value
+        || document.hidden
+        || params.windowVisible === false
+        || params.windowFocused === false;
       try {
         playback = await playMindTransactionPatch({
           target: props.doc,
           patch,
           activeBoardId: getActiveMind(props.doc)?.id ?? null,
+          preferInstant,
           applyMutation: applyDocumentMutation,
-          selectNode: (nodeId) => setSingleSelected(nodeId, { suppressRender: true }),
+          selectNode: (nodeId) => setSingleSelected(nodeId, { suppressRender: true, suppressFocus: true }),
           isCancelled: async () => {
             const status: any = await window.electronAPI.invoke('mind:mcpGetOperationStatus', { docId: props.docId });
             if (status?.stop?.reason === 'control-exited') {
@@ -14538,12 +18715,12 @@ async function handleMindMcpRequest(method: string, params: any = {}) {
         throw error;
       }
       const playbackMs = performance.now() - playbackStartedAt;
+      const plain = toPlainDoc(props.doc);
       if (playback.completedCount > 0 || playback.totalCount === 0) {
-        const committedDoc = toPlainDoc(props.doc);
         const command = createMindTransactionCommand({
           transactionId: String(params.transactionId || ''),
           expectedRevision,
-          afterDoc: committedDoc,
+          ...(playback.stopped ? { afterDoc: plain } : { patch }),
           changed: params.changed,
         }, {
           getCurrentDoc: () => beforeDoc,
@@ -14555,7 +18732,6 @@ async function handleMindMcpRequest(method: string, params: any = {}) {
         markContentDirty();
         history.recordExecuted(command);
       }
-      const plain = toPlainDoc(props.doc);
       const docSyncStartedAt = performance.now();
       await window.electronAPI.amind.docUpdate({ docId: props.docId, doc: plain });
       const docSyncMs = performance.now() - docSyncStartedAt;
@@ -14626,7 +18802,7 @@ async function handleMindMcpRequest(method: string, params: any = {}) {
       return { nodeIds: Array.from(selectedIds.value), primaryId: primarySelectedNodeId.value };
     case 'mind.setSelection': {
       const nodeIds = Array.isArray(params.nodeIds) ? params.nodeIds : [];
-      setSelection(nodeIds, params.primaryId ?? nodeIds[nodeIds.length - 1] ?? null);
+      setSelection(nodeIds, params.primaryId ?? nodeIds[nodeIds.length - 1] ?? null, { suppressFocus: true });
       return { ok: true, nodeIds: Array.from(selectedIds.value), primaryId: primarySelectedNodeId.value };
     }
     case 'mind.updateNodeText': {
@@ -14661,11 +18837,13 @@ async function handleMindMcpRequest(method: string, params: any = {}) {
         else if (op.type === 'copy_subtree') results.push(await handleMindMcpRequest('mind.copySubtree', op));
         else throw new Error(`Unsupported operation type: ${op.type}`);
       }
-      const saved = params.saveAfterApply === true ? await saveDocument() : null;
+      const saved = params.saveAfterApply === true
+        ? await saveDocument({ skipMinimumDuration: true, suppressAlert: true })
+        : null;
       return { ok: true, results, saved };
     }
     case 'mind.saveDocument': {
-      const saved = await saveDocument();
+      const saved = await saveDocument({ skipMinimumDuration: true, suppressAlert: true });
       return {
         ok: saved,
         needSaveAs: !props.filePath,
@@ -14781,6 +18959,9 @@ async function activateDocumentRuntime(reason: string) {
 
 function deactivateDocumentRuntime() {
   if (editingSession.value) commitEditingSession();
+  drillDownRootId.value = null;
+  closeAccessoryPopover();
+  hoveredAccessory.value = null;
   cancelMindAiCameraAnimation?.();
   cancelMindAiCameraAnimation = null;
   cancelInteraction('document-deactivated');
@@ -14793,6 +18974,9 @@ function deactivateDocumentRuntime() {
 
 onMounted(() => {
   logRendererDebugInstructions();
+  removeFontEpochListener = subscribeMindFontLayoutEpoch(() => {
+    scheduleFontReloadRelayout();
+  });
   removeMindFontUpdateListener = window.electronAPI.on('amind:mind-fonts-updated', async (_event: any, payload: MindFontCatalogPayload) => {
     await applyMindFontCatalog(payload);
   });
@@ -14833,6 +19017,25 @@ watch(
     emitSaveState();
   },
   { immediate: true }
+);
+
+watch(
+  [contentRevision, isDirty],
+  ([, dirty], [, wasDirty]) => {
+    if (!props.docId) return;
+    if (!dirty) {
+      clearAutoDraftTimer();
+      lastDraftSavedRevision = -1;
+      if (wasDirty) {
+        void window.electronAPI.amind.recoveryClearDraft?.({ docId: props.docId }).catch(() => {});
+      }
+      return;
+    }
+    clearAutoDraftTimer();
+    autoDraftTimerId = window.setTimeout(() => {
+      void flushRecoveryDraftNow();
+    }, AUTO_DRAFT_DEBOUNCE_MS);
+  }
 );
 
 watch(
@@ -14889,7 +19092,14 @@ watch(
 );
 
 watch(
-  [() => !!props.showSearchPanel, () => searchPanelTab.value, () => searchResolvedTextQuery.value, () => searchMarkerKeys.value.join('|'), contentRevision],
+  [
+    () => !!props.showSearchPanel,
+    () => searchPanelTab.value,
+    () => searchResolvedTextQuery.value,
+    () => searchMarkerKeys.value.join('|'),
+    () => searchLabels.value.join('|'),
+    contentRevision,
+  ],
   ([visible]) => {
     closeSearchExportDropdown();
     if (!visible) {
@@ -14997,11 +19207,16 @@ onBeforeUnmount(() => {
   detachDocumentRuntimeListeners();
   pendingDocumentCloseResolver?.(false);
   pendingDocumentCloseResolver = null;
+  removeFontEpochListener?.();
+  removeFontEpochListener = null;
+  if (fontReloadRelayoutRafId != null) cancelAnimationFrame(fontReloadRelayoutRafId);
+  fontReloadRelayoutRafId = null;
   removeMindFontUpdateListener?.();
   removeMindFontUpdateListener = null;
   clearNodeWidthInteraction('beforeUnmount');
   clearImageInteraction('beforeUnmount');
   clearPersistTimer();
+  clearAutoDraftTimer();
   cleanup();
   cleanupMarquee();
   cancelInteraction('beforeUnmount');
@@ -15062,14 +19277,15 @@ onBeforeUnmount(() => {
 }
 
 .main-layout {
+  position: relative;
   height: 100%;
-  display: flex;
-  gap: 10px;
+  width: 100%;
   min-width: 0;
+  overflow: hidden;
 }
 
 .main-container {
-  flex: 1 1 auto;
+  width: 100%;
   height: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -15099,106 +19315,168 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
+/* ===== Floating Studio Drawers (Non-squeezing Overlays) ===== */
+
 .search-panel-shell,
 .format-panel-shell {
-  flex: 0 0 15%;
-  width: 15%;
-  min-width: 270px;
-  max-width: 15%;
-  height: 100%;
+  position: absolute;
+  top: 12px;
+  bottom: 14px;
+  z-index: 26;
   display: flex;
+  pointer-events: auto;
 }
 
 .search-panel-shell {
-  justify-content: flex-end;
+  left: 12px;
+  width: 274px;
+  max-width: calc(100% - 24px);
 }
 
 .format-panel-shell {
-  justify-content: flex-start;
-  // padding-right: 10px;
+  right: 14px;
+  width: 280px;
+  max-width: calc(100% - 28px);
+}
+
+.mind-drawer-left-enter-active,
+.mind-drawer-left-leave-active,
+.mind-drawer-right-enter-active,
+.mind-drawer-right-leave-active {
+  transition:
+    opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mind-drawer-left-enter-from,
+.mind-drawer-left-leave-to {
+  opacity: 0;
+  transform: translateX(-14px);
+}
+
+.mind-drawer-right-enter-from,
+.mind-drawer-right-leave-to {
+  opacity: 0;
+  transform: translateX(14px);
 }
 
 .search-panel,
 .format-panel {
   width: 100%;
   height: 100%;
-  border-radius: 10px;
+  border-radius: 14px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-.search-panel {
-  background:
-    linear-gradient(180deg, rgba(248, 252, 254, 0.96), rgba(240, 248, 251, 0.94)),
-    #ffffff;
-  border: 1px solid rgba(201, 216, 226, 0.96);
+  background: rgba(255, 255, 255, 0.93);
+  backdrop-filter: blur(22px) saturate(1.3);
+  -webkit-backdrop-filter: blur(22px) saturate(1.3);
+  border: 1px solid rgba(15, 23, 42, 0.085);
   box-shadow:
-    0 14px 28px rgba(15, 23, 42, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.84);
+    0 18px 42px -10px rgba(15, 23, 42, 0.13),
+    0 4px 14px -2px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
-.format-panel {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(245, 247, 250, 0.92)),
-    #ffffff;
-  border: 1px solid rgba(226, 232, 240, 0.92);
-  box-shadow:
-    0 12px 24px rgba(15, 23, 42, 0.07),
-    inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-
-.search-panel-header,
-.format-panel-header {
+.drawer-header {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 12px;
-  border-bottom: 1px solid rgba(226, 232, 240, 0.9);
-  background: rgba(255, 255, 255, 0.78);
+  padding: 10px 10px 9px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.065);
+  background: rgba(255, 255, 255, 0.65);
+  flex: 0 0 auto;
 }
 
-.search-panel-tab,
-.format-panel-tab {
-  min-width: 66px;
-  height: 30px;
-  padding: 0 14px;
+.drawer-segmented {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.055);
+}
+
+.drawer-segmented--triple {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.drawer-segment-btn {
+  height: 26px;
+  padding: 0 8px;
   border: none;
-  border-radius: 999px;
+  border-radius: 6.5px;
   background: transparent;
   color: #64748b;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   cursor: pointer;
   transition:
-    background-color 0.18s ease,
-    color 0.18s ease,
-    box-shadow 0.18s ease;
+    background-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 
-.search-panel-tab:hover,
-.format-panel-tab:hover {
-  background: rgba(148, 163, 184, 0.14);
+.drawer-segment-btn:hover:not(.is-active) {
+  color: #1e293b;
+}
+
+.drawer-segment-btn.is-active {
+  background: #ffffff;
   color: #0f172a;
+  font-weight: 700;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.1),
+    0 1px 1px rgba(15, 23, 42, 0.04);
 }
 
-.search-panel-tab.is-active {
+.drawer-segment-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
   background: #0f172a;
-  color: #f8fafc;
-  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.16);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
 }
 
-.format-panel-tab.is-active {
-  background: #0f172a;
-  color: #f8fafc;
-  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.16);
+.drawer-close-btn {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.drawer-close-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
 }
 
 .search-panel-body,
 .format-panel-body {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
-  padding: 14px 12px 18px;
 }
 
 .search-panel-body {
@@ -15206,343 +19484,338 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  padding: 10px 10px 8px;
 }
 
 .format-panel-body {
   overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 12px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.4) transparent;
 }
+
+.format-panel-body::-webkit-scrollbar {
+  width: 5px;
+}
+
+.format-panel-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.format-panel-body::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.36);
+  border-radius: 999px;
+}
+
+.format-panel-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.54);
+}
+
+/* ===== Left Drawer: Search & Filter ===== */
 
 .search-pane {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-height: 0;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 auto;
 }
 
-.search-query-card {
+.search-composer {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px;
-  border-radius: 16px;
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(241, 245, 249, 0.98)),
-    #ffffff;
-  box-shadow: 0 10px 22px rgba(15, 23, 42, 0.05);
+  gap: 6px;
   min-width: 0;
 }
 
-.search-query-label {
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-}
-
-.search-query-input {
-  width: 100%;
-  max-width: 100%;
-  height: 38px;
-  padding: 0 12px;
-  border: 1px solid rgba(148, 163, 184, 0.34);
-  border-radius: 12px;
-  outline: none;
-  box-sizing: border-box;
-  background: rgba(255, 255, 255, 0.95);
-  color: #0f172a;
-  font-size: 13px;
-  font-weight: 600;
-  transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease;
-}
-
-.search-query-input:focus {
-  border-color: rgba(14, 116, 144, 0.55);
-  box-shadow: 0 0 0 4px rgba(14, 116, 144, 0.12);
-}
-
-.search-action-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.search-action-button {
-  height: 32px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.96);
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
+.search-input-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 6px 0 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(248, 250, 252, 0.9);
   transition:
     border-color 0.16s ease,
     background-color 0.16s ease,
-    transform 0.16s ease,
     box-shadow 0.16s ease;
 }
 
-.search-action-button:hover:not(:disabled) {
-  transform: translateY(-1px);
-  border-color: rgba(14, 116, 144, 0.34);
-  background: rgba(240, 249, 255, 0.95);
-  box-shadow: 0 8px 14px rgba(14, 116, 144, 0.08);
+.search-input-field:focus-within {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.32);
+  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.06);
 }
 
-.search-action-button:disabled {
+.search-input-icon {
+  flex: 0 0 auto;
+  color: #94a3b8;
+  transition: color 0.15s ease;
+}
+
+.search-input-field:focus-within .search-input-icon {
+  color: #475569;
+}
+
+.search-input-control {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.search-input-control::placeholder {
+  color: #94a3b8;
+  font-weight: 400;
+}
+
+.search-input-clear {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.07);
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.search-input-clear:hover {
+  background: rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+}
+
+.search-replace-toggle {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.search-replace-toggle:hover {
+  background: rgba(15, 23, 42, 0.07);
+  color: #0f172a;
+}
+
+.search-replace-toggle.is-open {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.search-replace-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.search-replace-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.search-pill-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.search-pill-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.22);
+}
+
+.search-pill-btn--dark {
+  border-color: #0f172a;
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.search-pill-btn--dark:hover:not(:disabled) {
+  background: #1e293b;
+  border-color: #1e293b;
+}
+
+.search-pill-btn:disabled {
+  opacity: 0.38;
   cursor: not-allowed;
-  opacity: 0.45;
-  box-shadow: none;
 }
 
-.search-query-hint {
-  margin: 0;
+.search-replace-expand-enter-active,
+.search-replace-expand-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.search-replace-expand-enter-from,
+.search-replace-expand-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.search-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 2px 0;
+  min-height: 24px;
+}
+
+.search-status-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.search-status-count {
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.search-step-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.search-step-btn {
+  width: 22px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.search-step-btn:hover {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.search-clear-link {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
   color: #64748b;
   font-size: 11px;
-  line-height: 1.45;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 5px;
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+.search-clear-link:hover {
+  color: #0f172a;
+  background: rgba(15, 23, 42, 0.05);
 }
 
 .search-marker-groups {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
   flex: 0 0 auto;
   min-height: 0;
-  max-height: 30%;
+  max-height: 44%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding-right: 4px;
+  padding: 2px 4px 6px 2px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.4) transparent;
 }
 
-.search-results-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding: 0 2px;
+.search-marker-groups::-webkit-scrollbar {
+  width: 4px;
 }
 
-.search-results-meta-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  width: 100%;
-  flex-wrap: nowrap;
+.search-marker-groups::-webkit-scrollbar-track {
+  background: transparent;
 }
 
-.search-results-count {
-  color: #475569;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  white-space: nowrap;
-  flex: 0 0 auto;
+.search-marker-groups::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.38);
+  border-radius: 999px;
 }
 
 .search-results-chip {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-height: 22px;
-  max-width: 100%;
-  padding: 0 8px;
+  height: 20px;
+  max-width: 120px;
+  padding: 0 7px;
   border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  background: rgba(248, 250, 252, 0.9);
-  color: #475569;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
+  background: rgba(15, 23, 42, 0.06);
+  color: #334155;
+  font-size: 10.5px;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 0 1 auto;
-}
-
-.search-results-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  justify-content: flex-start;
-}
-
-.search-export-dropdown {
-  position: relative;
-  flex: 0 0 108px;
-}
-
-.search-export-trigger {
-  width: 100%;
-  height: 30px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.26);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease,
-    box-shadow 0.16s ease;
-}
-
-.search-export-trigger:hover:not(:disabled) {
-  border-color: rgba(14, 116, 144, 0.28);
-  background: rgba(248, 250, 252, 0.98);
-  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.06);
-}
-
-.search-export-trigger:disabled {
-  opacity: 0.56;
-  cursor: not-allowed;
-}
-
-.search-export-trigger-label {
-  color: #64748b;
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.search-export-trigger-value {
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.search-export-trigger-caret {
-  position: relative;
-  margin-left: auto;
-  width: 12px;
-  height: 12px;
-  flex: 0 0 auto;
-  overflow: visible;
-}
-
-.search-export-trigger-caret::before {
-  content: '';
-  position: absolute;
-  left: 2px;
-  top: 1px;
-  width: 7px;
-  height: 7px;
-  box-sizing: border-box;
-  border-right: 1.5px solid rgba(15, 23, 42, 0.72);
-  border-bottom: 1.5px solid rgba(15, 23, 42, 0.72);
-  transform: rotate(45deg);
-  transform-origin: center;
-  transition: transform 0.2s ease, border-color 0.2s ease;
-}
-
-.search-export-dropdown.is-open .search-export-trigger-caret::before {
-  transform: rotate(-135deg);
-}
-
-.search-export-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 12;
-  min-width: 108px;
-  padding: 5px;
-  border-radius: 10px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(255, 255, 255, 0.98);
-  box-shadow: 0 10px 18px rgba(15, 23, 42, 0.12);
-}
-
-.search-export-option {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 8px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color 0.18s ease,
-    border-color 0.18s ease;
-}
-
-.search-export-option:hover {
-  border-color: rgba(14, 116, 144, 0.2);
-  background: rgba(241, 245, 249, 0.9);
-}
-
-.search-export-option.is-active {
-  border-color: rgba(14, 116, 144, 0.24);
-  background: rgba(240, 249, 255, 0.92);
-}
-
-.search-export-option-title {
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.search-export-option-check {
-  width: 14px;
-  text-align: center;
-  color: #0284c7;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.search-export-button {
-  min-width: 56px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 9px;
-}
-
-.search-export-menu-enter-active,
-.search-export-menu-leave-active {
-  transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
-  transform-origin: top right;
-}
-
-.search-export-menu-enter-from,
-.search-export-menu-leave-to {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.97);
 }
 
 .search-result-shell {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
-  padding-top: 4px;
 }
 
 .search-result-list-shell {
-  flex: 1;
+  flex: 1 1 auto;
   height: 100%;
   min-height: 0;
   min-width: 0;
   overflow: auto;
   box-sizing: border-box;
-  padding-top: 4px;
-  padding-left: 4px;
-  padding-right: 14px;
-  padding-bottom: 14px;
+  padding: 2px 10px 10px 2px;
   scrollbar-width: none;
 }
 
@@ -15554,108 +19827,328 @@ onBeforeUnmount(() => {
 .search-result-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   width: max-content;
   min-width: 100%;
 }
 
 .search-result-item {
   position: relative;
-  z-index: 0;
   width: max-content;
   min-width: 100%;
   display: grid;
-  grid-template-columns: max-content auto;
-  align-items: start;
-  gap: 4px;
+  grid-template-columns: 22px auto;
+  align-items: center;
+  gap: 6px;
   padding: 7px 9px;
-  border: 1px solid rgba(203, 213, 225, 0.88);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.97);
-  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.03);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
   text-align: left;
   cursor: pointer;
   transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.18s ease,
-    background-color 0.18s ease;
+    background-color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .search-result-item:hover {
-  z-index: 2;
-  transform: translateY(-1px);
-  border-color: rgba(14, 116, 144, 0.3);
-  box-shadow: 0 8px 16px rgba(14, 116, 144, 0.08);
+  background: rgba(15, 23, 42, 0.045);
 }
 
 .search-result-item.is-active {
-  z-index: 3;
-  border-color: rgba(14, 116, 144, 0.6);
-  background: rgba(240, 249, 255, 0.98);
-  box-shadow:
-    0 0 0 3px rgba(14, 116, 144, 0.12),
-    0 8px 16px rgba(14, 116, 144, 0.08);
+  background: rgba(15, 23, 42, 0.075);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+.search-result-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: #0f172a;
 }
 
 .search-result-order {
-  color: #64748b;
-  font-size: 11px;
-  font-weight: 800;
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
 
-.search-result-text {
+.search-result-item.is-active .search-result-order {
   color: #0f172a;
+}
+
+.search-result-text {
+  color: #1e293b;
   font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-weight: 500;
+  line-height: 1.45;
   white-space: nowrap;
+}
+
+.search-result-item.is-active .search-result-text {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.search-result-mark {
+  background: rgba(250, 204, 21, 0.36);
+  color: #0f172a;
+  padding: 0 1px;
+  margin: 0 -1px;
+  border-radius: 3px;
+  font-weight: 700;
 }
 
 .search-result-text[data-empty='true']::before {
   content: ' ';
 }
 
+.search-idle-state,
 .search-empty-state {
-  flex: 1;
-  min-height: 100px;
+  flex: 1 1 auto;
+  min-height: 120px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 14px;
-  border: 1px dashed rgba(148, 163, 184, 0.3);
-  border-radius: 16px;
-  background: rgba(248, 250, 252, 0.86);
+  gap: 6px;
+  padding: 20px 16px;
+  text-align: center;
+}
+
+.search-idle-state--compact {
+  min-height: 72px;
+  padding: 12px;
+}
+
+.search-empty-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.045);
   color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+}
+
+.search-empty-title {
+  margin: 0;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.search-empty-desc {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 11.5px;
+  line-height: 1.55;
+  max-width: 210px;
+}
+
+.search-empty-action {
+  margin-top: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #ffffff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.search-empty-action:hover {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.24);
+  color: #0f172a;
+}
+
+.search-panel-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border-top: 1px solid rgba(15, 23, 42, 0.065);
+  background: rgba(248, 250, 252, 0.72);
+}
+
+.search-export-dropdown {
+  position: relative;
+  flex: 0 0 86px;
+}
+
+.search-export-trigger {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.search-export-trigger:hover:not(:disabled) {
+  border-color: rgba(15, 23, 42, 0.22);
+  background: #f8fafc;
+}
+
+.search-export-trigger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.search-export-trigger-value {
+  color: #0f172a;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.search-export-trigger-chevron {
+  color: #64748b;
+  transition: transform 0.18s ease;
+}
+
+.search-export-dropdown.is-open .search-export-trigger-chevron {
+  transform: rotate(180deg);
+}
+
+.search-export-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 16;
+  min-width: 112px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    0 12px 28px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+.search-export-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6.5px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.search-export-option:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.search-export-option.is-active {
+  background: rgba(15, 23, 42, 0.07);
+}
+
+.search-export-option-title {
+  color: #0f172a;
   font-size: 12px;
   font-weight: 600;
-  line-height: 1.6;
-  text-align: center;
+}
+
+.search-export-option-check {
+  color: #0f172a;
+}
+
+.search-export-submit {
+  flex: 1 1 auto;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #0f172a;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.search-export-submit:hover:not(:disabled) {
+  background: #1e293b;
+  border-color: #1e293b;
+}
+
+.search-export-submit:disabled {
+  border-color: rgba(15, 23, 42, 0.08);
+  background: rgba(15, 23, 42, 0.06);
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.search-export-menu-enter-active,
+.search-export-menu-leave-active {
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease;
+  transform-origin: bottom left;
+}
+
+.search-export-menu-enter-from,
+.search-export-menu-leave-to {
+  opacity: 0;
+  transform: translateY(4px) scale(0.97);
 }
 
 .search-panel-scrollbar {
   position: absolute;
   z-index: 8;
-  border: 1px solid rgba(203, 213, 225, 0.75);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.52);
-  backdrop-filter: blur(8px);
+  background: transparent;
   user-select: none;
 }
 
 .search-panel-scrollbar-x {
-  left: 0;
-  right: 14px;
+  left: 2px;
+  right: 10px;
   bottom: 0;
-  height: 8px;
+  height: 6px;
 }
 
 .search-panel-scrollbar-y {
-  top: 4px;
+  top: 2px;
   right: 0;
-  bottom: 14px;
-  width: 8px;
+  bottom: 10px;
+  width: 6px;
 }
 
 .search-panel-scrollbar-thumb {
@@ -15663,18 +20156,19 @@ onBeforeUnmount(() => {
   left: 0;
   top: 0;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(148, 163, 184, 0.34) 0%, rgba(100, 116, 139, 0.46) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  background: rgba(100, 116, 139, 0.28);
   cursor: pointer;
+  transition: background-color 0.15s ease;
 }
 
+.search-panel-scrollbar-thumb:hover,
 .search-panel-scrollbar-thumb.is-dragging {
-  background: linear-gradient(180deg, rgba(100, 116, 139, 0.5) 0%, rgba(71, 85, 105, 0.62) 100%);
+  background: rgba(71, 85, 105, 0.5);
 }
 
 .search-panel-scrollbar-thumb.is-disabled {
   cursor: default;
-  opacity: 0.55;
+  opacity: 0.4;
 }
 
 .search-panel-scrollbar-x .search-panel-scrollbar-thumb {
@@ -15685,173 +20179,171 @@ onBeforeUnmount(() => {
   width: 100%;
 }
 
-.search-marker-groups::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+/* ===== Right Drawer: Format & Style Inspector ===== */
+
+.format-selection-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 8px 10px 2px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(248, 250, 252, 0.92);
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
 }
 
-.search-marker-groups::-webkit-scrollbar-track {
-  background: rgba(226, 232, 240, 0.8);
-  border-radius: 999px;
-}
-
-.search-marker-groups::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.8);
-  border-radius: 999px;
-  border: 2px solid rgba(226, 232, 240, 0.8);
+.format-selection-banner-icon {
+  flex: 0 0 auto;
+  color: #64748b;
 }
 
 .style-panel {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 0;
 }
 
-.style-section {
+.inspector-section {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 14px;
-  border: 1px solid rgba(226, 232, 240, 0.96);
-  border-radius: 16px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.98) 100%);
-  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.04);
+  gap: 11px;
+  padding: 10px 0 13px;
 }
 
-.style-section+.style-section {
-  margin-top: 2px;
+.inspector-section + .inspector-section {
+  border-top: 1px solid rgba(15, 23, 42, 0.065);
 }
 
-.style-section-header {
+.inspector-section--theme {
+  padding-top: 6px;
+}
+
+.inspector-section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 2px;
-}
-
-.style-section-title {
-  margin: 0;
-  color: #0f172a;
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-}
-
-.style-control-block {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 2px;
-}
-
-.style-control-labels {
-  display: flex;
-  align-items: center;
-}
-
-.style-control-title,
-.style-inline-field-label {
-  color: #334155;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.style-preview-grid {
-  display: grid;
   gap: 8px;
 }
 
-.style-preview-grid--fill {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.inspector-section-title {
+  margin: 0;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
-.style-preview-grid--border {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.inspector-selection-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.065);
+  color: #334155;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-.style-preview-card {
+.inspector-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.inspector-field-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.inspector-field--grow {
+  flex: 4 1 0;
+}
+
+.inspector-field--align {
+  flex: 3 1 0;
+}
+
+.inspector-label {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.style-tile-strip {
+  display: grid;
+  gap: 5px;
+}
+
+.style-tile-strip--5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.style-tile-strip--4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.style-mini-tile {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px;
-  border: 1px solid rgba(203, 213, 225, 0.86);
-  border-radius: 14px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.96) 100%);
-  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.05);
+  align-items: center;
+  gap: 4px;
+  padding: 5px 3px 5px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(248, 250, 252, 0.85);
   cursor: pointer;
   transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.18s ease;
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
-.style-preview-card:hover,
-.style-font-card:hover,
-.style-weight-card:hover,
-.style-size-chip:hover,
-.style-toggle-button:hover,
-.style-align-button:hover {
-  transform: translateY(-1px);
+.style-mini-tile:hover {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.22);
 }
 
-.style-preview-card:hover,
-.style-font-card:hover,
-.style-weight-card:hover {
-  border-color: rgba(15, 23, 42, 0.26);
-  box-shadow: 0 10px 20px rgba(15, 23, 42, 0.08);
+.style-mini-tile.is-selected {
+  background: #ffffff;
+  border-color: #0f172a;
+  box-shadow: 0 0 0 1px #0f172a;
 }
 
-.style-preview-card.is-selected,
-.style-font-card.is-selected,
-.style-weight-card.is-selected,
-.style-size-chip.is-selected,
-.style-toggle-button.is-selected,
-.style-align-button.is-selected {
-  border-color: rgba(15, 23, 42, 0.82);
-  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.12);
-}
-
-.style-preview-card-art {
+.style-mini-tile-art {
   display: block;
   width: 100%;
-  border-radius: 12px;
-  overflow: hidden;
+  max-width: 44px;
 }
 
-.style-preview-card-art :deep(svg) {
+.style-mini-tile-art :deep(svg) {
   display: block;
   width: 100%;
   height: auto;
 }
 
-.style-preview-card-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  text-align: left;
+.style-mini-tile-label {
+  color: #475569;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
-.style-preview-card-title,
-.style-font-title {
+.style-mini-tile.is-selected .style-mini-tile-label {
   color: #0f172a;
-  font-size: 12px;
   font-weight: 700;
-}
-
-.style-preview-card-subtitle,
-.style-font-stack {
-  color: #64748b;
-  font-size: 11px;
-  line-height: 1.35;
-}
-
-.style-inline-field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .style-control-mask-shell {
@@ -15861,14 +20353,14 @@ onBeforeUnmount(() => {
 .style-control-mask {
   position: absolute;
   inset: 0;
-  border-radius: 14px;
-  background: rgba(241, 245, 249, 0.68);
-  backdrop-filter: saturate(0.85);
+  border-radius: 9px;
+  background: rgba(248, 250, 252, 0.65);
+  backdrop-filter: saturate(0.8);
   pointer-events: auto;
   z-index: 2;
 }
 
-.style-font-grid.is-editing-locked,
+.style-font-list.is-editing-locked,
 .style-size-grid.is-editing-locked {
   opacity: 0.45;
   filter: saturate(0.75);
@@ -15876,8 +20368,8 @@ onBeforeUnmount(() => {
 
 .style-color-picker {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .style-more-color-button {
@@ -15962,40 +20454,36 @@ onBeforeUnmount(() => {
 
 .style-color-item {
   position: relative;
-  width: 100%;
-  aspect-ratio: 1;
+  width: 26px;
+  height: 26px;
+  justify-self: center;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 1px solid rgba(203, 213, 225, 0.92);
+  border: none;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.98);
+  background: transparent;
   cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .style-color-item:hover {
-  border-color: rgba(15, 23, 42, 0.3);
-  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.08);
-  transform: translateY(-1px);
+  transform: scale(1.1);
 }
 
 .style-color-item[data-state='checked'] {
-  border-color: rgba(15, 23, 42, 0.82);
-  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.12);
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 0 0 3.5px #0f172a;
 }
 
 .style-color-swatch {
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   display: inline-block;
   border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.14);
 }
 
 .style-color-indicator {
@@ -16005,116 +20493,138 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   color: #0f172a;
-  font-size: 11px;
-  font-weight: 800;
-  text-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
   pointer-events: none;
 }
 
-.style-weight-grid,
-.style-size-grid,
-.style-toggle-grid,
-.style-align-grid {
+.style-color-indicator.is-light {
+  color: #ffffff;
+  filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.35));
+}
+
+.inspector-segmented {
   display: grid;
-  gap: 8px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.055);
 }
 
-.style-weight-grid {
+.inspector-segmented--5 {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
-.style-size-grid {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-
-.style-toggle-grid {
+.inspector-segmented--4 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.style-align-grid {
+.inspector-segmented--3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.style-weight-card,
-.style-size-chip,
-.style-toggle-button,
-.style-align-button {
+.style-weight-seg,
+.style-seg-icon-btn {
   min-width: 0;
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  background: rgba(255, 255, 255, 0.98);
-  color: #0f172a;
+  height: 26px;
+  border: none;
+  border-radius: 6.5px;
+  background: transparent;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease;
+    background-color 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
-.style-weight-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 6px 8px;
-  border-radius: 12px;
+.style-weight-seg:hover:not(.is-selected),
+.style-seg-icon-btn:hover:not(.is-selected) {
+  color: #0f172a;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.style-weight-seg.is-selected,
+.style-seg-icon-btn.is-selected {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.1),
+    0 1px 1px rgba(15, 23, 42, 0.04);
 }
 
 .style-weight-line {
-  width: 100%;
-  max-width: 30px;
+  width: 24px;
+  max-width: 72%;
   border-radius: 999px;
-  background: #0f172a;
+  background: currentColor;
 }
 
-.style-weight-label {
-  color: #475569;
-  font-size: 11px;
-  font-weight: 600;
+.style-font-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
-.style-font-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-
-.style-font-card {
+.style-font-row {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  border-radius: 14px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.96) 100%);
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.075);
+  background: rgba(248, 250, 252, 0.72);
   cursor: pointer;
   transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.18s ease,
-    opacity 0.18s ease;
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease,
+    opacity 0.15s ease;
 }
 
-.style-font-card.is-disabled {
+.style-font-row:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.2);
+}
+
+.style-font-row.is-selected {
+  background: #ffffff;
+  border-color: #0f172a;
+  box-shadow: 0 0 0 1px #0f172a;
+}
+
+.style-font-row.is-disabled {
   cursor: not-allowed;
-  opacity: 0.72;
+  opacity: 0.65;
 }
 
-.style-font-card.is-busy {
+.style-font-row.is-busy {
   border-color: rgba(59, 130, 246, 0.34);
 }
 
-.style-font-card.is-failed {
+.style-font-row.is-failed {
   border-color: rgba(239, 68, 68, 0.34);
 }
 
 .style-font-sample {
   flex: 0 0 auto;
-  width: 30px;
-  min-width: 30px;
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.05);
   color: #0f172a;
-  font-size: 20px;
-  line-height: 1;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.style-font-row.is-selected .style-font-sample {
+  background: #0f172a;
+  color: #ffffff;
 }
 
 .style-font-copy {
@@ -16122,25 +20632,43 @@ onBeforeUnmount(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   text-align: left;
 }
 
-.style-font-title,
+.style-font-title {
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .style-font-stack {
-  white-space: normal;
-  word-break: break-word;
+  color: #94a3b8;
+  font-size: 10px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.style-font-check {
+  flex: 0 0 auto;
+  color: #0f172a;
 }
 
 .style-font-status {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
+  gap: 5px;
+  padding: 3px 7px;
   border-radius: 999px;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
   white-space: nowrap;
 }
@@ -16161,136 +20689,120 @@ onBeforeUnmount(() => {
 }
 
 .style-font-status-spinner {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border-radius: 999px;
   border: 1.5px solid currentColor;
   border-right-color: transparent;
   animation: style-font-spin 0.75s linear infinite;
 }
 
-.style-size-chip,
-.style-toggle-button,
-.style-align-button {
-  height: 34px;
-  border-radius: 10px;
-  font-size: 12px;
-  font-weight: 700;
+.style-size-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
 }
 
 .style-size-chip {
+  min-width: 0;
+  height: 27px;
   padding: 0;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(248, 250, 252, 0.85);
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
-.style-toggle-button.is-bold {
-  font-weight: 800;
+.style-size-chip:hover:not(.is-selected) {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.22);
+  color: #0f172a;
 }
 
-.style-toggle-button.is-italic {
-  font-style: italic;
+.style-size-chip.is-selected {
+  border-color: #0f172a;
+  background: #0f172a;
+  color: #ffffff;
+  font-weight: 700;
 }
 
-.style-toggle-button.is-underline {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.style-toggle-button.is-strike {
-  text-decoration: line-through;
-}
-
-.style-align-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.style-align-preview {
-  width: 18px;
-  display: inline-flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.style-align-preview span {
-  height: 2px;
-  border-radius: 999px;
-  background: currentColor;
-}
-
-.style-align-preview.is-left span:nth-child(1) {
-  width: 100%;
-}
-
-.style-align-preview.is-left span:nth-child(2) {
-  width: 70%;
-}
-
-.style-align-preview.is-left span:nth-child(3) {
-  width: 86%;
-}
-
-.style-align-preview.is-center {
-  align-items: center;
-}
-
-.style-align-preview.is-center span:nth-child(1) {
-  width: 100%;
-}
-
-.style-align-preview.is-center span:nth-child(2) {
-  width: 74%;
-}
-
-.style-align-preview.is-center span:nth-child(3) {
-  width: 88%;
-}
-
-.style-align-preview.is-right {
-  align-items: flex-end;
-}
-
-.style-align-preview.is-right span:nth-child(1) {
-  width: 100%;
-}
-
-.style-align-preview.is-right span:nth-child(2) {
-  width: 70%;
-}
-
-.style-align-preview.is-right span:nth-child(3) {
-  width: 86%;
-}
+/* ===== Marker Panel ===== */
 
 .marker-panel {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
+  padding-top: 4px;
 }
 
 .marker-panel.is-disabled {
   user-select: none;
 }
 
+.marker-mode-segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.055);
+}
+
+.marker-mode-seg-btn {
+  height: 26px;
+  border: none;
+  border-radius: 6.5px;
+  background: transparent;
+  color: #64748b;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.marker-mode-seg-btn.is-active {
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 700;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.marker-mode-seg-btn--danger.is-active {
+  color: #be123c;
+  background: #fff1f2;
+  box-shadow: 0 1px 2px rgba(190, 18, 60, 0.12);
+}
+
 .marker-group {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 
 .marker-group-title {
   margin: 0;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .marker-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 6px;
+  gap: 4px;
 }
 
 .marker-tile {
@@ -16302,117 +20814,75 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
-  cursor: default;
+  cursor: pointer;
   transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    transform 0.16s ease;
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.14s ease;
 }
 
-.marker-panel.is-disabled .marker-tile {
+.marker-panel.is-disabled .marker-tile,
+.marker-panel.is-disabled .marker-mode-seg-btn,
+.marker-panel.is-disabled .marker-clear-button {
   pointer-events: none;
 }
 
 .marker-tile:hover {
-  background: rgba(15, 23, 42, 0.07);
-  border-color: rgba(148, 163, 184, 0.28);
-  cursor: pointer;
-  transform: translateY(-1px);
+  background: rgba(15, 23, 42, 0.06);
+  transform: scale(1.08);
 }
 
 .search-marker-tile.is-selected {
-  background: rgba(14, 116, 144, 0.12);
-  border-color: rgba(14, 116, 144, 0.38);
-  box-shadow: 0 0 0 3px rgba(14, 116, 144, 0.12);
+  background: rgba(15, 23, 42, 0.09);
+  border-color: rgba(15, 23, 42, 0.4);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.18);
 }
 
 .marker-tile-icon {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   object-fit: contain;
   pointer-events: none;
 }
 
-.marker-mode-panel {
-  margin-top: 4px;
+.marker-footer-actions {
+  margin-top: 2px;
   padding-top: 12px;
-  border-top: 1px solid rgba(226, 232, 240, 0.92);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.marker-mode-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.marker-mode-label {
-  color: #334155;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.marker-mode-switch {
-  position: relative;
-  width: 38px;
-  height: 22px;
-  border: none;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.38);
-  cursor: pointer;
-  transition: background-color 0.18s ease;
-}
-
-.marker-mode-switch.is-on {
-  background: rgba(208, 47, 72, 0.9);
-}
-
-.marker-mode-switch-thumb {
-  position: absolute;
-  left: 3px;
-  top: 3px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.2);
-  transition: transform 0.18s ease;
-}
-
-.marker-mode-switch.is-on .marker-mode-switch-thumb {
-  transform: translateX(16px);
+  border-top: 1px solid rgba(15, 23, 42, 0.065);
 }
 
 .marker-clear-button {
-  height: 32px;
-  border: 1px solid rgba(208, 47, 72, 0.2);
-  border-radius: 10px;
-  background: rgba(208, 47, 72, 0.08);
-  color: #9f1239;
-  font-size: 12px;
-  font-weight: 700;
+  width: 100%;
+  height: 30px;
+  border: 1px solid rgba(225, 29, 72, 0.16);
+  border-radius: 8px;
+  background: rgba(255, 241, 242, 0.85);
+  color: #be123c;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   cursor: pointer;
   transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    transform 0.16s ease;
+    background-color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .marker-clear-button:hover {
-  background: rgba(208, 47, 72, 0.14);
-  border-color: rgba(208, 47, 72, 0.3);
-  transform: translateY(-1px);
+  background: rgba(255, 228, 230, 0.95);
+  border-color: rgba(225, 29, 72, 0.3);
 }
+
+/* ===== Theme Panel ===== */
 
 .theme-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .theme-card-grid {
@@ -16428,108 +20898,163 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
   padding: 8px;
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  border-radius: 10px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99) 0%, rgba(248, 250, 252, 0.98) 100%);
-  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.05);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  border-radius: 11px;
+  background: #ffffff;
   cursor: pointer;
   transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.18s ease;
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
 }
 
 .theme-card:hover {
+  border-color: rgba(15, 23, 42, 0.28);
+  box-shadow: 0 8px 18px -6px rgba(15, 23, 42, 0.1);
   transform: translateY(-1px);
-  border-color: rgba(15, 23, 42, 0.26);
-  box-shadow: 0 10px 20px rgba(15, 23, 42, 0.08);
 }
 
-.theme-preview {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 34px;
-  overflow: hidden;
-  border-radius: 8px;
-  border: 1px solid rgba(226, 232, 240, 0.92);
-  background: #ffffff;
-}
-
-.theme-preview-strip {
-  position: absolute;
-  inset: 7px;
+.theme-mini-canvas {
   display: flex;
-  overflow: hidden;
-  border-radius: 999px;
-  box-shadow:
-    inset 0 0 0 1px rgba(15, 23, 42, 0.08),
-    0 5px 12px rgba(15, 23, 42, 0.08);
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 62px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  background-color: #f8fafc;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.24) 1px, transparent 1px);
+  background-size: 10px 10px;
 }
 
-.theme-preview-swatch {
-  flex: 1 1 0;
-  min-width: 0;
+.theme-mini-root {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
 }
 
-.theme-preview-glow {
-  position: absolute;
-  inset: 7px;
+.theme-mini-connector {
+  width: 12px;
+  height: 1.5px;
+  background: rgba(148, 163, 184, 0.55);
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), transparent 58%);
-  pointer-events: none;
+}
+
+.theme-mini-branches {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.theme-mini-branch-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.theme-mini-pill {
+  width: 28px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.theme-mini-leaf {
+  width: 38px;
+  height: 7px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 0.75px rgba(15, 23, 42, 0.08);
+}
+
+.theme-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
 }
 
 .theme-card-copy {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
   text-align: left;
+  min-width: 0;
 }
 
 .theme-card-title {
   color: #0f172a;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
+  line-height: 1.3;
 }
 
 .theme-card-description {
   color: #64748b;
   font-size: 11px;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 
-.theme-card-action {
-  position: absolute;
-  bottom: 8px;
-  padding: 2px 6px;
+.theme-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.theme-card-icon-btn {
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
-  background: rgba(248, 250, 252, 0.96);
-  font-size: 10px;
-  font-weight: 800;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
-.theme-card-edit {
-  right: 42px;
-  color: #2563eb;
+.theme-card-icon-btn:hover {
+  background: rgba(15, 23, 42, 0.07);
+  color: #0f172a;
 }
 
-.theme-card-delete {
-  right: 8px;
-  color: #dc2626;
+.theme-card-icon-btn.is-danger:hover {
+  background: rgba(255, 228, 230, 0.9);
+  color: #be123c;
 }
 
 .theme-custom-button {
   width: 100%;
   height: 32px;
-  border: 1px solid rgba(15, 23, 42, 0.18);
+  border: 1px dashed rgba(15, 23, 42, 0.2);
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.98);
-  color: #0f172a;
+  background: rgba(248, 250, 252, 0.65);
+  color: #334155;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.theme-custom-button:hover {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.42);
+  color: #0f172a;
 }
 
 .theme-dialog-overlay {
@@ -16782,25 +21307,22 @@ onBeforeUnmount(() => {
   }
 }
 
-.marker-panel.is-disabled .marker-mode-switch,
-.marker-panel.is-disabled .marker-clear-button {
-  pointer-events: none;
-}
-
 .format-panel-body-mask {
   position: absolute;
   inset: 0;
-  border-radius: 0 0 10px 10px;
   z-index: 4;
-  background: rgba(241, 245, 249, 0.7);
-  backdrop-filter: saturate(0.85);
+  background: transparent;
   pointer-events: auto;
+  cursor: default;
 }
 
 .format-panel-body.is-disabled>.style-panel,
 .format-panel-body.is-disabled>.marker-panel {
-  opacity: 0.45;
-  filter: saturate(0.75);
+  opacity: 0.42;
+  filter: grayscale(0.18);
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 0.18s ease, filter 0.18s ease;
 }
 
 .mind-canvas {
@@ -17135,5 +21657,363 @@ onBeforeUnmount(() => {
 .mind-image-preview-fade-leave-to .mind-image-preview-shell {
   opacity: 0;
   transform: translateY(8px) scale(0.985);
+}
+
+.mind-hidden-file-input {
+  position: fixed;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mind-drill-breadcrumb {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 42;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(760px, calc(100% - 48px));
+  padding: 6px 10px 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(14px) saturate(1.5);
+  box-shadow:
+    0 10px 28px rgba(15, 23, 42, 0.1),
+    0 2px 6px rgba(15, 23, 42, 0.04);
+  font-size: 12px;
+  color: #334155;
+}
+
+.mind-drill-crumb-list {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mind-drill-crumb-list::-webkit-scrollbar {
+  display: none;
+}
+
+.mind-drill-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 170px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.mind-drill-crumb:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+}
+
+.mind-drill-crumb--home {
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.mind-drill-crumb.is-current {
+  background: rgba(37, 99, 235, 0.1);
+  color: #1d4ed8;
+  font-weight: 600;
+  cursor: default;
+}
+
+.mind-drill-sep {
+  color: #94a3b8;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.mind-drill-exit-btn {
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 4px 10px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.mind-drill-exit-btn:hover {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.2);
+}
+
+.mind-accessory-tooltip {
+  position: absolute;
+  z-index: 48;
+  max-width: 280px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+  pointer-events: none;
+}
+
+.mind-accessory-tooltip__badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+  margin-bottom: 3px;
+}
+
+.mind-accessory-tooltip__text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #0f172a;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.theme-card.is-active {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
+}
+
+.edge-style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.edge-style-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 6px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #f8fafc;
+  color: #475569;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.edge-style-card:hover {
+  border-color: rgba(37, 99, 235, 0.45);
+  background: #ffffff;
+  color: #1e293b;
+}
+
+.edge-style-card.is-active {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.08);
+  color: #1d4ed8;
+}
+
+.edge-style-preview {
+  width: 54px;
+  height: 26px;
+}
+
+.edge-style-label {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.search-label-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.08);
+}
+
+.search-label-pill-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.search-label-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 0;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0.85;
+  transition: opacity 0.12s ease, box-shadow 0.12s ease;
+  &:hover {
+    opacity: 1;
+  }
+  &.is-selected {
+    opacity: 1;
+    box-shadow: 0 0 0 1.5px #2563eb;
+  }
+}
+
+.search-label-pill-count {
+  font-size: 10px;
+  opacity: 0.65;
+}
+
+.search-result-labels {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.search-result-label-chip {
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 0;
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 500;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.format-free-labels-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.format-free-labels-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.format-free-labels-hint {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.format-free-labels-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.format-free-label-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px 2px 7px;
+  border-radius: 5px;
+  border: 0;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.format-free-label-remove {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.65;
+  &:hover {
+    opacity: 1;
+    background: rgba(15, 23, 42, 0.1);
+  }
+}
+
+.format-free-labels-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px 0 8px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #f8fafc;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+  &:focus-within {
+    border-color: #3b82f6;
+    background: #ffffff;
+  }
+}
+
+.format-free-labels-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #0f172a;
+  font-size: 11.5px;
+  outline: none;
+  &::placeholder {
+    color: #94a3b8;
+  }
+}
+
+.format-free-labels-kbd {
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: #ffffff;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.format-free-labels-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.format-free-label-suggestion {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 0;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0.85;
+  &:hover {
+    opacity: 1;
+  }
 }
 </style>

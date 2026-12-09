@@ -1,6 +1,5 @@
 import { createRouter, createWebHistory, createMemoryHistory, createWebHashHistory } from 'vue-router'
 import { readLocalAuthToken } from '@/utils/authNavigation'
-import { vibeWelcomeQuery } from '@/utils/authNavigationPolicy'
 
 
 ///Users/sheldon/Documents/GithubProject/AsyncTest-front-dev/src/views/electron_views/dashboard.vue
@@ -10,37 +9,74 @@ const vibeRoutes = [
   {
     path: '/vibe',
     name: 'vibeWorkbench',
-    component: () => import('@/views/electron_views/vibe/index.vue')
+    redirect: '/kb'
   },
   {
     path: '/vibe/knowledge',
     name: 'vibeKnowledge',
-    component: () => import('@/views/electron_views/vibe/knowledge/index.vue'),
-    meta: { requiresVibeAuth: true }
+    redirect: '/kb'
   },
   {
     path: '/vibe/browser',
     name: 'vibeKnowledgeBrowser',
-    component: () => import('@/views/electron_views/vibe/browser/index.vue'),
-    meta: { requiresVibeAuth: true }
+    redirect: '/kb'
   },
   {
     path: '/vibe/settings',
     name: 'vibeSettings',
-    component: () => import('@/views/electron_views/vibe/settings/index.vue'),
-    meta: { requiresVibeAuth: true }
+    redirect: '/kb/mcp'
   },
   {
     path: '/vibe/settings/trace',
     name: 'vibeSettingsTrace',
-    component: () => import('@/views/electron_views/vibe/settings/index.vue'),
-    meta: { requiresVibeAuth: true }
+    redirect: '/kb/mcp'
   },
   {
     path: '/vibe/chat',
     name: 'vibeChat',
-    component: () => import('@/views/electron_views/vibe/chat/index.vue'),
-    meta: { requiresVibeAuth: true }
+    redirect: '/kb'
+  },
+  {
+    path: '/kb',
+    name: 'vibeKbWorkspace',
+    component: () => import('@/views/vibe_kb/index.vue'),
+    meta: { requiresVibeAuth: true, vibeTab: 'workspace' }
+  },
+  {
+    path: '/kb/mcp',
+    name: 'vibeKbMcpSettings',
+    component: () => import('@/views/vibe_kb/index.vue'),
+    meta: { requiresVibeAuth: true, vibeTab: 'mcp' }
+  },
+  {
+    path: '/kb/playground',
+    name: 'vibeKbPlayground',
+    component: () => import('@/views/vibe_kb/index.vue'),
+    meta: { requiresVibeAuth: true, vibeTab: 'playground' }
+  },
+  {
+    path: '/kb/retrieval',
+    name: 'vibeKbRetrieval',
+    component: () => import('@/views/vibe_kb/index.vue'),
+    meta: { requiresVibeAuth: true, vibeTab: 'retrieval' }
+  },
+  {
+    path: '/kb/audit',
+    name: 'vibeKbAudit',
+    component: () => import('@/views/vibe_kb/index.vue'),
+    meta: { requiresVibeAuth: true, vibeTab: 'audit' }
+  },
+  {
+    path: '/kb/:projectId(\\d+)',
+    name: 'vibeKbProject',
+    component: () => import('@/views/vibe_kb/index.vue'),
+    meta: { requiresVibeAuth: true, vibeTab: 'workspace' }
+  },
+  {
+    path: '/kb/:projectId(\\d+)/doc/:pathMatch(.*)*',
+    name: 'vibeKbDocument',
+    component: () => import('@/views/vibe_kb/index.vue'),
+    meta: { requiresVibeAuth: true, vibeTab: 'workspace' }
   }
 ]
 const routes = [
@@ -72,8 +108,8 @@ const routes = [
     path: '/testbay',
     name: 'testbay',
     component: () => import('@testbay/ui/index.vue')
-  },
-  ...vibeRoutes] : []),
+  }] : []),
+  ...vibeRoutes,
   {
     path: '/login',
     name: 'login',
@@ -278,8 +314,8 @@ router.beforeEach(async (to, from) => {
   }
   if (!to.meta.requiresVibeAuth || readLocalAuthToken()) return true
   return {
-    name: 'vibeWorkbench',
-    query: vibeWelcomeQuery(to.query),
+    name: isElectron ? 'dashboard' : 'login',
+    query: !isElectron && to.fullPath && to.fullPath !== '/' ? { redirect: to.fullPath } : {},
   }
 })
 

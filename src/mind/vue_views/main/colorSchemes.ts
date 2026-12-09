@@ -1,8 +1,16 @@
 import type { NodeShapeStyle } from '@/mind/model/amindDoc';
 import type { MindNodeRole } from './nodeStyles';
 
-export type MindBuiltinColorSchemeKey = 'basic' | 'rainbow';
+export type MindBuiltinColorSchemeKey = 'basic' | 'rainbow' | 'dark-slate' | 'dark-midnight';
 export type MindColorSchemeKey = string;
+export type MindBranchEdgeStyle = 'polyline' | 'bezier' | 'tapered';
+
+export type MindCanvasTheme = {
+  isDark: boolean;
+  canvasBg: string;
+  edgeDefaultColor: string;
+  summaryBracketColor: string;
+};
 
 export type MindColorSchemeLayerStyle = {
   fill: string;
@@ -24,6 +32,10 @@ export type MindColorScheme = {
   key: MindColorSchemeKey;
   name: string;
   description: string;
+  isDark?: boolean;
+  canvasBg?: string;
+  edgeDefaultColor?: string;
+  summaryBracketColor?: string;
   root: MindColorSchemeLayerStyle;
   secondary: MindColorSchemeLayerStyle;
   default: MindColorSchemeLayerStyle;
@@ -33,6 +45,11 @@ export type MindColorScheme = {
 
 function rgb(r: number, g: number, b: number) {
   return `rgb(${r}, ${g}, ${b})`;
+}
+
+function darkenTintRgb(r: number, g: number, b: number, baseR: number, baseG: number, baseB: number, tintWeight = 0.16) {
+  const mix = (channel: number, base: number) => Math.round(base * (1 - tintWeight) + channel * tintWeight);
+  return rgb(mix(r, baseR), mix(g, baseG), mix(b, baseB));
 }
 
 function lightenRgb(r: number, g: number, b: number, amount = 0.82) {
@@ -134,9 +151,133 @@ export const mindColorSchemes: ReadonlyArray<MindColorScheme> = [
     key: 'basic',
     name: '基础',
     description: '当前默认配色',
+    isDark: false,
+    canvasBg: '#ffffff',
     root: BASIC_ROOT,
     secondary: BASIC_SECONDARY,
     default: BASIC_DEFAULT,
+  },
+  {
+    key: 'dark-slate',
+    name: '护眼深灰',
+    description: '低眩光长时评审',
+    isDark: true,
+    canvasBg: '#161b22',
+    edgeDefaultColor: '#7d8590',
+    summaryBracketColor: '#8b949e',
+    root: {
+      fill: '#2563eb',
+      stroke: '#60a5fa',
+      textColor: '#ffffff',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      fontSizePx: 32,
+      fontWeight: 700,
+    },
+    secondary: {
+      fill: rgb(224, 108, 117),
+      stroke: rgb(224, 108, 117),
+      textColor: '#ffffff',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      ...RAINBOW_SECONDARY_TEXT_STYLE,
+    },
+    default: {
+      fill: darkenTintRgb(224, 108, 117, 30, 36, 44, 0.16),
+      stroke: rgb(224, 108, 117),
+      textColor: '#e6edf3',
+      fillPreset: 'solid',
+      borderPreset: 'clean',
+      strokeWidthPx: 1,
+      ...RAINBOW_DEFAULT_TEXT_STYLE,
+    },
+    branches: [
+      {
+        secondary: { fill: rgb(224, 108, 117), stroke: rgb(224, 108, 117), textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(224, 108, 117, 30, 36, 44, 0.18), stroke: 'rgba(224, 108, 117, 0.72)', textColor: '#e6edf3', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: rgb(219, 154, 96), stroke: rgb(219, 154, 96), textColor: '#161b22', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(219, 154, 96, 30, 36, 44, 0.18), stroke: 'rgba(219, 154, 96, 0.72)', textColor: '#e6edf3', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: rgb(107, 191, 138), stroke: rgb(107, 191, 138), textColor: '#111827', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(107, 191, 138, 30, 36, 44, 0.18), stroke: 'rgba(107, 191, 138, 0.72)', textColor: '#e6edf3', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: rgb(86, 182, 194), stroke: rgb(86, 182, 194), textColor: '#111827', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(86, 182, 194, 30, 36, 44, 0.18), stroke: 'rgba(86, 182, 194, 0.72)', textColor: '#e6edf3', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: rgb(97, 175, 239), stroke: rgb(97, 175, 239), textColor: '#0f172a', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(97, 175, 239, 30, 36, 44, 0.18), stroke: 'rgba(97, 175, 239, 0.72)', textColor: '#e6edf3', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: rgb(180, 142, 196), stroke: rgb(180, 142, 196), textColor: '#111827', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(180, 142, 196, 30, 36, 44, 0.18), stroke: 'rgba(180, 142, 196, 0.72)', textColor: '#e6edf3', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+    ],
+  },
+  {
+    key: 'dark-midnight',
+    name: '深邃午夜',
+    description: '高对比暗黑聚焦',
+    isDark: true,
+    canvasBg: '#0f172a',
+    edgeDefaultColor: '#94a3b8',
+    summaryBracketColor: '#94a3b8',
+    root: {
+      fill: '#f8fafc',
+      stroke: '#e2e8f0',
+      textColor: '#0f172a',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      fontSizePx: 32,
+      fontWeight: 700,
+    },
+    secondary: {
+      fill: '#f43f5e',
+      stroke: '#f43f5e',
+      textColor: '#ffffff',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      ...RAINBOW_SECONDARY_TEXT_STYLE,
+    },
+    default: {
+      fill: darkenTintRgb(244, 63, 94, 24, 34, 54, 0.18),
+      stroke: '#fb7185',
+      textColor: '#f1f5f9',
+      fillPreset: 'solid',
+      borderPreset: 'clean',
+      strokeWidthPx: 1,
+      ...RAINBOW_DEFAULT_TEXT_STYLE,
+    },
+    branches: [
+      {
+        secondary: { fill: '#f43f5e', stroke: '#f43f5e', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(244, 63, 94, 24, 34, 54, 0.2), stroke: 'rgba(251, 113, 133, 0.72)', textColor: '#f1f5f9', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#fb923c', stroke: '#fb923c', textColor: '#0f172a', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(251, 146, 60, 24, 34, 54, 0.2), stroke: 'rgba(251, 146, 60, 0.72)', textColor: '#f1f5f9', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#eab308', stroke: '#eab308', textColor: '#0f172a', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(234, 179, 8, 24, 34, 54, 0.2), stroke: 'rgba(250, 204, 21, 0.72)', textColor: '#f1f5f9', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#14b8a6', stroke: '#14b8a6', textColor: '#0f172a', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(20, 184, 166, 24, 34, 54, 0.2), stroke: 'rgba(45, 212, 191, 0.72)', textColor: '#f1f5f9', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#3b82f6', stroke: '#3b82f6', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(59, 130, 246, 24, 34, 54, 0.2), stroke: 'rgba(96, 165, 250, 0.72)', textColor: '#f1f5f9', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#8b5cf6', stroke: '#8b5cf6', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: darkenTintRgb(139, 92, 246, 24, 34, 54, 0.2), stroke: 'rgba(167, 139, 250, 0.72)', textColor: '#f1f5f9', fillPreset: 'solid', borderPreset: 'clean', strokeWidthPx: 1, ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+    ],
   },
 ] as const;
 
@@ -246,6 +387,31 @@ export function resolveMindDocumentColorSchemeKey(doc: any): MindColorSchemeKey 
   const key = doc?.manifest?.colorSchemeKey;
   if (!isMindColorSchemeKey(key)) return 'rainbow';
   return getMindColorScheme(key).key;
+}
+
+export function getMindCanvasTheme(doc: any): MindCanvasTheme {
+  const scheme = getMindColorScheme(resolveMindDocumentColorSchemeKey(doc));
+  const isDark = !!scheme.isDark;
+  return {
+    isDark,
+    canvasBg: scheme.canvasBg || (isDark ? '#161b22' : '#ffffff'),
+    edgeDefaultColor: scheme.edgeDefaultColor || (isDark ? '#8b949e' : '#8E97A6'),
+    summaryBracketColor: scheme.summaryBracketColor || (isDark ? '#8b949e' : '#64748b'),
+  };
+}
+
+export function resolveMindEdgeStyle(doc: any): MindBranchEdgeStyle {
+  const raw = doc?.manifest?.edgeStyle;
+  if (raw === 'bezier' || raw === 'tapered' || raw === 'polyline') return raw;
+  return 'polyline';
+}
+
+export function setMindEdgeStyle(doc: any, style: MindBranchEdgeStyle) {
+  if (!doc) return;
+  if (!doc.manifest || typeof doc.manifest !== 'object') {
+    doc.manifest = {};
+  }
+  doc.manifest.edgeStyle = style;
 }
 
 export function getMindColorSchemeStyleForRole(

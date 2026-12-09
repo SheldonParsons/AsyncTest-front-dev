@@ -454,6 +454,9 @@ async function commitPreparedMindTransaction(context, openEntry, transaction, sn
   });
   try {
     assertMindOperationActive(operation);
+    const targetWin = context.windowManager.get(openEntry.physicalWindowKey);
+    const windowVisible = !!(targetWin && !targetWin.isDestroyed() && !targetWin.isMinimized() && targetWin.isVisible());
+    const windowFocused = !!(targetWin && !targetWin.isDestroyed() && targetWin.isFocused());
     const committed = await requestMindRenderer(context, 'mind.commitDocumentTransaction', {
       windowKey,
       mcpTraceId: params.mcpTraceId,
@@ -462,6 +465,8 @@ async function commitPreparedMindTransaction(context, openEntry, transaction, sn
       afterDoc: transaction.afterDoc,
       changed: transaction.changed,
       totalCount: operation.totalCount,
+      windowVisible,
+      windowFocused,
     });
     entry.doc = context.amindMain.docStore.mustGet(docId).doc;
     const saved = params.saveAfterApply === true
@@ -1083,7 +1088,7 @@ async function handleMindBridgeRequest(context, method, params = {}) {
       return await amindMain.recentStore.loadRendererEntries();
 
     case 'mind.createWindow':
-      return normalizeMindDocumentOpenResult(context, await amindMain.newAndOpenWindow(params?.payload || {}));
+      return normalizeMindDocumentOpenResult(context, await amindMain.newAndOpenWindow(params?.payload || {}, { focusWindow: 'if-created' }));
 
     case 'mind.createFile': {
       const { filePath } = params || {};
@@ -1096,6 +1101,7 @@ async function handleMindBridgeRequest(context, method, params = {}) {
         rootSecrecy: params.rootSecrecy,
         overwrite: params.overwrite === true,
         openWindow: params.openWindow === true,
+        focusWindow: 'if-created',
       }));
     }
 
@@ -1109,6 +1115,7 @@ async function handleMindBridgeRequest(context, method, params = {}) {
           rootSecrecy: params.rootSecrecy,
           overwrite: params.overwrite === true,
           openWindow: params.open === true || params.openWindow === true,
+          focusWindow: 'if-created',
         }));
       }
       return normalizeMindDocumentOpenResult(context, await amindMain.newAndOpenWindow({
@@ -1117,7 +1124,7 @@ async function handleMindBridgeRequest(context, method, params = {}) {
         children: params.children,
         rootMarkers: params.rootMarkers,
         rootSecrecy: params.rootSecrecy,
-      }));
+      }, { focusWindow: 'if-created' }));
     }
 
     case 'mind.listWindows':
@@ -1197,13 +1204,13 @@ async function handleMindBridgeRequest(context, method, params = {}) {
     case 'mind.openAmindFile': {
       const { filePath } = params || {};
       if (!filePath || typeof filePath !== 'string') throw new Error('filePath is required');
-      return normalizeMindDocumentOpenResult(context, await amindMain.openFileInWindow(filePath));
+      return normalizeMindDocumentOpenResult(context, await amindMain.openFileInWindow(filePath, { focusWindow: 'if-created' }));
     }
 
     case 'mind.openXmindFile': {
       const { filePath } = params || {};
       if (!filePath || typeof filePath !== 'string') throw new Error('filePath is required');
-      return normalizeMindDocumentOpenResult(context, await amindMain.importXmindFileInWindow(filePath));
+      return normalizeMindDocumentOpenResult(context, await amindMain.importXmindFileInWindow(filePath, { focusWindow: 'if-created' }));
     }
 
     default:

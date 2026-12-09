@@ -11,7 +11,7 @@
       aria-label="更多文件操作"
       @click.stop="toggleMenu"
     >
-      <el-icon class="save-actions-trigger-icon"><ArrowDown /></el-icon>
+      <ChevronDown class="save-actions-trigger-icon" :size="14" :stroke-width="2" aria-hidden="true" />
     </button>
 
     <Teleport to="body">
@@ -28,7 +28,7 @@
             @click="handleAction('save')"
           >
             <span class="save-actions-label">保存</span>
-            <span class="save-actions-hint">⌘S</span>
+            <span class="save-actions-hint">{{ saveShortcutHint }}</span>
           </li>
           <li
             class="save-actions-item"
@@ -36,7 +36,7 @@
             @click="handleAction('saveAs')"
           >
             <span class="save-actions-label">另存为</span>
-            <span class="save-actions-hint">⇧⌘S</span>
+            <span class="save-actions-hint">{{ saveAsShortcutHint }}</span>
           </li>
 
           <li
@@ -53,7 +53,7 @@
             @mouseenter="handleExportEnter"
           >
             <span class="save-actions-label">导出</span>
-            <el-icon class="save-actions-submenu-icon"><ArrowRight /></el-icon>
+            <ChevronRight class="save-actions-submenu-icon" :size="14" :stroke-width="1.9" aria-hidden="true" />
 
             <transition name="save-actions-submenu-fade">
               <div
@@ -84,6 +84,27 @@
                   >
                     JSON
                   </li>
+                  <li
+                    class="save-actions-submenu-item"
+                    :class="{ 'is-disabled': !canExportPng }"
+                    @click.stop="handleAction('exportPng')"
+                  >
+                    PNG 图片
+                  </li>
+                  <li
+                    class="save-actions-submenu-item"
+                    :class="{ 'is-disabled': !canExportSvg }"
+                    @click.stop="handleAction('exportSvg')"
+                  >
+                    SVG 矢量图
+                  </li>
+                  <li
+                    class="save-actions-submenu-item"
+                    :class="{ 'is-disabled': !canExportPdf }"
+                    @click.stop="handleAction('exportPdf')"
+                  >
+                    PDF 文档
+                  </li>
                 </ul>
               </div>
             </transition>
@@ -93,6 +114,7 @@
 
           <li class="save-actions-item" @click="handleAction('quickNew')">
             <span class="save-actions-label">快速新建</span>
+            <span class="save-actions-hint">{{ newShortcutHint }}</span>
           </li>
 
           <li class="save-actions-item" @click="handleAction('openLocal')">
@@ -105,7 +127,7 @@
             @mouseenter="handleRecentEnter"
           >
             <span class="save-actions-label">最近打开</span>
-            <el-icon class="save-actions-submenu-icon"><ArrowRight /></el-icon>
+            <ChevronRight class="save-actions-submenu-icon" :size="14" :stroke-width="1.9" aria-hidden="true" />
 
             <transition name="save-actions-submenu-fade">
               <div
@@ -139,7 +161,7 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowDown, ArrowRight } from '@element-plus/icons-vue';
+import { ChevronDown, ChevronRight } from '@/components/icons/lucide';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 
 const props = withDefaults(defineProps<{
@@ -149,6 +171,9 @@ const props = withDefaults(defineProps<{
   canExportXmind?: boolean;
   canExportMarkdown?: boolean;
   canExportJson?: boolean;
+  canExportPng?: boolean;
+  canExportSvg?: boolean;
+  canExportPdf?: boolean;
   recentPaths?: string[];
 }>(), {
   canSave: true,
@@ -157,6 +182,9 @@ const props = withDefaults(defineProps<{
   canExportXmind: true,
   canExportMarkdown: true,
   canExportJson: true,
+  canExportPng: true,
+  canExportSvg: true,
+  canExportPdf: true,
   recentPaths: () => [],
 });
 
@@ -169,6 +197,9 @@ const emit = defineEmits<{
   (event: 'exportXmind'): void;
   (event: 'exportMarkdown'): void;
   (event: 'exportJson'): void;
+  (event: 'exportPng'): void;
+  (event: 'exportSvg'): void;
+  (event: 'exportPdf'): void;
   (event: 'openRecent', filePath: string): void;
   (event: 'menuOpen'): void;
 }>();
@@ -177,7 +208,19 @@ const open = ref(false);
 const rootRef = ref<HTMLElement | null>(null);
 const activeSubmenu = ref<'recent' | 'export' | null>(null);
 const dropdownPosition = ref({ top: 0, left: 0 });
-const canExportAny = computed(() => props.canExportXmind || props.canExportMarkdown || props.canExportJson);
+const isMac = computed(() => window.electronAPI?.platform === 'darwin');
+const saveShortcutHint = computed(() => (isMac.value ? '⌘S' : 'Ctrl+S'));
+const saveAsShortcutHint = computed(() => (isMac.value ? '⇧⌘S' : 'Ctrl+Shift+S'));
+const newShortcutHint = computed(() => (isMac.value ? '⌘N' : 'Ctrl+N'));
+const canExportAny = computed(
+  () =>
+    props.canExportXmind ||
+    props.canExportMarkdown ||
+    props.canExportJson ||
+    props.canExportPng ||
+    props.canExportSvg ||
+    props.canExportPdf
+);
 
 const dropdownStyle = computed(() => ({
   top: `${dropdownPosition.value.top}px`,
@@ -209,14 +252,42 @@ async function toggleMenu() {
   }
 }
 
-function handleAction(action: 'save' | 'saveAs' | 'openFolder' | 'quickNew' | 'openLocal' | 'exportXmind' | 'exportMarkdown' | 'exportJson') {
+function handleAction(
+  action:
+    | 'save'
+    | 'saveAs'
+    | 'openFolder'
+    | 'quickNew'
+    | 'openLocal'
+    | 'exportXmind'
+    | 'exportMarkdown'
+    | 'exportJson'
+    | 'exportPng'
+    | 'exportSvg'
+    | 'exportPdf'
+) {
   if ((action === 'save' && !props.canSave) || (action === 'saveAs' && !props.canSaveAs)) return;
   if (action === 'openFolder' && !props.canOpenFolder) return;
   if (action === 'exportXmind' && !props.canExportXmind) return;
   if (action === 'exportMarkdown' && !props.canExportMarkdown) return;
   if (action === 'exportJson' && !props.canExportJson) return;
+  if (action === 'exportPng' && !props.canExportPng) return;
+  if (action === 'exportSvg' && !props.canExportSvg) return;
+  if (action === 'exportPdf' && !props.canExportPdf) return;
   closeMenu();
-  emit(action);
+  switch (action) {
+    case 'save': emit('save'); break;
+    case 'saveAs': emit('saveAs'); break;
+    case 'openFolder': emit('openFolder'); break;
+    case 'quickNew': emit('quickNew'); break;
+    case 'openLocal': emit('openLocal'); break;
+    case 'exportXmind': emit('exportXmind'); break;
+    case 'exportMarkdown': emit('exportMarkdown'); break;
+    case 'exportJson': emit('exportJson'); break;
+    case 'exportPng': emit('exportPng'); break;
+    case 'exportSvg': emit('exportSvg'); break;
+    case 'exportPdf': emit('exportPdf'); break;
+  }
 }
 
 function handleExportEnter() {
@@ -423,6 +494,15 @@ onBeforeUnmount(() => {
   width: max-content;
   max-width: min(560px, 58vw);
   z-index: 25;
+}
+
+.save-actions-submenu::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -12px;
+  width: 12px;
 }
 
 .save-actions-submenu-list {

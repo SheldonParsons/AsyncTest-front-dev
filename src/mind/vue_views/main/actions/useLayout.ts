@@ -8,8 +8,13 @@ import {
     getActiveMind
 } from './useDocUtils';
 import { collectSubtreeNodeIds } from '@/mind/core/commands/subtreeSnapshot';
+import { getNodeHref, getNodeLabels, getNodeNote } from '@/mind/core/nodeContent';
 import { doSummaryRangesOverlap, getNodeSummaries, getRegularChildIds, getNodeSummaryLaneMap } from '@/mind/core/summaryMeta';
-import { measureNodeVisualLayout, type NodeTextLayout } from '../textLayout';
+import { getNodeBoundaries } from '@/mind/core/boundaryMeta';
+import { getMindFontLayoutEpoch, measureNodeVisualLayout, type NodeTextLayout } from '../textLayout';
+import { getMindNodeRole } from '../nodeStyles';
+import { resolveMindDocumentColorSchemeKey } from '../colorSchemes';
+import { getCollapsedNodeRightExtensionPx } from '../collapseTags';
 import { DEBUG_MIND_PERF_PROBE } from '../constants';
 
 /** 节点在 world 坐标系中的包围盒 */
@@ -56,7 +61,8 @@ export type LayoutTranslationOp = {
 export function useLayout(
     props: { doc?: any },
     canvasRef: Ref<HTMLCanvasElement | null>,
-    getNodeMeasureOverride?: (nodeId: string) => { w: number; h: number } | null
+    getNodeMeasureOverride?: (nodeId: string) => { w: number; h: number } | null,
+    drillRootIdRef?: Ref<string | null>
 ) {
     /** 当前布局结果：nodeId -> Box（坐标相对于 root.pos 的偏移） */
     const layoutLocal = new Map<string, Box>();
@@ -76,8 +82,12 @@ export function useLayout(
     let lastLayoutChangedNodeIds: string[] = [];
     let currentLayoutChangedNodeIds = new Set<string>();
     const nodeGapById = new Map<string, { hGap: number; vGap: number }>();
+    let lastMeasureFontEpoch = getMindFontLayoutEpoch();
     type CachedNodeMeasure = {
         nodeId: string | null;
+        fontEpoch: number;
+        role: string;
+        colorSchemeKey: string;
         richTextRef: unknown;
         textLexicalRef: unknown;
         textValue: string;
@@ -85,6 +95,9 @@ export function useLayout(
         textStyleRef: unknown;
         imageRef: unknown;
         markersRef: unknown;
+        labelsKey: string;
+        noteValue: string;
+        hrefValue: string;
         result: { w: number; h: number; bodyH: number; markerBandH: number; subtreeH: number };
     };
     let nodeMeasureCache = new WeakMap<object, CachedNodeMeasure>();
@@ -125,6 +138,13 @@ export function useLayout(
             if (perfMetrics) perfMetrics.measureNodeMs += performance.now() - startedAt;
             return result;
         }
+        const currentFontEpoch = getMindFontLayoutEpoch();
+        if (currentFontEpoch !== lastMeasureFontEpoch) {
+            lastMeasureFontEpoch = currentFontEpoch;
+            measureCache.clear();
+            nodeMeasureCache = new WeakMap<object, CachedNodeMeasure>();
+            subtreeHeightCache.clear();
+        }
         if (node && typeof node === 'object') {
             const rawText =
                 typeof node.text === 'string'
@@ -138,8 +158,23 @@ export function useLayout(
                                 : '';
             const shapeStyleRef = node.style?.shape ?? null;
             const textStyleRef = node.style?.text ?? null;
+            const role = getMindNodeRole(props.doc, nodeId);
+            const colorSchemeKey = resolveMindDocumentColorSchemeKey(props.doc);
+            const noteValue = getNodeNote(node);
+            const hrefValue = getNodeHref(node);
+            const labelsKey = getNodeLabels(node).join('\u0001');
             const cached = nodeMeasureCache.get(node);
-            if (trustExistingNodeMeasureCache && cached && cached.nodeId === (nodeId ?? null)) {
+            if (
+                trustExistingNodeMeasureCache &&
+                cached &&
+                cached.nodeId === (nodeId ?? null) &&
+                cached.fontEpoch === currentFontEpoch &&
+                cached.role === role &&
+                cached.colorSchemeKey === colorSchemeKey &&
+                cached.labelsKey === labelsKey &&
+                cached.noteValue === noteValue &&
+                cached.hrefValue === hrefValue
+            ) {
                 if (perfMetrics) {
                     perfMetrics.measureNodeCacheHits += 1;
                     perfMetrics.measureNodeMs += performance.now() - startedAt;
@@ -149,13 +184,19 @@ export function useLayout(
             if (
                 cached &&
                 cached.nodeId === (nodeId ?? null) &&
+                cached.fontEpoch === currentFontEpoch &&
+                cached.role === role &&
+                cached.colorSchemeKey === colorSchemeKey &&
                 cached.richTextRef === node.richText &&
                 cached.textLexicalRef === node.textLexical &&
                 cached.textValue === rawText &&
                 cached.shapeStyleRef === shapeStyleRef &&
                 cached.textStyleRef === textStyleRef &&
                 cached.imageRef === node.image &&
-                cached.markersRef === node.markers
+                cached.markersRef === node.markers &&
+                cached.labelsKey === labelsKey &&
+                cached.noteValue === noteValue &&
+                cached.hrefValue === hrefValue
             ) {
                 if (perfMetrics) {
                     perfMetrics.measureNodeCacheHits += 1;
@@ -174,6 +215,9 @@ export function useLayout(
             };
             nodeMeasureCache.set(node, {
                 nodeId: nodeId ?? null,
+                fontEpoch: currentFontEpoch,
+                role,
+                colorSchemeKey,
                 richTextRef: node.richText,
                 textLexicalRef: node.textLexical,
                 textValue: rawText,
@@ -181,6 +225,9 @@ export function useLayout(
                 textStyleRef,
                 imageRef: node.image,
                 markersRef: node.markers,
+                labelsKey,
+                noteValue,
+                hrefValue,
                 result,
             });
             if (perfMetrics) perfMetrics.measureNodeMs += performance.now() - startedAt;
@@ -332,6 +379,24 @@ export function useLayout(
             before[startIndex] += topPadding;
             after[endIndex] += bottomPadding;
         });
+        // 为子节点自身外框（self）与连续同级外框（range）预留上下呼吸空间，彻底避免外框边框或标题遮挡相邻兄弟节点
+        childIds.forEach((cid, index) => {
+            const childNode = nodes?.[cid];
+            if (!childNode) return;
+            const selfBoundaries = getNodeBoundaries(childNode).filter((b) => b.scope === 'self');
+            if (!selfBoundaries.length) return;
+            const hasTitle = selfBoundaries.some((b) => Boolean(b.title?.trim()));
+            before[index] += hasTitle ? 26 : 14;
+            after[index] += 14;
+        });
+        getNodeBoundaries(parentNode).forEach((boundary) => {
+            if (boundary.scope !== 'range') return;
+            const startIndex = Math.max(0, Math.min(boundary.startIndex, childIds.length - 1));
+            const endIndex = Math.max(startIndex, Math.min(boundary.endIndex, childIds.length - 1));
+            const hasTitle = Boolean(boundary.title?.trim());
+            before[startIndex] += hasTitle ? 26 : 14;
+            after[endIndex] += 14;
+        });
         const result = { before, after };
         summaryBoundaryPaddingCache.set(parentNodeId, result);
         return result;
@@ -354,10 +419,14 @@ export function useLayout(
         nodes: Record<string, any> | null | undefined,
         nodeId: string,
         dx: number,
-        dy: number
+        dy: number,
+        hGap: number,
+        vGap: number
     ) {
         const previousLayout = previousLayoutSnapshot;
         if (!previousLayout) return false;
+        const previousGap = nodeGapById.get(nodeId);
+        if (!previousGap || previousGap.hGap !== hGap || previousGap.vGap !== vGap) return false;
         const queue = [nodeId];
         const translatedBoxes: Array<{ nodeId: string; box: Box }> = [];
         const translatedParentIds: string[] = [];
@@ -381,6 +450,7 @@ export function useLayout(
         }
         translatedBoxes.forEach(({ nodeId: currentId, box }) => {
             layoutLocal.set(currentId, box);
+            nodeGapById.set(currentId, { hGap, vGap });
             if (dx !== 0 || dy !== 0) currentLayoutChangedNodeIds.add(currentId);
         });
         if ((dx !== 0 || dy !== 0) && translatedParentIds.length) {
@@ -427,8 +497,8 @@ export function useLayout(
         const m = measureNode(ctx, n, nodeId);
         const sh = subtreeHeight(nodes, nodeId, ctx, vGap);
 
-        // 将 body 居中于子树分配空间内，保证 body 中心 == 子树中心，从而连线锚点正确对齐
-        const y = topY + (sh - m.bodyH) / 2;
+        // 将节点整体（含底部自由标签区）居中于子树分配空间内，避免底部标签溢出到下方同级节点
+        const y = topY + (sh - m.h) / 2;
         const nextBox = { x: nodeX, y, w: m.w, h: m.h };
         layoutLocal.set(nodeId, nextBox);
         nodeGapById.set(nodeId, { hGap, vGap });
@@ -462,7 +532,7 @@ export function useLayout(
             const childNode = nodes?.[child.nodeId];
             const childMeasure = childNode ? measureNode(ctx, childNode, child.nodeId) : null;
             const childX = nodeX + m.w + hGap;
-            const childY = cursorY + (child.height - (childMeasure?.bodyH ?? 0)) / 2;
+            const childY = cursorY + (child.height - (childMeasure?.h ?? 0)) / 2;
             const previousChildBox = previousLayoutSnapshot?.get(child.nodeId);
             const canTranslateSubtree =
                 !!childNode &&
@@ -477,7 +547,9 @@ export function useLayout(
                     nodes,
                     child.nodeId,
                     childX - previousChildBox.x,
-                    childY - previousChildBox.y
+                    childY - previousChildBox.y,
+                    hGap,
+                    vGap
                 );
                 if (!translated) {
                     place(nodes, child.nodeId, ctx, childX, cursorY, hGap, vGap);
@@ -517,6 +589,8 @@ export function useLayout(
         const summaryParents = Object.entries(nodes)
             .filter(([, parentNode]) => !!parentNode && !parentNode.collapsed && getNodeSummaries(parentNode).length > 0)
             .sort(([aId], [bId]) => resolveParentDepth(bId) - resolveParentDepth(aId));
+        if (!summaryParents.length) return;
+        const collapsedDescendantCountCache = new Map<string, number>();
         for (const [parentId, parentNode] of summaryParents) {
             if (!parentNode || parentNode.collapsed) continue;
             const summaries = getNodeSummaries(parentNode);
@@ -549,9 +623,14 @@ export function useLayout(
                 coveredNodeIds.forEach((coveredNodeId) => {
                     const rect = layoutLocal.get(coveredNodeId);
                     if (!rect) return;
+                    const collapseRightExt = getCollapsedNodeRightExtensionPx(
+                        nodes,
+                        coveredNodeId,
+                        collapsedDescendantCountCache
+                    );
                     rangeTop = Math.min(rangeTop, rect.y);
                     rangeBottom = Math.max(rangeBottom, rect.y + rect.h);
-                    rangeRight = Math.max(rangeRight, rect.x + rect.w);
+                    rangeRight = Math.max(rangeRight, rect.x + rect.w + collapseRightExt);
                 });
                 if (!Number.isFinite(rangeTop) || !Number.isFinite(rangeBottom) || !Number.isFinite(rangeRight)) {
                     return null;
@@ -591,7 +670,12 @@ export function useLayout(
                 for (const subtreeNodeId of collectSubtreeNodeIds(nodes, summary.summaryNodeId)) {
                     const rect = layoutLocal.get(subtreeNodeId);
                     if (!rect) continue;
-                    subtreeRight = Math.max(subtreeRight, rect.x + rect.w);
+                    const collapseRightExt = getCollapsedNodeRightExtensionPx(
+                        nodes,
+                        subtreeNodeId,
+                        collapsedDescendantCountCache
+                    );
+                    subtreeRight = Math.max(subtreeRight, rect.x + rect.w + collapseRightExt);
                 }
                 if (Number.isFinite(subtreeRight)) {
                     placedSummarySubtreeRightById.set(summary.id, subtreeRight);
@@ -664,7 +748,19 @@ export function useLayout(
             subtreeHeightCache.clear();
             nodeMeasureCache = new WeakMap<object, CachedNodeMeasure>();
         }
-        const roots = Array.isArray(activeMind.roots) ? activeMind.roots : [];
+        const rawRoots = Array.isArray(activeMind.roots) ? activeMind.roots : [];
+        const activeDrillRootId = drillRootIdRef?.value ?? null;
+        const roots =
+            activeDrillRootId && nodes?.[activeDrillRootId]
+                ? [
+                      {
+                          rootId: activeDrillRootId,
+                          pos: { x: 0, y: 0 },
+                          layout: rawRoots[0]?.layout ?? { direction: 'right', hGap: DEFAULT_ROOT_H_GAP, vGap: 10 },
+                          rootKind: 'main',
+                      },
+                  ]
+                : rawRoots;
 
         for (const root of roots) {
             const rootId = root?.rootId;
@@ -675,7 +771,7 @@ export function useLayout(
             if (root?.rootKind === 'free') {
                 const rootMeasure = measureNode(ctx, nodes?.[rootId], rootId);
                 const rootSubtreeHeight = subtreeHeight(nodes, rootId, ctx, vGap);
-                const anchoredTopY = rootPos.y - (rootSubtreeHeight - rootMeasure.bodyH) / 2;
+                const anchoredTopY = rootPos.y - (rootSubtreeHeight - rootMeasure.h) / 2;
                 place(nodes, rootId, ctx, rootPos.x, anchoredTopY, hGap, vGap);
             } else {
                 place(nodes, rootId, ctx, rootPos.x, rootPos.y, hGap, vGap);

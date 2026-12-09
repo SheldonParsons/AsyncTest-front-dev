@@ -20,6 +20,8 @@ type SaveDocumentAsOptions = {
 type SaveDocumentOptions = {
   forceRemoteSave?: boolean;
   skipRemoteExistsCheck?: boolean;
+  skipMinimumDuration?: boolean;
+  suppressAlert?: boolean;
 };
 
 type UseSaveFlowOptions = {
@@ -41,6 +43,7 @@ type UseSaveFlowOptions = {
   getRemoteBinding?: () => MindRemoteBinding | null;
   saveRemoteDocument?: (binding: MindRemoteBinding, saveOptions?: SaveDocumentOptions) => Promise<SaveResult>;
   clearRemoteBindingOnFailure?: () => Promise<boolean> | boolean;
+  reloadFromDisk?: () => Promise<boolean>;
 };
 
 type RemoteBindingInvalidError = Error & {
@@ -51,6 +54,8 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
   let activeSavePromise: Promise<boolean> | null = null;
   let pendingSaveRequested = false;
   let pendingForceRemoteSave = false;
+  let pendingSkipMinimumDuration = false;
+  let pendingSuppressAlert = false;
 
   function getSaveAsBaseName() {
     const normalizedRootText = options.getDocumentTitleForSave()
@@ -176,20 +181,20 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
     });
   }
 
-  function notifySaveFailure(error: unknown) {
+  function notifySaveFailure(error: unknown, suppressAlert = false) {
     const message = error instanceof Error ? error.message : '保存失败';
     options.saveError.value = message;
     console.error('[mind-save]', error);
-    window.alert(message);
+    if (!suppressAlert) window.alert(message);
   }
 
-  function notifyRemoteBindingWarning(message: string) {
+  function notifyRemoteBindingWarning(message: string, suppressAlert = false) {
     options.saveError.value = message;
     if (typeof window.$toast === 'function') {
       window.$toast({ title: message, type: 'warning' });
       return;
     }
-    window.alert(message);
+    if (!suppressAlert) window.alert(message);
   }
 
   function isRemoteBindingInvalidError(error: unknown): error is RemoteBindingInvalidError {
@@ -248,7 +253,11 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
     }
   }
 
-  async function saveLocalDocument(preparedDoc: any, preparedRevision: number) {
+  async function saveLocalDocument(
+    preparedDoc: any,
+    preparedRevision: number,
+    saveOptions?: SaveDocumentOptions
+  ) {
     const docId = options.getDocId();
     let nextFilePath = options.getFilePath() ?? null;
     if (!docId) {
@@ -260,7 +269,70 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
         previewHandled: false,
       };
     }
-    const result = await window.electronAPI.amind.save({ docId, doc: preparedDoc });
+    // Strategy X: User-initiated manual save always prioritizes the current window content
+    // without popping a blocking external-conflict modal (top HUD pill already alerts on focus).
+    const preferCurrentContentOnSave = saveOptions?.suppressAlert !== true;
+    let result = await window.electronAPI.amind.save({
+      docId,
+      doc: preparedDoc,
+      forceOverwrite: preferCurrentContentOnSave,
+    });
+    if (result?.externalConflict) {
+      if (saveOptions?.suppressAlert === true) {
+        options.saveError.value = '磁盘文件已被外部修改，已中止保存';
+        return {
+          success: false,
+          filePath: nextFilePath,
+          savedAt: null as string | null,
+          title: null as string | null,
+          previewHandled: true,
+        };
+      }
+      const decision = await window.electronAPI.amind.confirmExternalConflict?.({
+        filePath: result.filePath ?? nextFilePath,
+        missing: result.missing === true,
+      });
+      const action = decision?.action ?? 'cancel';
+      if (action === 'reload') {
+        const reloaded = await options.reloadFromDisk?.();
+        return {
+          success: reloaded === true,
+          filePath: options.getFilePath() ?? nextFilePath,
+          savedAt: null as string | null,
+          title: null as string | null,
+          previewHandled: true,
+        };
+      }
+      if (action === 'saveAs') {
+        const success = await saveDocumentAs({
+          skipPrepare: true,
+          preparedDoc,
+          managedSavingState: true,
+          savedRevision: preparedRevision,
+        });
+        return {
+          success,
+          filePath: options.getFilePath() ?? null,
+          savedAt: typeof options.getDoc()?.manifest?.updatedAt === 'string' ? options.getDoc().manifest.updatedAt : null,
+          title: typeof options.getDoc()?.manifest?.title === 'string' ? options.getDoc().manifest.title : null,
+          previewHandled: success,
+        };
+      }
+      if (action !== 'overwrite') {
+        return {
+          success: false,
+          filePath: nextFilePath,
+          savedAt: null as string | null,
+          title: null as string | null,
+          previewHandled: true,
+        };
+      }
+      result = await window.electronAPI.amind.save({
+        docId,
+        doc: preparedDoc,
+        forceOverwrite: true,
+      });
+    }
     if (result?.needSaveAs) {
       const success = await saveDocumentAs({
         skipPrepare: true,
@@ -344,11 +416,11 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
           if (!hasLocalTarget) {
             if (shouldClearRemoteBindingAfterSave) {
               const message = error instanceof Error ? error.message : '原绑定远程文件已不存在，已自动解除绑定';
-              notifyRemoteBindingWarning(message);
+              notifyRemoteBindingWarning(message, saveOptions?.suppressAlert === true);
               remoteBindingCleared = await Promise.resolve(options.clearRemoteBindingOnFailure());
               return false;
             }
-            notifySaveFailure(error);
+            notifySaveFailure(error, saveOptions?.suppressAlert === true);
             return false;
           }
           remoteSaveError = error;
@@ -373,7 +445,7 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
         remoteBinding: hasRemoteTarget ? remoteBinding : null,
       });
 
-      const localResult = await saveLocalDocument(prepared, preparedRevision);
+      const localResult = await saveLocalDocument(prepared, preparedRevision, saveOptions);
       nextFilePath = localResult.filePath ?? nextFilePath;
       if (!localResult.success) {
         return false;
@@ -396,14 +468,14 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
         const baseMessage = remoteSaveError instanceof Error ? remoteSaveError.message : '远程保存失败';
         if (shouldClearRemoteBindingAfterSave && options.clearRemoteBindingOnFailure) {
           const warningMessage = `${baseMessage}，旧的远程绑定已自动解除，本地文件已保存`;
-          notifyRemoteBindingWarning(warningMessage);
+          notifyRemoteBindingWarning(warningMessage, saveOptions?.suppressAlert === true);
           remoteBindingCleared = await Promise.resolve(options.clearRemoteBindingOnFailure());
         }
         const message = remoteBindingCleared
           ? `${baseMessage}，旧绑定已自动解除，本地文件已保存`
           : `远程保存失败，本地文件已保存：${baseMessage}`;
         options.saveError.value = message;
-        if (!remoteBindingCleared) {
+        if (!remoteBindingCleared && saveOptions?.suppressAlert !== true) {
           window.alert(message);
         }
         return false;
@@ -411,10 +483,12 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
 
       return true;
     } catch (error) {
-      notifySaveFailure(error);
+      notifySaveFailure(error, saveOptions?.suppressAlert === true);
       return false;
     } finally {
-      await waitForMinimumDuration(startedAt, 1000);
+      if (saveOptions?.skipMinimumDuration !== true) {
+        await waitForMinimumDuration(startedAt, 1000);
+      }
       options.isSaving.value = false;
       options.emitSaveState(nextFilePath);
     }
@@ -424,10 +498,14 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
     const docId = options.getDocId();
     if (!docId) return false;
     const shouldForceRemoteSave = saveOptions?.forceRemoteSave === true;
+    const shouldSkipMinimumDuration = saveOptions?.skipMinimumDuration === true;
+    const shouldSuppressAlert = saveOptions?.suppressAlert === true;
 
     if (activeSavePromise) {
       pendingSaveRequested = true;
       pendingForceRemoteSave = pendingForceRemoteSave || shouldForceRemoteSave;
+      pendingSkipMinimumDuration = pendingSkipMinimumDuration || shouldSkipMinimumDuration;
+      pendingSuppressAlert = pendingSuppressAlert || shouldSuppressAlert;
       return await activeSavePromise;
     }
 
@@ -436,11 +514,17 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
     activeSavePromise = (async () => {
       let saved = false;
       let forceRemoteSave = shouldForceRemoteSave;
+      let skipMinimumDuration = shouldSkipMinimumDuration;
+      let suppressAlert = shouldSuppressAlert;
       do {
         pendingSaveRequested = false;
         pendingForceRemoteSave = false;
-        saved = await runSingleSave({ forceRemoteSave });
+        pendingSkipMinimumDuration = false;
+        pendingSuppressAlert = false;
+        saved = await runSingleSave({ forceRemoteSave, skipMinimumDuration, suppressAlert });
         forceRemoteSave = pendingForceRemoteSave;
+        skipMinimumDuration = pendingSkipMinimumDuration;
+        suppressAlert = pendingSuppressAlert;
       } while (pendingSaveRequested && saved);
       return saved;
     })().finally(() => {

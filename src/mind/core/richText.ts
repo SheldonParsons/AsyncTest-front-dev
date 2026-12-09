@@ -93,6 +93,6 @@ export function getInlineFont(
     marks?.italic === true ? 'italic' : marks?.italic === false ? 'normal' : defaultFontStyle;
   const resolvedFontWeight = marks?.bold === true ? 700 : marks?.bold === false ? 400 : defaultFontWeight;
   const fontStyle = resolvedFontStyle === 'italic' ? 'italic ' : '';
-  const fontWeight = resolvedFontWeight >= 700 ? '700 ' : '';
+  const fontWeight = resolvedFontWeight !== 400 ? `${resolvedFontWeight} ` : '';
   return `${fontStyle}${fontWeight}${fontSize}px ${fontFamily}`;
 }

@@ -9,20 +9,23 @@ type MindRootKind = 'main' | 'free';
 
 export function resolveRootHorizontalGap(hGap: unknown) {
     if (typeof hGap === 'number' && Number.isFinite(hGap)) {
-        return LEGACY_DEFAULT_ROOT_H_GAPS.has(hGap) ? DEFAULT_ROOT_H_GAP : hGap;
+        const normalized = LEGACY_DEFAULT_ROOT_H_GAPS.has(hGap) ? DEFAULT_ROOT_H_GAP : hGap;
+        return Math.max(8, normalized);
     }
     return DEFAULT_ROOT_H_GAP;
 }
 
 export function resolveRootVerticalGap(vGap: unknown) {
     if (typeof vGap === 'number' && Number.isFinite(vGap)) {
-        return (vGap === LEGACY_DEFAULT_ROOT_V_GAP || vGap === 16) ? DEFAULT_ROOT_V_GAP : vGap;
+        const normalized = (vGap === LEGACY_DEFAULT_ROOT_V_GAP || vGap === 16) ? DEFAULT_ROOT_V_GAP : vGap;
+        return Math.max(0, normalized);
     }
     return DEFAULT_ROOT_V_GAP;
 }
 
 const DEFAULT_ROOT_LAYOUT = { direction: 'right', hGap: DEFAULT_ROOT_H_GAP, vGap: DEFAULT_ROOT_V_GAP } as const;
-const DEFAULT_BOARD_ORDER = ['mind-1', 'mind-2', 'mind-3'] as const;
+export const MAX_MIND_BOARDS = 3;
+const DEFAULT_BOARD_ORDER = ['mind-1'] as const;
 const BOARD_NODE_CONTENT_NORMALIZED = Symbol('board-node-content-normalized');
 
 function createBoardRootNode(title: string, rootId = 'root', includeDefaultChildren = false) {
@@ -308,7 +311,7 @@ export function setActiveMindId(doc: any, mindId: string): boolean {
     return true;
 }
 
-export function listMindBoards(doc: any): Array<{ id: string; title: string }> {
+export function listMindBoards(doc: any): Array<{ id: string; title: string; nodeCount: number }> {
     if (!doc) return [];
     if (!Array.isArray(doc?.mind?.order) || !doc?.mind?.minds) return [];
     return doc.mind.order
@@ -317,7 +320,115 @@ export function listMindBoards(doc: any): Array<{ id: string; title: string }> {
         .map((board: any) => ({
             id: board.id,
             title: board.title,
+            nodeCount: board?.nodes && typeof board.nodes === 'object' ? Object.keys(board.nodes).length : 0,
         }));
+}
+
+function generateNextBoardId(doc: any): string {
+    const existing = new Set<string>([
+        ...(Array.isArray(doc?.mind?.order) ? doc.mind.order : []),
+        ...Object.keys(doc?.mind?.minds ?? {}),
+    ]);
+    for (let idx = 1; idx <= 999; idx += 1) {
+        const candidate = `mind-${idx}`;
+        if (!existing.has(candidate)) return candidate;
+    }
+    return `mind-${Date.now().toString(36)}`;
+}
+
+function generateNextBoardTitle(doc: any, baseTitle?: string): string {
+    const existingTitles = new Set(
+        listMindBoards(doc).map((board) => String(board.title || '').trim())
+    );
+    if (baseTitle && baseTitle.trim()) {
+        const cleanBase = baseTitle.trim();
+        if (!existingTitles.has(cleanBase)) return cleanBase;
+        for (let idx = 2; idx <= 99; idx += 1) {
+            const candidate = `${cleanBase} ${idx}`;
+            if (!existingTitles.has(candidate)) return candidate;
+        }
+    }
+    const startIndex = Math.max(2, existingTitles.size + 1);
+    for (let idx = startIndex; idx <= 99; idx += 1) {
+        const candidate = `画板 ${idx}`;
+        if (!existingTitles.has(candidate)) return candidate;
+    }
+    return `画板 ${existingTitles.size + 1}`;
+}
+
+export function addMindBoardToDoc(
+    doc: any,
+    options: { title?: string; maxBoards?: number } = {}
+): { ok: boolean; reason?: 'limit'; boardId?: string; title?: string } {
+    if (!doc) return { ok: false };
+    ensureMultiMindDoc(doc);
+    const maxBoards = options.maxBoards ?? MAX_MIND_BOARDS;
+    if (doc.mind.order.length >= maxBoards) {
+        return { ok: false, reason: 'limit' };
+    }
+    const boardId = generateNextBoardId(doc);
+    const title = generateNextBoardTitle(doc, options.title);
+    const board = createEmptyMindBoard(title, { id: boardId });
+    doc.mind.minds[boardId] = board;
+    doc.mind.order.push(boardId);
+    doc.mind.activeMindId = boardId;
+    return { ok: true, boardId, title };
+}
+
+export function duplicateMindBoardInDoc(
+    doc: any,
+    sourceBoardId: string,
+    options: { maxBoards?: number } = {}
+): { ok: boolean; reason?: 'limit' | 'missing'; boardId?: string; title?: string } {
+    if (!doc) return { ok: false };
+    ensureMultiMindDoc(doc);
+    const maxBoards = options.maxBoards ?? MAX_MIND_BOARDS;
+    if (doc.mind.order.length >= maxBoards) {
+        return { ok: false, reason: 'limit' };
+    }
+    const sourceBoard = doc.mind.minds?.[sourceBoardId];
+    if (!sourceBoard) return { ok: false, reason: 'missing' };
+
+    const boardId = generateNextBoardId(doc);
+    const cloned = toPlainDoc(sourceBoard);
+    const nextTitle = generateNextBoardTitle(doc, `${String(sourceBoard.title || '画板').trim()} 副本`);
+    cloned.id = boardId;
+    cloned.title = nextTitle;
+    cloned.view = cloned.view && typeof cloned.view === 'object' ? cloned.view : {};
+    cloned.view.viewport = {};
+
+    doc.mind.minds[boardId] = ensureMindBoardShape(cloned, nextTitle, boardId);
+    const sourceIndex = doc.mind.order.indexOf(sourceBoardId);
+    if (sourceIndex >= 0) {
+        doc.mind.order.splice(sourceIndex + 1, 0, boardId);
+    } else {
+        doc.mind.order.push(boardId);
+    }
+    doc.mind.activeMindId = boardId;
+    return { ok: true, boardId, title: nextTitle };
+}
+
+export function deleteMindBoardFromDoc(
+    doc: any,
+    boardId: string
+): { ok: boolean; reason?: 'last' | 'missing'; nextActiveBoardId?: string | null } {
+    if (!doc) return { ok: false };
+    ensureMultiMindDoc(doc);
+    if (doc.mind.order.length <= 1) {
+        return { ok: false, reason: 'last' };
+    }
+    const index = doc.mind.order.indexOf(boardId);
+    if (index < 0) return { ok: false, reason: 'missing' };
+
+    doc.mind.order.splice(index, 1);
+    delete doc.mind.minds[boardId];
+
+    let nextActiveBoardId = doc.mind.activeMindId;
+    if (nextActiveBoardId === boardId || !doc.mind.minds[nextActiveBoardId]) {
+        nextActiveBoardId = doc.mind.order[Math.max(0, index - 1)] ?? doc.mind.order[0] ?? null;
+        doc.mind.activeMindId = nextActiveBoardId;
+    }
+    return { ok: true, nextActiveBoardId };
 }
 
 /**

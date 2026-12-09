@@ -27,57 +27,62 @@ export const styleFillOptions = [
   {
     key: 'rough-hachure',
     label: '手绘斜线',
+    shortLabel: '斜线',
     caption: 'Hachure',
     previewSvg: buildFillPreviewSvg({
       fillStyle: 'hachure',
-      fillColor: '#f4b740',
-      strokeColor: '#0f172a',
-      roughness: 0.92,
-      hachureGap: 2.2,
-      fillWeight: 3.8,
+      fillColor: '#f59e0b',
+      strokeColor: '#334155',
+      roughness: 0.85,
+      hachureGap: 2.6,
+      fillWeight: 2.6,
     }),
   },
   {
     key: 'rough-cross',
     label: '交叉排线',
+    shortLabel: '交叉',
     caption: 'Cross-hatch',
     previewSvg: buildFillPreviewSvg({
       fillStyle: 'cross-hatch',
-      fillColor: '#e879f9',
-      strokeColor: '#0f172a',
-      roughness: 1.1,
-      hachureGap: 5,
-      fillWeight: 1.7,
+      fillColor: '#a855f7',
+      strokeColor: '#334155',
+      roughness: 0.9,
+      hachureGap: 4.5,
+      fillWeight: 1.4,
     }),
   },
   {
     key: 'rough-dots',
     label: '点状填充',
+    shortLabel: '点状',
     caption: 'Dots',
     previewSvg: buildFillPreviewSvg({
       fillStyle: 'dots',
-      fillColor: '#38bdf8',
-      strokeColor: '#0f172a',
-      roughness: 0.95,
-      hachureGap: 7,
-      fillWeight: 1.4,
+      fillColor: '#0ea5e9',
+      strokeColor: '#334155',
+      roughness: 0.85,
+      hachureGap: 5.5,
+      fillWeight: 1.5,
     }),
   },
   {
     key: 'solid',
     label: '纯色填充',
+    shortLabel: '纯色',
     caption: 'Solid',
     previewSvg: buildFillPreviewSvg({
       fillStyle: 'solid',
-      fillColor: '#111827',
+      fillColor: '#1e293b',
       strokeColor: '#0f172a',
-      roughness: 0.2,
+      roughness: 0.15,
       fillWeight: 0.8,
     }),
   },
   {
     key: 'none',
     label: '无填充',
+    shortLabel: '无',
     caption: 'None',
     previewSvg: buildNoneFillPreviewSvg(),
   },
@@ -86,35 +91,39 @@ export const styleFillOptions = [
 export const styleBorderOptions = [
   {
     key: 'clean',
-    label: '无风格线条',
+    label: '标准实线',
+    shortLabel: '实线',
     caption: 'Clean',
     previewSvg: buildCleanBorderPreviewSvg(),
   },
   {
     key: 'rough-solid',
     label: '手绘实线',
+    shortLabel: '手绘',
     caption: 'Rough solid',
     previewSvg: buildRoughBorderPreviewSvg({
-      strokeColor: '#111827',
-      strokeWidth: 1.8,
-      roughness: 1.05,
-      bowing: 1,
+      strokeColor: '#1e293b',
+      strokeWidth: 1.6,
+      roughness: 0.95,
+      bowing: 0.9,
     }),
   },
   {
     key: 'rough-dashed',
     label: '手绘虚线',
+    shortLabel: '虚线',
     caption: 'Rough dashed',
     previewSvg: buildRoughDashedBorderPreviewSvg({
-      strokeColor: '#111827',
-      strokeWidth: 1.8,
-      roughness: 1.1,
-      bowing: 1.1,
+      strokeColor: '#1e293b',
+      strokeWidth: 1.6,
+      roughness: 0.95,
+      bowing: 0.95,
     }),
   },
   {
     key: 'none',
     label: '无边框',
+    shortLabel: '无',
     caption: 'None',
     previewSvg: buildNoBorderPreviewSvg(),
   },
@@ -223,8 +232,7 @@ function normalizeStyleToken(value: string | null | undefined) {
 
 function buildPreviewSvgFrame(inner: string) {
   return [
-    '<svg viewBox="0 0 84 56" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">',
-    '<rect x="0.75" y="0.75" width="82.5" height="54.5" rx="14" fill="#ffffff" stroke="rgba(148, 163, 184, 0.24)" />',
+    '<svg viewBox="0 0 48 34" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">',
     inner,
     '</svg>',
   ].join('');
@@ -277,7 +285,7 @@ function buildFillPreviewSvg(options: {
   hachureGap?: number;
   fillWeight: number;
 }) {
-  const roundedPath = createPreviewRoundedRectPathData(18, 12, 48, 30, 10);
+  const roundedPath = createPreviewRoundedRectPathData(6, 5, 36, 24, 7);
   return buildPreviewSvgFrame(renderRoughPathToSvg(roundedPath, {
     fill: options.fillColor,
     fillStyle: options.fillStyle,
@@ -285,23 +293,23 @@ function buildFillPreviewSvg(options: {
     hachureGap: options.hachureGap,
     hachureAngle: 58,
     stroke: options.strokeColor,
-    strokeWidth: 1.35,
+    strokeWidth: 1.25,
     roughness: options.roughness,
-    bowing: 0.92,
+    bowing: 0.85,
     disableMultiStrokeFill: options.fillStyle === 'solid',
   }));
 }
 
 function buildNoneFillPreviewSvg() {
   return buildPreviewSvgFrame([
-    '<rect x="18" y="12" width="48" height="30" rx="10" fill="rgba(255,255,255,0.01)" stroke="rgba(148, 163, 184, 0.95)" stroke-dasharray="4 4" stroke-width="1.2" />',
-    '<path d="M24 36 L60 18" stroke="rgba(148, 163, 184, 0.9)" stroke-width="2" stroke-linecap="round" />',
+    '<rect x="6" y="5" width="36" height="24" rx="7" fill="rgba(248, 250, 252, 0.7)" stroke="rgba(148, 163, 184, 0.8)" stroke-dasharray="3.5 3.5" stroke-width="1.2" />',
+    '<path d="M12 24 L36 10" stroke="rgba(148, 163, 184, 0.85)" stroke-width="1.6" stroke-linecap="round" />',
   ].join(''));
 }
 
 function buildCleanBorderPreviewSvg() {
   return buildPreviewSvgFrame([
-    '<rect x="18" y="12" width="48" height="30" rx="10" fill="#f8fafc" stroke="#111827" stroke-width="1.6" />',
+    '<rect x="6" y="5" width="36" height="24" rx="7" fill="#f8fafc" stroke="#1e293b" stroke-width="1.6" />',
   ].join(''));
 }
 
@@ -312,9 +320,9 @@ function buildRoughBorderPreviewSvg(options: {
   bowing: number;
   strokeLineDash?: number[];
 }) {
-  const roundedPath = createPreviewRoundedRectPathData(18, 12, 48, 30, 10);
+  const roundedPath = createPreviewRoundedRectPathData(6, 5, 36, 24, 7);
   return buildPreviewSvgFrame([
-    '<rect x="18" y="12" width="48" height="30" rx="10" fill="#f8fafc" stroke="none" />',
+    '<rect x="6" y="5" width="36" height="24" rx="7" fill="#f8fafc" stroke="none" />',
     renderRoughPathToSvg(roundedPath, {
       fill: 'transparent',
       stroke: options.strokeColor,
@@ -336,13 +344,27 @@ function buildRoughDashedBorderPreviewSvg(options: {
 }) {
   return buildRoughBorderPreviewSvg({
     ...options,
-    strokeLineDash: [6, 5],
+    strokeLineDash: [5, 4],
   });
 }
 
 function buildNoBorderPreviewSvg() {
   return buildPreviewSvgFrame([
-    '<rect x="18" y="12" width="48" height="30" rx="10" fill="#e2e8f0" stroke="none" />',
-    '<path d="M24 36 L60 18" stroke="rgba(100, 116, 139, 0.78)" stroke-width="2" stroke-linecap="round" />',
+    '<rect x="6" y="5" width="36" height="24" rx="7" fill="#e2e8f0" stroke="none" />',
+    '<path d="M12 24 L36 10" stroke="rgba(100, 116, 139, 0.78)" stroke-width="1.6" stroke-linecap="round" />',
   ].join(''));
+}
+
+export function isDarkColorSwatch(color: string | null | undefined): boolean {
+  const value = normalizeStyleToken(color);
+  if (!value || value === 'transparent' || value.startsWith('rgba(0, 0, 0, 0)')) return false;
+  const hex = value.replace('#', '');
+  if (/^[0-9a-f]{6}$/.test(hex)) {
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return luminance < 0.58;
+  }
+  return false;
 }

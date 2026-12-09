@@ -35,23 +35,36 @@ function getNodeChildren(doc: any, nodeId: string) {
   return getStructuralChildIds(getActiveMind(doc)?.nodes?.[nodeId]);
 }
 
+function countNodeDescendants(
+  nodes: Record<string, any> | null | undefined,
+  nodeId: string,
+  cache: Map<string, number>,
+  visiting?: Set<string>
+): number {
+  const cached = cache.get(nodeId);
+  if (cached != null) return cached;
+  const node = nodes?.[nodeId];
+  if (!node) return 0;
+  const activeVisit = visiting ?? new Set<string>();
+  if (activeVisit.has(nodeId)) return 0;
+  activeVisit.add(nodeId);
+  const children = getStructuralChildIds(node);
+  let total = children.length;
+  for (const childId of children) {
+    total += countNodeDescendants(nodes, childId, cache, activeVisit);
+  }
+  activeVisit.delete(nodeId);
+  cache.set(nodeId, total);
+  return total;
+}
+
 export function buildDescendantCountMap(doc: any) {
   const nodes = getActiveMind(doc)?.nodes ?? {};
   const result = new Map<string, number>();
 
-  function count(nodeId: string) {
-    const cached = result.get(nodeId);
-    if (cached != null) return cached;
-    const children = getStructuralChildIds(nodes[nodeId]);
-    let total = children.length;
-    for (const childId of children) {
-      total += count(childId);
-    }
-    result.set(nodeId, total);
-    return total;
+  for (const nodeId of Object.keys(nodes)) {
+    countNodeDescendants(nodes, nodeId, result);
   }
-
-  for (const nodeId of Object.keys(nodes)) count(nodeId);
   return result;
 }
 
@@ -62,6 +75,24 @@ function measureCollapseTagWidth(label: string) {
     COLLAPSE_TAG_TWO_DIGIT_WIDTH_PX,
     COLLAPSE_TAG_HORIZONTAL_PADDING_PX * 2 + label.length * COLLAPSE_TAG_CHAR_WIDTH_PX
   );
+}
+
+/**
+ * 计算收起节点右侧“子节点数量胶囊”占据的额外世界宽度（不含正文右边缘）。
+ * 仅对 `collapsed === true` 且存在结构子节点的节点返回正值，供概要布局与括号绘制避让。
+ */
+export function getCollapsedNodeRightExtensionPx(
+  nodes: Record<string, any> | null | undefined,
+  nodeId: string,
+  descendantCountCache?: Map<string, number>
+): number {
+  const node = nodes?.[nodeId];
+  if (!node?.collapsed) return 0;
+  const children = getStructuralChildIds(node);
+  if (!children.length) return 0;
+  const cache = descendantCountCache ?? new Map<string, number>();
+  const count = countNodeDescendants(nodes, nodeId, cache);
+  return COLLAPSE_TAG_OFFSET_X_PX + measureCollapseTagWidth(String(count));
 }
 
 export function buildCollapseTagScreenMap(
