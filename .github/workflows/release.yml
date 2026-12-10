@@ -321,6 +321,20 @@ jobs:
               --meta "Cache-Control:no-cache"
           done
 
+      - name: Prune old OSS updates (mac, tags only)
+        if: success() && startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+          OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
+          APP_ENV: ${{ steps.env.outputs.APP_ENV }}
+          KEEP_VERSIONS: "3"
+        run: |
+          set -euo pipefail
+          node scripts/prune-oss-updates.mjs --prefix "core/updates/${APP_ENV}/mac/${{ matrix.arch }}/"
+
   win:
     if: startsWith(github.ref, 'refs/tags/v')
     name: win (${{ matrix.variant }})
@@ -511,3 +525,17 @@ jobs:
           Get-ChildItem "$distDir" -Filter "latest*.yml" | ForEach-Object {
             & $ossutil cp -f $_.FullName "$ossPrefix" -e "$env:OSS_ENDPOINT" -i "$env:OSS_ACCESS_KEY_ID" -k "$env:OSS_ACCESS_KEY_SECRET" --meta "Cache-Control:no-cache"
           }
+
+      - name: Prune old OSS updates (win, tags only)
+        if: success() && startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+          OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
+          APP_ENV: ${{ steps.env.outputs.APP_ENV }}
+          KEEP_VERSIONS: "3"
+        run: |
+          node scripts/prune-oss-updates.mjs --prefix "core/updates/$env:APP_ENV/win/x64/"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
