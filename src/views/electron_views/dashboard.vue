@@ -55,8 +55,8 @@
           <p class="card-description">知识库 · MCP 与原文工作区</p>
         </div>
 
-        <!-- 进入掌测舱（Windows 显示，Mac 隐藏入口） -->
-        <div v-if="electronAPI?.platform !== 'darwin'" class="dashboard-card testbay-card" @click="handleEnterTestBay">
+        <!-- 进入掌测舱 -->
+        <div class="dashboard-card testbay-card" @click="handleEnterTestBay">
           <div class="card-logo">
             <img class="logo-default" :src="testbayLogo" alt="掌测舱" />
             <img class="logo-hover" :src="testbayLogoLight" alt="掌测舱" />
