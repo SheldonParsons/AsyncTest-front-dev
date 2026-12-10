@@ -57,6 +57,7 @@ export interface IElectronAPI {
       connection?: Record<string, unknown>;
     }>;
   },
+  testbay?: import('@testbay/ui/types').TestbayApi,
   mindClipboard?: {
     writeNodeClipboard: (payload: { text: string; payload: string }) => Promise<boolean>;
     readNodeClipboard: () => Promise<string | null>;

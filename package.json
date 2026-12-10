@@ -73,6 +73,9 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "testbay/**/*",
+      "!testbay/tests",
+      "!testbay/tests/**/*",
       "THIRD_PARTY_NOTICES.md",
       "src/mind/fontRegistry.js",
       "src/mind/markerRegistry.js",
@@ -127,6 +130,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "test:testbay": "node --test \"testbay/tests/**/*.test.js\"",
     "dev:electron": "vite --host 127.0.0.1 --port 3333 --strictPort",
     "build": "vite build",
     "build:mac:prod": "cross-env APP_ENV=public VITE_IS_ELECTRON=true vite build --mode production && node -e \"require('fs').mkdirSync('electron',{recursive:true}); require('fs').writeFileSync('electron/update-config.json', JSON.stringify({base:'https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/'}, null, 2)); console.log('wrote electron/update-config.json');\" && cross-env APP_ENV=public VITE_UPDATE_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/ UPDATE_PUBLISH_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/mac/arm64/ electron-builder --mac --arm64 --config.mac.identity=null",

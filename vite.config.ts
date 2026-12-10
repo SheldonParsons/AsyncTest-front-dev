@@ -96,6 +96,8 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
+      // 掌测舱模块目录（自包含，合并时整目录搬迁）
+      "@testbay": path.resolve(__dirname, "testbay"),
       "monaco-editor/esm/vs/editor/editor.api": "monaco-editor/esm/vs/editor/editor.main",
     },
   },

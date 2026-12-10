@@ -1,0 +1,184 @@
+/**
+ * 首次启动引导的状态与计划（`cwz_onboarding_*`）。
+ *
+ * 对齐 Python `core/onboarding.py`：状态落在状态目录的 `onboarding.json`，
+ * 与安装队列同处一地。纯逻辑，不碰界面，也不主动安装任何东西 ——
+ * `planFor` 只把体检报告分成「能自动装」和「只能给指引」两类。
+ *
+ * 为什么状态要落盘而不是前端 localStorage：掌测舱窗口关闭是「隐藏」语义，
+ * 渲染进程可能常驻；但用户换机器、清 %LOCALAPPDATA% 之后应当回到首次引导。
+ * 放在状态目录能跟 SDK 配置、安装队列一起被同一个动作重置。
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { readJson, stateDir, writeJsonAtomic } from '../core/state.js';
+import { resolveInstallPlan } from './sdk-plan.js';
+
+export const STATE_NAME = 'onboarding.json';
+export const STEPS = 6;
+
+const EMPTY = { done: false, step: 1, updated: '' };
+/** 这些包能自动装，但前提是「已经有一台在线设备」（adb install 打不到设备就必失败） */
+const DEVICE_DEPENDENT_KEYS = new Set(['adb_keyboard']);
+/**
+ * 引导第 3 步不处理的键：`avd` 由第 5 步「创建并启动」专门解决，
+ * 放进「需要你在系统里处理」会让人误以为要手动操作。
+ */
+const HANDLED_LATER_KEYS = new Set(['avd']);
+
+/** 引导状态文件路径 */
+export function statePath() {
+  return path.join(stateDir(), STATE_NAME);
+}
+
+function nowIso() {
+  return new Date().toISOString().slice(0, 19);
+}
+
+function normalizeStep(value) {
+  return Number.isInteger(value) && value >= 1 && value <= STEPS ? value : 1;
+}
+
+/**
+ * 读状态。坏文件/缺文件一律回退「未完成」，绝不抛异常 ——
+ * 引导状态读不出来不该让整个窗口打不开。
+ */
+export function loadState() {
+  const raw = readJson(statePath(), null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...EMPTY };
+  return {
+    done: Boolean(raw.done),
+    step: normalizeStep(raw.step),
+    updated: typeof raw.updated === 'string' ? raw.updated : '',
+  };
+}
+
+/** 原子写状态；写失败只在返回值里体现，不影响调用方继续 */
+export function saveState(state = {}) {
+  const payload = {
+    done: Boolean(state.done),
+    step: normalizeStep(state.step),
+    updated: typeof state.updated === 'string' && state.updated ? state.updated : nowIso(),
+  };
+  try {
+    writeJsonAtomic(statePath(), payload);
+  } catch {
+    /* 磁盘只读/被占用：引导照样能走下去，只是下次还会弹 */
+  }
+  return payload;
+}
+
+/** 置为已完成（幂等） */
+export function markDone() {
+  return saveState({ done: true, step: STEPS });
+}
+
+/** 回到第 1 步，供「重新引导」入口用 */
+export function reset() {
+  return saveState({ ...EMPTY, updated: nowIso() });
+}
+
+/**
+ * 把体检报告分类成引导第 3 步要展示的两组。
+ *
+ * - `auto_installable`：必需缺失项里 `resolve_install_plan` 能自动装的
+ * - `manual`：系统级/磁盘/需要在线设备等只能给指引的
+ *
+ * @param {any} report `cwz_env_check` 的 data
+ * @param {import('../core/config.js').Config} [config]
+ */
+export function planFor(report, config) {
+  const items = Array.isArray(report?.items) ? report.items : [];
+  const missing = items.filter((item) => item?.level === 'required' && !item?.ok);
+
+  /** @type {Array<any>} */
+  let resolved = null;
+  try {
+    resolved = resolveInstallPlan(report, config);
+  } catch {
+    // 报告残缺（例如没跑完体检）时按「没有可自动安装项」处理，不让引导崩掉
+    resolved = null;
+  }
+  const packages = resolved?.packages ?? [];
+
+  const autoKeys = new Set(packages.map((spec) => spec?.env_key).filter(Boolean));
+  const hasDevice = Array.isArray(report?.devices) && report.devices.length > 0;
+  const deferred = new Set();
+  for (const spec of packages) {
+    if (DEVICE_DEPENDENT_KEYS.has(spec?.env_key) && !hasDevice) deferred.add(spec.env_key);
+  }
+
+  const auto = [];
+  const manual = [];
+  for (const item of missing) {
+    const key = item?.key;
+    if (HANDLED_LATER_KEYS.has(key)) continue;
+    if (autoKeys.has(key) && !deferred.has(key)) {
+      auto.push(item);
+      continue;
+    }
+    const entry = { ...item };
+    if (deferred.has(key)) entry.action = '这项要先把模拟器启动起来（第 5 步），回来再装';
+    manual.push(entry);
+  }
+
+  // 推荐级但依赖设备的项（不在 required 里）也要给出可见提示，避免静默失败
+  const knownKeys = new Set(missing.map((item) => item?.key));
+  for (const key of deferred) {
+    if (knownKeys.has(key)) continue;
+    const found = items.find((item) => item?.key === key) ?? {};
+    const label = found.label ?? packages.find((spec) => spec?.env_key === key)?.label ?? key;
+    manual.push({
+      key,
+      label,
+      level: 'recommended',
+      action: '这项要先把模拟器启动起来（第 5 步），回来再装',
+    });
+  }
+
+  const avds = Array.isArray(report?.avds) ? report.avds : [];
+  return {
+    ready: Boolean(report?.ok),
+    // 透传 Java 之类的硬阻断：引导要能说清「为什么一个都装不了」
+    blocked: resolved?.blocked ?? null,
+    auto_installable: auto,
+    manual,
+    avd: avds.length ? avds[0] : null,
+    // 引导只装「可自动」的包，其余交给用户在环境面板单点
+    packages: packages.filter((spec) => !deferred.has(spec?.env_key)),
+  };
+}
+
+/**
+ * `cwz_onboarding_state` 入口：状态 + 分类后的计划一次给全，
+ * 前端开引导时不必再跑两次工具。
+ *
+ * @param {import('../core/config.js').Config} config
+ * @param {{report?: any, check?: boolean}} [args]
+ */
+export async function onboardingState(config, args = {}) {
+  const state = loadState();
+  let report = args?.report && typeof args.report === 'object' ? args.report : null;
+  if (!report && args?.check !== false) {
+    const { envCheck } = await import('./env.js');
+    report = await envCheck(config);
+  }
+  return {
+    ...state,
+    state_path: statePath(),
+    steps: STEPS,
+    plan: report ? planFor(report, config) : null,
+    env_ok: report ? Boolean(report.ok) : null,
+  };
+}
+
+/** 状态目录里是否有引导文件（前端用来区分「真首次」和「已完成」） */
+export function hasStateFile() {
+  try {
+    return fs.existsSync(statePath());
+  } catch {
+    return false;
+  }
+}

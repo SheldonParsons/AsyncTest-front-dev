@@ -132,6 +132,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
         definition: (payload) => ipcRenderer.invoke('lsp:definition', payload),
     },
 
+    testbay: {
+        call: (name, args = {}) => ipcRenderer.invoke('testbay:call', { name, args }),
+        status: () => ipcRenderer.invoke('testbay:status'),
+        stop: () => ipcRenderer.invoke('testbay:stop'),
+        screen: (args = {}) => ipcRenderer.invoke('testbay:screen', args),
+        pickFile: (options = {}) => ipcRenderer.invoke('testbay:pickFile', options),
+        mcpConfig: () => ipcRenderer.invoke('testbay:mcpConfig'),
+        // 长任务阶段推送（启动模拟器：booting → bootanim → package → unlock → ui → ready）
+        onStage: (callback) => {
+            const handler = (event, data) => callback(data);
+            ipcRenderer.on('testbay:stage', handler);
+            return () => ipcRenderer.removeListener('testbay:stage', handler);
+        },
+        // 细粒度事件推送（SDK 安装的下载百分比、解压输出等）
+        onEvent: (callback) => {
+            const handler = (event, data) => callback(data);
+            ipcRenderer.on('testbay:event', handler);
+            return () => ipcRenderer.removeListener('testbay:event', handler);
+        },
+    },
+
     python: {
         checkEnv: () => ipcRenderer.invoke('python:check-env'),
         run: (payload) => ipcRenderer.invoke('python:run', payload),

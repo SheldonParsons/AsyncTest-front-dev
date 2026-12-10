@@ -50,3 +50,6 @@ upload-server.sh
 
 # Mind Agent 实时指令文件（仅本地 dev）
 .mind-agent/ops.jsonl
+
+# 掌测舱单测（文件保留在本地，不进 Git）
+testbay/tests/

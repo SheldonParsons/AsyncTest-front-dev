@@ -55,6 +55,16 @@
           <p class="card-description">知识库 · MCP 与原文工作区</p>
         </div>
 
+        <!-- 进入掌测舱（Windows 显示，Mac 隐藏入口） -->
+        <div v-if="electronAPI?.platform !== 'darwin'" class="dashboard-card testbay-card" @click="handleEnterTestBay">
+          <div class="card-logo">
+            <img class="logo-default" :src="testbayLogo" alt="掌测舱" />
+            <img class="logo-hover" :src="testbayLogoLight" alt="掌测舱" />
+          </div>
+          <h3 class="card-title">Control Watch Zone</h3>
+          <p class="card-description">移动端模拟工具</p>
+        </div>
+
         <!-- 更多功能 -->
         <div class="dashboard-card dashboard-card-disabled" @click="handleMoreFeatures">
           <div class="card-icon">
@@ -86,6 +96,9 @@ import GlobalStatus from '@/global'
 import DialogAnimation from '@/components/common/general/dialog.vue'
 import LoginComponent from './login.vue'
 import { ApiCheckPermission } from '@/api/layout/cookies'
+// 掌测舱入口图标随模块一起放进 testbay/ui/assets（不再占用 public/logo）
+import testbayLogo from '@testbay/ui/assets/testbay_full.png'
+import testbayLogoLight from '@testbay/ui/assets/testbay_full_light.png'
 
 const router = useRouter()
 const loginDialogRef = ref<any>(null)
@@ -181,6 +194,28 @@ async function openVibeWorkbench() {
   }
 
   router.push({ name: 'vibeKbWorkspace' })
+}
+
+// 进入掌测舱（本地工具，不需要登录）
+const handleEnterTestBay = async () => {
+  if (electronAPI?.wm?.open) {
+    await electronAPI.wm.open({
+      key: 'testbay-workbench',
+      width: 1000,
+      height: 620,
+      minWidth: 900,
+      minHeight: 560,
+      title: '掌测舱',
+      route: '/testbay',
+      nativeHeaderless: true,
+      frameless: false,
+      hideMainOnOpen: false,
+      closeBehavior: 'platform',
+      query: { windowKey: 'testbay-workbench' },
+    })
+    return
+  }
+  router.push({ name: 'testbay' })
 }
 
 // 更多功能
@@ -440,6 +475,29 @@ const handleLoginSuccess = async () => {
     .logo-hover {
       filter: invert(1) hue-rotate(180deg) drop-shadow(0 1px 2px rgba(16, 185, 129, 0.1));
     }
+  }
+}
+
+.testbay-card {
+  .card-logo {
+    // 与其他卡片（42px 容器 + 75% 图片）保持同样的图标体量
+    height: 42px;
+
+    // 定稿图标为 320×320 透明底 PNG（原图抠底），缩放比例与 generator/vibe 一致
+    img {
+      max-width: 75%;
+      max-height: 75%;
+      object-fit: contain;
+      filter: drop-shadow(0 1px 2px rgba(16, 185, 129, 0.12));
+    }
+  }
+
+  // "Control Watch Zone" 较长：字号略收 + 加粗，保证 150px 卡片内单行显示
+  .card-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0;
+    white-space: nowrap;
   }
 }
 </style>

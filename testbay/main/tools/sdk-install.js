@@ -1,0 +1,667 @@
+/**
+ * SDK 安装执行器（状态机部分）。
+ *
+ * 对齐 Python `core/sdk_install.py::install_packages` 的**调度逻辑**：
+ * 队列落盘 → 许可门禁 → 逐包跑 → 进度单调递增 → 失败即停 → 取消可续。
+ *
+ * 真正的动作（下载 cmdline-tools 包 / SHA 校验 / 解压 / 调 sdkmanager / 装 ADBKeyboard）
+ * 由 `runner` 承担，默认实现留待 C2b 补齐（现在抛 `E_SDK_STAGE_PENDING`）。
+ * 这样拆的好处：状态机、事件流、取消语义、续跑记录全都能用假 runner 单测覆盖，
+ * 不需要联网、不需要 SDK、不需要设备。
+ *
+ * 事件类型（与 Python 一致，UI 直接消费）：
+ *   blocked / package_start / package_progress / package_done /
+ *   package_failed / package_cancelled / download / output / overall
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { adbWrite, runStream, runTool, resolveSerial, tailText } from '../core/adb.js';
+import { resolveSdkmanager } from '../core/config.js';
+import { downloadFile, verifyChecksum } from '../core/download.js';
+import { TestBayError } from '../core/errors.js';
+import {
+  ADBKEYBOARD_PACKAGE,
+  RUNNABLE_STATUSES,
+  basePackage,
+  buildQueue,
+  isDiskTracked,
+  loadQueue,
+  overall,
+  packageExistsOnDisk,
+  parseProgress,
+  saveQueue,
+} from '../core/sdk-queue.js';
+import { stateDir } from '../core/state.js';
+import { extractZip } from '../core/zip.js';
+import { fetchRepositoryXml, parseCmdlineToolsArchive } from './sdk-repository.js';
+import { JRE_PACKAGE, installJre, jreHome } from './jre.js';
+import { FALLBACK_BUILD_TOOLS, localBuildToolsVersion, listedBuildToolsVersion } from './sdk-plan.js';
+
+const OUTPUT_TAIL_LINES = 40;
+/** 单个包最多尝试次数（含首次）：网络抖动导致「退出 0 却没落地」时自动再来一次 */
+const MAX_INSTALL_ATTEMPTS = 2;
+/** 进度落盘节流：sdkmanager 一秒能吐几十行，全写盘会把磁盘打满 */
+const SAVE_THROTTLE_MS = 1000;
+
+/** ADBKeyboard 内置件（可选）与备用下载源，SHA 各按来源区分 */
+const ADBKEYBOARD_SHA256 = '6560c411bbaa24f6184390cf1682192f78f7ae2e3f0d95cdca27c4bd281458c4';
+const ADBKEYBOARD_FALLBACK_SHA256 = '41a8a0996d7397a2390d1ca16a75cb66c4a7bdaa89cf4e63600a4d3fb346fbbb';
+const ADBKEYBOARD_URLS = [
+  'https://gitee.com/Dillon82/ADBKeyBoard/raw/master/ADBKeyboard.apk',
+  'https://github.com/senzhk/ADBKeyBoard/releases/download/v2.5-dev/keyboardservice-debug.apk',
+];
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+/** `testbay/` 根目录：内置 APK 放在 `testbay/assets/` */
+const TESTBAY_ROOT = path.resolve(HERE, '..', '..');
+
+/** 这两个包不依赖 sdkmanager 的许可（cmdline-tools 自举 / 输入法走 adb install） */
+function needsLicenses(pkg) {
+  // JRE 是 sdkmanager 的前置条件，装它的时候 sdkmanager 根本还不存在
+  return pkg !== ADBKEYBOARD_PACKAGE && pkg !== 'cmdline-tools' && pkg !== JRE_PACKAGE;
+}
+
+/**
+ * 现场探测 sdkmanager。
+ *
+ * **不能用 `config.sdkmanager`**：那个值在 `loadConfig()` 时就定死了，
+ * 而 cmdline-tools 正是本次安装刚装进去的 —— 同一个 config 对象里它永远是 null，
+ * 于是「先装 cmdline-tools 再装 platform-tools」会在第二个包直接失败。
+ */
+function freshSdkmanager(config) {
+  return resolveSdkmanager(config.sdkRoot, config.raw?.sdkmanager);
+}
+
+/** 内置 APK 存在与否（打包时带上 `testbay/assets/adbkeyboard.apk` 即可离线安装） */
+function bundledAdbKeyboard() {
+  const candidate = path.join(TESTBAY_ROOT, 'assets', 'adbkeyboard.apk');
+  try {
+    return fs.statSync(candidate).isFile() ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+/** runner 内部转发事件（消费方异常不影响安装） */
+function emitEvent(ctx, event) {
+  if (typeof ctx?.onEvent !== 'function') return;
+  try {
+    ctx.onEvent(event);
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * 真实动作的依赖集合。
+ *
+ * 抽这一层不是为了抽象，是为了**可测**：下载、解压、仓库解析、sdkmanager 调用
+ * 一旦硬编码在函数体里，整条安装链路就只能靠联网真跑来验证。测试传
+ * `createInstallRunner(config, { downloadFile: fake, ... })` 就能离线跑完整流程。
+ */
+function deps(overrides = {}) {
+  return {
+    fetchRepositoryXml,
+    parseCmdlineToolsArchive,
+    downloadFile,
+    verifyChecksum,
+    extractZip,
+    runStream,
+    runTool,
+    sdkmanager: freshSdkmanager,
+    listedBuildTools: listedBuildToolsVersion,
+    localBuildTools: localBuildToolsVersion,
+    adbWrite,
+    resolveSerial,
+    ...overrides,
+  };
+}
+
+/** 在解压目录里找 `bin/sdkmanager.bat` */
+function findSdkmanager(root) {
+  const guess = path.join(root, 'cmdline-tools', 'bin', 'sdkmanager.bat');
+  if (fs.existsSync(guess)) return guess;
+  /** @type {string[]} */
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) stack.push(full);
+      else if (entry.name === 'sdkmanager.bat' && path.basename(dir) === 'bin') return full;
+    }
+  }
+  return null;
+}
+
+/**
+ * cmdline-tools 自举：下载官方仓库指定的 zip → SHA 校验 → 解压 → 挪到 cmdline-tools/latest。
+ * 目标已存在时**不覆盖**（里面可能有用户手动放的东西）。
+ */
+async function bootstrapCmdlineTools(config, ctx = {}, d = deps()) {
+  const destination = path.join(config.sdkRoot, 'cmdline-tools', 'latest');
+  if (fs.existsSync(destination)) {
+    throw new TestBayError('E_SDK_CMDLINE_EXISTS', `目标已存在，不覆盖: ${destination}`, '如需重装，先手动删掉该目录');
+  }
+
+  const xml = await d.fetchRepositoryXml();
+  const archive = d.parseCmdlineToolsArchive(xml);
+
+  const tmpRoot = path.join(config.sdkRoot, '.tmp');
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  const zipPath = path.join(tmpRoot, 'sdk-cmdline-tools.zip');
+
+  try {
+    await d.downloadFile(archive.url, zipPath, {
+      signal: ctx.signal,
+      onProgress: (info) => emitEvent(ctx, {
+        type: 'download',
+        package: 'cmdline-tools',
+        percent: info.percent,
+        bytes: info.bytes,
+        total: info.total,
+      }),
+    });
+    await d.verifyChecksum(zipPath, archive.kind, archive.checksum, 'cmdline-tools');
+
+    const extractRoot = fs.mkdtempSync(path.join(tmpRoot, 'cmdline-tools-'));
+    try {
+      d.extractZip(fs.readFileSync(zipPath), extractRoot);
+      const found = findSdkmanager(extractRoot);
+      if (!found) {
+        throw new TestBayError('E_SDK_ARCHIVE_INVALID', 'cmdline-tools 压缩包里没有 bin/sdkmanager.bat');
+      }
+      // .../cmdline-tools/bin/sdkmanager.bat → .../cmdline-tools
+      const source = path.dirname(path.dirname(found));
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      try {
+        fs.renameSync(source, destination);
+      } catch {
+        // 跨盘或占用时退回递归复制
+        fs.cpSync(source, destination, { recursive: true });
+      }
+    } finally {
+      fs.rmSync(extractRoot, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(zipPath, { force: true });
+    fs.rmSync(`${zipPath}.part`, { force: true });
+  }
+
+  // 搬运完再确认一次：目录在但缺 bin 也算没装成（杀软删过 dll、解压不全都见过）
+  if (!fs.existsSync(path.join(destination, 'bin', 'sdkmanager.bat'))) {
+    throw new TestBayError(
+      'E_SDK_CMDLINE_INCOMPLETE',
+      `cmdline-tools 落地不完整: ${destination}`,
+      '删掉该目录后重试；如反复失败，检查杀软是否拦截了解压',
+    );
+  }
+}
+
+/** 拿到可用的 ADBKeyboard APK 路径：内置件优先，缺失时按序尝试备用源 */
+async function resolveAdbKeyboardApk(config, ctx = {}, d = deps()) {
+  const tmpRoot = path.join(config.sdkRoot, '.tmp');
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  const apk = path.join(tmpRoot, 'adbkeyboard.apk');
+
+  const bundled = bundledAdbKeyboard();
+  if (bundled) {
+    fs.copyFileSync(bundled, apk);
+    await d.verifyChecksum(apk, 'sha256', ADBKEYBOARD_SHA256, 'ADBKeyboard');
+    return apk;
+  }
+
+  let lastError = null;
+  for (const url of ADBKEYBOARD_URLS) {
+    try {
+      await d.downloadFile(url, apk, {
+        signal: ctx.signal,
+        onProgress: (info) => emitEvent(ctx, {
+          type: 'download',
+          package: ADBKEYBOARD_PACKAGE,
+          percent: info.percent,
+          bytes: info.bytes,
+          total: info.total,
+        }),
+      });
+      const expected = url.startsWith('https://github.com/') ? ADBKEYBOARD_FALLBACK_SHA256 : ADBKEYBOARD_SHA256;
+      await d.verifyChecksum(apk, 'sha256', expected, 'ADBKeyboard');
+      return apk;
+    } catch (error) {
+      lastError = error;
+      fs.rmSync(apk, { force: true });
+      fs.rmSync(`${apk}.part`, { force: true });
+    }
+  }
+  throw new TestBayError(
+    'E_ADBKEYBOARD_DOWNLOAD',
+    '输入法安装包获取失败（内置件缺失，备用源均不可用）',
+    String(lastError?.message ?? lastError),
+  );
+}
+
+/**
+ * 安装 ADBKeyboard 到当前设备并注册 IME。
+ * `cwz_ime_install` 直接调这个，不走队列。
+ *
+ * @param {any} config
+ * @param {{serial?: string | null, onEvent?: Function, signal?: AbortSignal}} [options]
+ */
+export async function installAdbKeyboard(config, options = {}, d = deps()) {
+  const serial = await d.resolveSerial(config, options.serial ?? null);
+  const apk = await resolveAdbKeyboardApk(config, options, d);
+
+  const installed = await d.adbWrite(config, serial, ['install', '-r', apk], { timeout: 300 });
+  const output = `${installed.stdout ?? ''}\n${installed.stderr ?? ''}`;
+  if (installed.code !== 0 || !output.includes('Success')) {
+    const tail = output.split('\n').map((line) => line.trim()).filter(Boolean);
+    return {
+      ok: false,
+      serial,
+      error: tail.length ? tail[tail.length - 1] : `adb install 退出码 ${installed.code}`,
+      tail,
+      cancelled: false,
+    };
+  }
+
+  const enabled = await d.adbWrite(config, serial, ['shell', 'ime', 'enable', config.adbKeyboardIme], { timeout: 30 });
+  if (enabled.code !== 0) {
+    const tail = `${enabled.stdout ?? ''}\n${enabled.stderr ?? ''}`.split('\n').map((line) => line.trim()).filter(Boolean);
+    return {
+      ok: false,
+      serial,
+      error: tail.length ? tail[tail.length - 1] : 'IME 注册失败',
+      tail,
+      cancelled: false,
+    };
+  }
+  return { ok: true, serial, error: '', tail: [], cancelled: false };
+}
+
+/**
+ * 用 sdkmanager 装一个包，实时把输出与百分比推给 UI。
+ */
+/** sdkmanager 全量输出落到日志：失败时只带尾巴，事后还能翻全文 */
+function sdkLogPath() {
+  try {
+    const dir = path.join(stateDir(), 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    return path.join(dir, 'sdk-install.log');
+  } catch {
+    return null;
+  }
+}
+
+function appendLog(file, text) {
+  if (!file) return;
+  try {
+    fs.appendFileSync(file, text, 'utf8');
+  } catch {
+    /* 日志写不进去不该影响安装 */
+  }
+}
+
+/**
+ * 从 sdkmanager 输出里挑出「有用的话」贴进错误消息。
+ *
+ * 进度条行（`[====   ] 45% ...`）对诊断没价值，全滤掉；只留最后几行真实提示，
+ * 否则界面永远只显示一句「没装进 SDK 目录」，用户和我都无从下手。
+ */
+function tailDetail(tail, lines = 3, max = 300) {
+  const picked = (Array.isArray(tail) ? tail : [])
+    .filter((line) => line && !/^\s*\[=*\s*\]/.test(line))
+    // Windows 中文 locale 下 bat 的提示经 UTF-8 管道会变成一串问号/替换符，
+    // 贴出来纯粹干扰阅读；保留后面能看懂的英文行
+    .filter((line) => !/^[?\uFFFD\s]+$/.test(line))
+    .slice(-lines);
+  if (!picked.length) return '';
+  const text = picked.join(' / ');
+  return `；sdkmanager 输出：${text.length > max ? `…${text.slice(-max)}` : text}`;
+}
+
+async function installWithSdkmanager(config, pkg, ctx = {}, d = deps()) {
+  // 目录里已经有就不用再折腾：重试时少下一次 1GB（也顺手挡掉并发重复下载）
+  if (isDiskTracked(pkg) && packageExistsOnDisk(config.sdkRoot, pkg)) {
+    emitEvent(ctx, { type: 'output', package: pkg, line: `${pkg} 已存在于 SDK 目录，跳过下载` });
+    return { ok: true, error: '', tail: [`${pkg} 已存在`], cancelled: false };
+  }
+
+  const sdkmanager = d.sdkmanager(config);
+  if (!sdkmanager) {
+    return { ok: false, error: '找不到 sdkmanager', tail: [], cancelled: false };
+  }
+
+  const logFile = sdkLogPath();
+  appendLog(logFile, `\n=== ${new Date().toISOString()} install ${pkg} → ${config.sdkRoot}\n`);
+
+  const result = await d.runStream(sdkmanager, [`--sdk_root=${config.sdkRoot}`, '--install', pkg], {
+    env: config.sdkmanagerEnv(),
+    signal: ctx.signal,
+    onLine: (line) => {
+      appendLog(logFile, `${line}\n`);
+      emitEvent(ctx, { type: 'output', package: pkg, line });
+      const progress = parseProgress(line);
+      if (progress) emitEvent(ctx, { type: 'package_progress', package: pkg, percent: progress.percent });
+    },
+  });
+
+  if (result.cancelled) return { ok: false, error: '已取消', tail: result.tail, cancelled: true };
+  if (result.code !== 0) {
+    const last = result.tail.length ? result.tail[result.tail.length - 1] : `sdkmanager 退出码 ${result.code}`;
+    return { ok: false, error: last, tail: result.tail, cancelled: false };
+  }
+  // 「退出码 0」不等于「装上了」：sdkmanager 偶发成功退出却什么都没落地（被杀软拦、
+  // 仓库索引过期、--sdk_root 没生效）。这里必须看磁盘，否则队列会记成 done 永远跳过。
+  if (!packageExistsOnDisk(config.sdkRoot, pkg)) {
+    return {
+      ok: false,
+      error: `${pkg} 没装进 SDK 目录（sdkmanager 退出码 0）${tailDetail(result.tail)}`,
+      tail: result.tail,
+      cancelled: false,
+    };
+  }
+  return { ok: true, error: '', tail: result.tail, cancelled: false };
+}
+
+/**
+ * 安装执行器：把「真实动作」注入状态机。
+ *
+ * 状态机（`installPackages`）负责调度、重试、取消、落盘，这里只负责三件事：
+ * 接受许可、定 build-tools 版本、装单个包。
+ *
+ * @param {import('../core/config.js').Config} config
+ */
+export function createInstallRunner(config, overrides = {}) {
+  const d = deps(overrides);
+  return {
+    /** 自动接受 Android SDK 许可（`sdkmanager --licenses` 喂 y） */
+    async acceptLicenses() {
+      const sdkmanager = d.sdkmanager(config);
+      if (!sdkmanager) {
+        throw new TestBayError(
+          'E_SDKMANAGER_MISSING',
+          '找不到 sdkmanager，无法接受 SDK 许可',
+          '先安装 cmdline-tools，或检查 SDK 目录是否正确',
+        );
+      }
+      // 带 --sdk_root：许可要落到目标 SDK 目录，否则装到一半 sdkmanager 又读不到许可
+      const result = await d.runTool(sdkmanager, [`--sdk_root=${config.sdkRoot}`, '--licenses'], {
+        env: config.sdkmanagerEnv(),
+        inputText: 'y\n'.repeat(50),
+        timeout: 180,
+      });
+      if (result.code !== 0) {
+        throw new TestBayError('E_SDK_LICENSE_FAILED', '自动接受 SDK 许可失败', tailText(result) || null);
+      }
+    },
+
+    /** build-tools 目标版本：仓库 → 本地已装 → 内置兜底，**永不返回 null** */
+    async resolveBuildTools() {
+      // 现场探测 sdkmanager：全新 SDK 上它是本次 cmdline-tools 自举后才有的，
+      // config.sdkmanager 在 loadConfig 时就已经定死为 null
+      const listed = await d.listedBuildTools(config, d.sdkmanager(config));
+      if (listed) return listed;
+      const local = d.localBuildTools(config.sdkRoot);
+      if (local) return local;
+      // 兜底：列不出仓库版本不代表没得装，直接用稳定版；真装不上会由安装失败报错
+      return FALLBACK_BUILD_TOOLS;
+    },
+
+    /** 是否有在线设备（装输入法这类设备侧包的前提） */
+    async hasOnlineDevice() {
+      try {
+        await d.resolveSerial(config, null);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    /**
+     * 安装单个包。
+     * @returns {Promise<{ok: boolean, error?: string, tail?: string[], cancelled?: boolean}>}
+     */
+    async installOne(pkg, ctx = {}) {
+      if (pkg === JRE_PACKAGE) return installJre({ ...ctx, home: jreHome() }, d);
+      if (pkg === ADBKEYBOARD_PACKAGE) return installAdbKeyboard(config, ctx, d);
+      if (pkg === 'cmdline-tools') {
+        await bootstrapCmdlineTools(config, ctx, d);
+        return { ok: true, error: '', tail: [], cancelled: false };
+      }
+      return installWithSdkmanager(config, pkg, ctx, d);
+    },
+  };
+}
+
+/** 事件回调必须吞异常：UI 崩了不该把安装线程一起带走 */
+function safeEmit(onEvent) {
+  return (event) => {
+    if (typeof onEvent !== 'function') return;
+    try {
+      onEvent(event);
+    } catch {
+      /* 事件消费方自己的问题，不打断安装 */
+    }
+  };
+}
+
+/**
+ * 取消收尾：当前项标 cancelled、队列置 cancelled、落盘后广播。
+ * 对齐 Python `_cancel_item`。
+ */
+function cancelItem(queue, item, emit) {
+  item.status = 'cancelled';
+  item.error = null;
+  queue.status = 'cancelled';
+  queue.current = null;
+  saveQueue(queue);
+  emit({ type: 'package_cancelled', package: item.package, error: '已取消' });
+  emit(overall(queue));
+  return queue;
+}
+
+/** 阻塞收尾：把导致无法继续安装的原因写进队列并广播 */
+function blockQueue(queue, blocked, emit) {
+  queue.blocked = blocked;
+  queue.status = 'blocked';
+  queue.current = null;
+  saveQueue(queue);
+  emit({ type: 'blocked', blocked });
+  emit(overall(queue));
+  return queue;
+}
+
+/**
+ * 按计划跑一遍安装队列。
+ *
+ * @param {{packages?: Array<any>, blocked?: any}} plan `cwz_sdk_plan` 的输出
+ * @param {{
+ *   config: import('../core/config.js').Config,
+ *   runner?: any,
+ *   state?: any,
+ *   licenseConfirmed?: boolean|null,
+ *   onEvent?: (event: any) => void,
+ *   signal?: AbortSignal,
+ * }} options
+ */
+export async function installPackages(plan, options) {
+  const { config, signal } = options;
+  const emit = safeEmit(options.onEvent);
+  const runner = options.runner ?? createInstallRunner(config);
+
+  const previous = options.state ?? loadQueue();
+  const queue = buildQueue(plan, previous, options.licenseConfirmed, config.sdkRoot);
+  saveQueue(queue);
+
+  if (queue.blocked) {
+    emit({ type: 'blocked', blocked: queue.blocked });
+    emit(overall(queue));
+    return queue;
+  }
+  if (!queue.license_confirmed) {
+    return blockQueue(queue, {
+      code: 'E_SDK_LICENSE_NOT_CONFIRMED',
+      message: '尚未确认自动接受 Android SDK 许可',
+      hint: '在掌测舱环境卡片里确认许可后重试',
+    }, emit);
+  }
+
+  queue.status = 'running';
+  saveQueue(queue);
+
+  /** @type {any} */
+  let current = null;
+  let lastSave = 0;
+  let licensesReady = false;
+
+  /** 包装一层：进度只许涨不许跌（sdkmanager 下完包会从 0% 重报解压进度） */
+  const forward = (event) => {
+    let next = event;
+    if (current && (event?.type === 'package_progress' || event?.type === 'download')) {
+      const percent = Math.max(Number(event.percent) || 0, Number(current.progress) || 0);
+      current.progress = percent;
+      next = { ...event, percent };
+      const now = Date.now();
+      if (now - lastSave >= SAVE_THROTTLE_MS) {
+        lastSave = now;
+        saveQueue(queue);
+      }
+    }
+    emit(next);
+  };
+
+  for (const item of queue.items) {
+    if (!RUNNABLE_STATUSES.has(item.status)) continue;
+    if (signal?.aborted) return cancelItem(queue, item, emit);
+
+    // 设备侧包（输入法）没有在线设备就装不了：跳过并保持 pending，
+    // 判失败会把前面装好的结果一起拖成 failed，用户还得整批重来
+    if (item.package === ADBKEYBOARD_PACKAGE && typeof runner.hasOnlineDevice === 'function') {
+      const online = await runner.hasOnlineDevice().catch(() => false);
+      if (!online) {
+        emit({ type: 'package_skipped', package: item.package, reason: '没有在线设备，先跳过' });
+        continue;
+      }
+    }
+
+    if (needsLicenses(item.package) && !licensesReady) {
+      try {
+        await runner.acceptLicenses();
+      } catch (error) {
+        const blocked = error instanceof TestBayError
+          ? error.toJSON()
+          : { code: 'E_SDK_LICENSE_FAILED', message: String(error?.message ?? error) };
+        return blockQueue(queue, blocked, emit);
+      }
+      licensesReady = true;
+    }
+
+    if (basePackage(item.package) === 'build-tools') {
+      let version = null;
+      try {
+        version = await runner.resolveBuildTools();
+      } catch {
+        version = null;
+      }
+      if (!version) {
+        // 走到这里说明三级退路都空了：把现场信息带上，别让用户只看到一句无解的话
+        const sdkmanagerPath = freshSdkmanager(config);
+        return blockQueue(queue, {
+          code: 'E_SDK_BUILD_TOOLS_UNKNOWN',
+          message: '无法确定可安装的 Build-Tools 版本',
+          hint: `sdkmanager: ${sdkmanagerPath ?? '未找到'}；本机已装 build-tools: ${localBuildToolsVersion(config.sdkRoot) ?? '无'}；可在 Android Studio SDK Manager 装任意稳定版后重试`,
+        }, emit);
+      }
+      item.package = `build-tools;${version}`;
+    }
+
+    item.status = 'running';
+    item.attempts = Number(item.attempts || 0) + 1;
+    item.error = null;
+    item.progress = 0;
+    queue.current = item.package;
+    current = item;
+    lastSave = 0;
+    saveQueue(queue);
+    emit({ type: 'package_start', package: item.package });
+    emit(overall(queue));
+
+    let ok = false;
+    let error = null;
+    /** @type {string[]} */
+    let tail = [];
+    let cancelled = false;
+
+    // sdkmanager 在 Windows 上偶发「下载完退出 0 却没解压落地」—— 多半是网络抖动
+    // 或安全软件拦了一把。给自己一次自动重试：sdkmanager 会把半截包留在
+    // `<sdk>/.temp` 里，重试是续传而不是从零再下一遍，代价很小；
+    // 人工点重试则要多等一次下载 + 重新走完整队列。
+    for (let round = 0; round < MAX_INSTALL_ATTEMPTS; round += 1) {
+      if (round > 0) {
+        emit({ type: 'output', package: item.package, line: `第 ${round + 1} 次尝试（上次：${error || '未知原因'}）` });
+        item.attempts = Number(item.attempts || 0) + 1;
+        item.error = null;
+        item.progress = 0;
+        saveQueue(queue);
+      }
+      try {
+        const result = await runner.installOne(item.package, { onEvent: forward, signal, config });
+        if (result && typeof result === 'object') {
+          ok = Boolean(result.ok);
+          error = result.error ?? null;
+          tail = Array.isArray(result.tail) ? result.tail.slice(-OUTPUT_TAIL_LINES) : [];
+          cancelled = Boolean(result.cancelled);
+        } else {
+          ok = Boolean(result);
+        }
+      } catch (err) {
+        if (err instanceof TestBayError) {
+          ok = false;
+          error = err.message;
+          tail = err.hint ? [err.hint] : [];
+          cancelled = err.code === 'E_SDK_CANCELLED';
+        } else {
+          ok = false;
+          error = String(err?.message ?? err);
+        }
+      }
+      cancelled = cancelled || Boolean(signal?.aborted);
+      if (ok || cancelled) break;
+    }
+    current = null;
+
+    if (ok) {
+      item.status = 'done';
+      item.progress = 100;
+      queue.current = null;
+      saveQueue(queue);
+      emit({ type: 'package_done', package: item.package });
+      emit(overall(queue));
+      continue;
+    }
+    if (cancelled) return cancelItem(queue, item, emit);
+
+    item.status = 'failed';
+    item.error = error || '安装失败';
+    queue.current = null;
+    queue.status = 'failed';
+    saveQueue(queue);
+    emit({ type: 'package_failed', package: item.package, error: item.error, tail });
+    emit(overall(queue));
+    return queue;
+  }
+
+  queue.status = 'done';
+  queue.current = null;
+  saveQueue(queue);
+  return queue;
+}
