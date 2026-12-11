@@ -3,7 +3,7 @@
   "description": "AsyncTest Platform",
   "author": "Sheldon <leesheldonparsons@gmail.com>",
   "private": true,
-  "version": "3.7.4",
+  "version": "3.7.5",
   "type": "module",
   "packageManager": "yarn@1.22.22",
   "engines": {
@@ -33,7 +33,7 @@
       }
     ],
     "releaseInfo": {
-      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 新增：Vibe 知识库支持文档只读保护锁，防止 AI 工具误修改或误删核心规范文档。\\n#### 新增：Vibe 知识库支持 Markdown 文档内嵌图片展示与按需查看。\\n#### 优化：提升知识库文档写入防重与检索体验稳定性。\",\"publishDate\":\"2026-12-09\"}"
+      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 优化：优化界面交互细节与基础使用体验。\\n#### 修复：修复已知问题，提升整体运行稳定性。\",\"publishDate\":\"2026-12-11\"}"
     },
     "publish": [
       {
