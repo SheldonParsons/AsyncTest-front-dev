@@ -61,10 +61,11 @@ export function registerTestbayIpc() {
   ipcMain.handle('testbay:call', async (event, payload = {}) => {
     const { name, args } = payload || {};
     const sender = event.sender;
-    // 长任务（启动模拟器）的阶段回调：直推渲染进程，UI 的进度条才有真实阶段
+    // 长任务（启动模拟器）的阶段回调：直推渲染进程，UI 的进度条才有真实阶段。
+    // `meta.avd` 让多开时能把「哪台在 booting」分开显示，不传的话两台会互相覆盖。
     return callTool(name, args || {}, {
-      onStage: (stage) => {
-        if (!sender.isDestroyed()) sender.send('testbay:stage', { name, stage });
+      onStage: (stage, meta) => {
+        if (!sender.isDestroyed()) sender.send('testbay:stage', { name, stage, ...(meta ?? {}) });
       },
       // SDK 安装这类任务要的是细粒度事件（下载百分比、解压输出），单独走一条通道
       onEvent: (detail) => {

@@ -17,7 +17,7 @@ testbay/
 ├── DEPENDENCIES.md      外部环境依赖清单（合并交付核心，必读）
 ├── main/                主进程侧（被 Electron 直接 import，不经 Vite）
 │   ├── index.js         模块入口：initTestbayMain() / cleanupTestbay()
-│   ├── registry.js      工具注册表（27 个工具，按批次填满）
+│   ├── registry.js      工具注册表（29 个工具，按批次填满）
 │   ├── ipc.js           IPC handler：call/status/stop/screen/pickFile/mcpConfig
 │   ├── mcp-config.js    外部 Agent 的 MCP 配置生成
 │   ├── mcp-server.js    MCP stdio 服务（Electron 自带 Node 启动）
@@ -57,7 +57,9 @@ testbay/
 | E | 六步引导、安装入口、`avd_create`、`onboarding_*` | 已完成（打包验收待做） |
 | F | `location_mock` 定位模拟：工具 + 界面卡片 + 城市预设 | 已完成（成功路径待手验） |
 
-**27 个工具全部接入**，`PENDING_TOOLS` 为空。`cwz_avd_create` 是第 26 个：Python 版只在 GUI 内部能建 AVD（MCP 未暴露），引导第 5 步要「创建并启动」，故正式提为工具。`cwz_location_mock` 是第 27 个，Python 版完全没有，见下节。
+**29 个工具全部接入**，`PENDING_TOOLS` 为空。`cwz_avd_create` 是第 26 个：Python 版只在 GUI 内部能建 AVD（MCP 未暴露），引导第 5 步要「创建并启动」，故正式提为工具。`cwz_location_mock` 是第 27 个，Python 版完全没有，见下节。
+
+V3.2 又加了两个（见 `docs/掌测舱V3.2-多版本镜像与多开-实施计划.md`）：`cwz_system_images`（镜像清单，第 28 个）、`cwz_avd_delete`（删实例，第 29 个）。同批还改了三条既有语义：`cwz_avd_create` 的 `name` 改为可选（缺省 `mvp_test`）、`cwz_sdk_install` 新增 `packages` 追加参数、`cwz_device_stop` **必须点名 serial 或 avd**（多开时不回退默认设备，避免关错）。语义变更清单见 `DEPENDENCIES.md` 第 4 节。
 
 ## 首次引导与「一键补齐」
 

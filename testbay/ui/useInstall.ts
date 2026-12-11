@@ -12,6 +12,7 @@
 
 import { computed, ref } from 'vue';
 
+import { androidVersion, tagLabel } from './image-label';
 import type { CallResult } from './types';
 
 export type PlanPackage = { package: string; env_key: string; label: string; reason: string };
@@ -246,8 +247,18 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     return hit?.package ?? pkg;
   }
 
-  /** 真正开始安装（长任务） */
-  async function start(report?: Record<string, unknown> | null, licenseConfirmed = true) {
+  /**
+   * 真正开始安装（长任务）
+   *
+   * @param report 体检报告，透传给后端省一次探测
+   * @param licenseConfirmed 是否已确认自动接受许可
+   * @param extra 额外要装的包名（用户点名的系统镜像）；后端会把它**追加**在体检计划之后
+   */
+  async function start(
+    report?: Record<string, unknown> | null,
+    licenseConfirmed = true,
+    extra: string[] = [],
+  ) {
     if (running.value) return null;
     phase.value = 'running';
     error.value = '';
@@ -256,6 +267,7 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     try {
       const args: Record<string, unknown> = { license_confirmed: licenseConfirmed };
       if (report) args.report = report;
+      if (extra.length) args.packages = extra;
       const reply = await call('cwz_sdk_install', args);
       if (!reply?.ok) {
         const code = reply?.error?.code ?? '';
@@ -304,6 +316,50 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     }
   }
 
+  /** 镜像包名 → 中文标签（与主进程 `packageLabel` 保持一致） */
+  function imageLabel(pkg: string): string {
+    if (!String(pkg).startsWith('system-images;')) return pkg;
+    const [, apiRaw = '', tag = ''] = String(pkg).split(';');
+    const api = apiRaw.replace(/^android-/, '');
+    const version = androidVersion(api);
+    const head = version ? `Android ${version} 系统镜像（API ${api} · ${tagLabel(tag)}）`
+      : `系统镜像（API ${api} · ${tagLabel(tag)}）`;
+    return head;
+  }
+
+  /**
+   * 只装用户点名的镜像（环境已就绪时的主要路径）。
+   *
+   * 为什么先 prepare 再合并：后端 `cwz_sdk_install` 的 `packages` 是**追加**语义，
+   * 环境缺件时它会顺带把组件一起装上。前端不把基础计划算进来，进度条就会显示
+   * 「1 项」而实际跑「4 项」。所以先拿一次计划，把额外包按同样规则并进去。
+   */
+  async function startExtra(extra: string[], report?: Record<string, unknown> | null) {
+    const packages = (Array.isArray(extra) ? extra : [])
+      .map((pkg) => String(pkg ?? '').trim())
+      .filter(Boolean);
+    if (!packages.length || running.value) return null;
+
+    const base = await prepare(report);
+    const basePackages = base?.packages ?? [];
+    const seen = new Set(basePackages.map((item) => item.package));
+    const merged: PlanPackage[] = [...basePackages];
+    for (const pkg of packages) {
+      if (seen.has(pkg)) continue;
+      seen.add(pkg);
+      merged.push({ package: pkg, env_key: 'extra', label: imageLabel(pkg), reason: '按用户指定安装' });
+    }
+
+    plan.value = { ok: Boolean(plan.value?.ok), blocked: null, packages: merged };
+    totalCount.value = merged.length;
+    doneCount.value = 0;
+    percent.value = 0;
+    statuses.value = {};
+    for (const item of merged) statuses.value[item.package] = 'waiting';
+
+    return start(report, true, packages);
+  }
+
   return {
     phase,
     plan,
@@ -326,6 +382,7 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     prepare,
     refreshManual,
     start,
+    startExtra,
     cancel,
     applyEvent,
   };

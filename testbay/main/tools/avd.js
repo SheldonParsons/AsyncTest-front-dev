@@ -11,9 +11,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { runTool, tailText } from '../core/adb.js';
+import { pidAlive, runTool, tailText } from '../core/adb.js';
 import { TestBayError } from '../core/errors.js';
+import { stateDir } from '../core/state.js';
 import { avdsFromDisk, installedSystemImages, listAvds } from './env.js';
+import { deviceSerialForAvd, readOwned } from './device.js';
 
 const NAME_RE = /^[A-Za-z0-9._-]+$/;
 
@@ -153,4 +155,119 @@ export async function createAvd(config, options = {}) {
   }
 
   return { avd: name, system_image: image, device, created: true, reused: false };
+}
+
+/**
+ * 归属记录的兜底扫描：adb 不可用时，靠状态目录判断某台 AVD 是不是本程序启动的。
+ *
+ * 删除是破坏性操作，`adb devices` 拿不到结果时**不能当作「没在运行」**——
+ * 那正好是误删运行中实例的时机。
+ *
+ * @param {string} avd
+ * @returns {string | null} 命中的 serial
+ */
+function ownedSerialForAvd(avd) {
+  const dir = path.join(stateDir(), 'devices');
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return null;
+  }
+  for (const entry of entries) {
+    if (!entry.toLowerCase().endsWith('.json')) continue;
+    const serial = entry.slice(0, -'.json'.length);
+    const owned = readOwned(serial);
+    if (owned?.avd !== avd) continue;
+    // 记录里带 pid 且进程还活着 → 确定在跑；没 pid 的记录按「不确定」处理，也拦住
+    if (!owned.pid || pidAlive(owned.pid)) return serial;
+  }
+  return null;
+}
+
+/**
+ * 删除一台 AVD（`cwz_avd_delete`）。
+ *
+ * 三道闸：
+ *   1. 名称必须存在（否则 avdmanager 会静默返回 0，界面以为删了）
+ *   2. 该 AVD 不能有在线设备（运行中删除会留下半截数据目录）
+ *   3. 只能删 AVD 定义，不碰 system-images —— 镜像多版本共存，删实例不该动镜像
+ *
+ * @param {import('../core/config.js').Config} config
+ * @param {string} name
+ */
+export async function deleteAvd(config, name) {
+  const target = String(name ?? '').trim();
+  if (!target) {
+    throw new TestBayError('E_AVD_NAME_INVALID', '请指定要删除的 AVD 名称', '例如 mvp_test');
+  }
+  if (!NAME_RE.test(target)) {
+    throw new TestBayError('E_AVD_NAME_INVALID', `AVD 名称不合法：${target}`, '只能包含英文字母、数字、点、下划线和短横线');
+  }
+
+  /** @type {string[]} */
+  let existing = [];
+  try {
+    existing = await listAvds(config);
+  } catch {
+    // emulator 没装时 `-list-avds` 跑不起来，磁盘扫描同样能确认存在性
+    existing = avdsFromDisk(config);
+  }
+  if (!existing.includes(target)) {
+    throw new TestBayError('E_AVD_NOT_FOUND', `没有这个 AVD：${target}`, '刷新设备列表看看现有实例');
+  }
+
+  let runningSerial = null;
+  try {
+    runningSerial = await deviceSerialForAvd(config, target);
+  } catch {
+    // adb 不可用：退回归属记录判断，宁可拦住也不要赌
+    runningSerial = ownedSerialForAvd(target);
+  }
+  if (runningSerial) {
+    throw new TestBayError(
+      'E_AVD_BUSY',
+      `该实例正在运行，请先关机再删除：${target}`,
+      `当前设备 ${runningSerial}`,
+      { avd: target, serial: runningSerial },
+    );
+  }
+
+  const tool = resolveAvdmanager(config);
+  if (!tool) {
+    throw new TestBayError('E_AVDMANAGER_MISSING', '找不到 avdmanager', '安装 Android SDK Command-line Tools 后重新体检');
+  }
+
+  const result = await runTool(tool, ['delete', 'avd', '-n', target], {
+    env: config.emulatorEnv(),
+    timeout: 120,
+    // 部分 avdmanager 版本会追问「确定删除吗」，回 yes 跳过
+    inputText: 'yes\n',
+  });
+  if (result.code !== 0) {
+    const tail = nextTail(`${result.stdout ?? ''}\n${result.stderr ?? ''}`) || tailText(result);
+    throw new TestBayError(
+      'E_AVD_DELETE_FAILED',
+      `删除模拟器失败：${tail || '未知错误'}`,
+      '确认没有模拟器正在使用该实例，或手动在 Android Studio Device Manager 里删',
+    );
+  }
+
+  // 删完再确认一次：avdmanager 偶发返回 0 但目录还在（Windows 文件占用）
+  /** @type {string[]} */
+  let after = [];
+  try {
+    after = await listAvds(config);
+  } catch {
+    after = avdsFromDisk(config);
+  }
+  if (after.includes(target)) {
+    throw new TestBayError(
+      'E_AVD_DELETE_FAILED',
+      `删除后实例仍在：${target}`,
+      '可能有进程占用实例文件，关掉模拟器/杀毒软件后重试',
+    );
+  }
+
+  return { avd: target, deleted: true };
 }

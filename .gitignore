@@ -53,3 +53,9 @@ upload-server.sh
 
 # 掌测舱单测（文件保留在本地，不进 Git）
 testbay/tests/
+
+# WorkBuddy 本地项目数据（记忆、日志，不进 Git）
+.workbuddy/
+
+# 本地启动命令备忘（仅本机，不进 Git）
+/本地启动命令.md

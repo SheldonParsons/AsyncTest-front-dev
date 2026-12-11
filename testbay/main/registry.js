@@ -4,7 +4,7 @@
  * JS 化后不再有「Python 子进程 + stdio JSON-RPC」两层，UI 与外部 MCP 客户端
  * 都直接调用这里的 handler。返回结构统一为 `{ok, data, error}`，与旧链路一致。
  *
- * 计划总工具数 27，按批次逐步填满：
+ * 计划总工具数 29，按批次逐步填满：
  *   批 A：env_check / device_list / sdk_dir
  *   批 B：device_start / device_stop / show_emulator
  *   批 C1：apk_inspect / apk_install / app_launch / file_push / file_pull
@@ -14,6 +14,9 @@
  *   批 D-2：ui_dump / tap / swipe / input_text / keyevent / logcat
  *   批 E：onboarding_state / onboarding_mark / onboarding_reset / avd_create
  *   批 F：location_mock（定位模拟，Python 版没有；模拟器默认无定位，强依赖定位的 app 会被本地校验拦死）
+ *   批 G（V3.2）：system_images（镜像清单，第 28 个）+ sdk_install 支持 packages
+ *   批 H（V3.2）：avd_delete（删实例，第 29 个）+ avd_create 名称改为可选
+ *   批 I（V3.2）：device_stop 必须点名 serial / avd，多开时不回退默认设备
  *
  *   avd_create 是第 26 个：Python 版只在 GUI 内部有建 AVD 的能力（MCP 未暴露），
  *   引导第 5 步要「创建并启动」，环境面板「模拟器实例」缺失项也要有出口，故正式提为工具。
@@ -24,7 +27,7 @@ import { TestBayError, toErrorPayload } from './core/errors.js';
 import { cancelQueue, loadQueue, resetQueue, setLicenseConfirmed } from './core/sdk-queue.js';
 import { apkInstall, apkInspect } from './tools/apk.js';
 import { appLaunch } from './tools/app.js';
-import { createAvd } from './tools/avd.js';
+import { createAvd, deleteAvd } from './tools/avd.js';
 import { deviceList, deviceStart, deviceStop, showEmulator } from './tools/device.js';
 import { envCheck } from './tools/env.js';
 import { filePull, filePush } from './tools/file.js';
@@ -32,8 +35,9 @@ import { CITY_PRESETS, locationMock } from './tools/location.js';
 import { markDone, onboardingState, planFor, reset } from './tools/onboarding.js';
 import { captureScreen } from './tools/screen.js';
 import { sdkDir } from './tools/sdk.js';
+import { systemImages } from './tools/sdk-images.js';
 import { installAdbKeyboard, installPackages } from './tools/sdk-install.js';
-import { sdkPlan } from './tools/sdk-plan.js';
+import { appendPackages, sdkPlan } from './tools/sdk-plan.js';
 import { inputText, keyevent, logcat, swipe, tap, uiDump } from './tools/ui.js';
 
 /**
@@ -99,13 +103,20 @@ register({
 
 register({
   name: 'cwz_device_stop',
-  description: '幂等停止设备；只停本程序启动的模拟器，不会误杀外部设备',
+  description: '幂等停止设备；**必须指定 serial 或 avd**（多开时不再回退默认设备，避免关错）。'
+    + '只停本程序启动的模拟器，不会误杀外部设备',
   inputSchema: {
     type: 'object',
-    properties: { serial: { type: 'string', description: '设备序列号，省略用配置默认' } },
+    properties: {
+      serial: { type: 'string', description: '设备序列号，形如 emulator-5554' },
+      avd: { type: 'string', description: 'AVD 名称；与 serial 二选一，两者都不给会报 E_DEVICE_TARGET_REQUIRED' },
+    },
     additionalProperties: false,
   },
-  handler: async (args) => deviceStop(loadConfig(), args?.serial ?? null),
+  handler: async (args) => deviceStop(loadConfig(), {
+    serial: args?.serial ?? null,
+    avd: args?.avd ?? null,
+  }),
 });
 
 register({
@@ -402,6 +413,23 @@ register({
 });
 
 register({
+  name: 'cwz_system_images',
+  description: '列出 Android 系统镜像：本机已装了哪些（扫磁盘，秒回）、仓库里还有哪些能装（跑 sdkmanager --list，首次 30~60 秒，之后走 24 小时缓存）',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      refresh: { type: 'boolean', description: '跳过缓存重新问仓库，默认 false' },
+      available: { type: 'boolean', description: '是否列仓库可装项；传 false 只列本机已装，不跑 sdkmanager' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args) => systemImages(loadConfig(), {
+    refresh: Boolean(args?.refresh),
+    available: args?.available !== false,
+  }),
+});
+
+register({
   name: 'cwz_sdk_plan',
   description: '算出 SDK 还缺哪些组件并按安装顺序返回，不下载不安装',
   inputSchema: {
@@ -441,12 +469,18 @@ register({
 
 register({
   name: 'cwz_sdk_install',
-  description: '按安装计划补齐 Android SDK 组件（下载/校验/解压/自动接受许可）；长任务，进度看 cwz_sdk_queue',
+  description: '按安装计划补齐 Android SDK 组件（下载/校验/解压/自动接受许可）；可额外指定 packages 装某个系统镜像；长任务，进度看 cwz_sdk_queue',
   inputSchema: {
     type: 'object',
     properties: {
       report: { type: 'object', description: '环境体检结果；省略则现场跑一次体检' },
       license_confirmed: { type: 'boolean', description: '是否确认自动接受 Android SDK 许可；省略沿用上次' },
+      packages: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '额外要装的包，如 ["system-images;android-33;google_apis_playstore;x86_64"]；'
+          + '追加在体检计划之后（缺 sdkmanager/adb 时仍会先补），省略则只按体检计划补齐',
+      },
     },
     additionalProperties: false,
   },
@@ -456,7 +490,9 @@ register({
     // 用 planFor 而不是 resolveInstallPlan：它会把「必须等设备/第 5 步才处理」的项
     // 剔出去（如无在线设备时的 ADBKeyboard），否则界面上显示 4 项、实际跑 5 项，
     // 最后卡在装不了的那一项把整批判失败。
-    const plan = report ? planFor(report, config) : await sdkPlan(config, {});
+    const basePlan = report ? planFor(report, config) : await sdkPlan(config, {});
+    // packages 是「追加」不是「替换」：体检缺的组件仍要补齐，否则镜像装不进去
+    const plan = appendPackages(basePlan, args?.packages);
     const licenseConfirmed = typeof args?.license_confirmed === 'boolean' ? args.license_confirmed : undefined;
     return installPackages(plan, {
       config,
@@ -496,18 +532,41 @@ register({
 
 register({
   name: 'cwz_avd_create',
-  description: '用已安装的系统镜像创建一台模拟器实例（不下载任何东西；同名可复用）',
+  description: '用已安装的系统镜像创建一台模拟器实例（不下载任何东西；同名可复用）。'
+    + '名称**先询问用户想叫什么**，用户不指定时用默认名 mvp_test。',
   inputSchema: {
     type: 'object',
     properties: {
-      name: { type: 'string', description: 'AVD 名称，仅字母数字点下划线短横线' },
-      system_image: { type: 'string', description: '系统镜像，形如 android-31/google_apis_playstore/x86_64；省略用已装的第一项' },
+      name: {
+        type: 'string',
+        description: 'AVD 名称（仅字母数字点下划线短横线）。**先询问用户想叫什么**；用户不指定时用默认名 mvp_test',
+      },
+      system_image: {
+        type: 'string',
+        description: '系统镜像，形如 android-31/google_apis_playstore/x86_64；省略则用已装的第一个；'
+          + '装了多版本时务必带上，否则会建到别的版本上',
+      },
       device: { type: 'string', description: '设备型号，默认 pixel_6' },
       replace: { type: 'boolean', description: '同名时直接复用而不是报错' },
     },
-    required: ['name'],
+    additionalProperties: false,
   },
-  handler: async (args) => createAvd(loadConfig(), args ?? {}),
+  handler: async (args) => createAvd(loadConfig(), {
+    ...(args ?? {}),
+    name: String(args?.name ?? '').trim() || 'mvp_test',
+  }),
+});
+
+register({
+  name: 'cwz_avd_delete',
+  description: '删除一台模拟器实例（只删 AVD 定义，不动系统镜像）；运行中的实例会被拒绝，需先关机',
+  inputSchema: {
+    type: 'object',
+    properties: { name: { type: 'string', description: '要删除的 AVD 名称' } },
+    required: ['name'],
+    additionalProperties: false,
+  },
+  handler: async (args) => deleteAvd(loadConfig(), args?.name),
 });
 
 register({

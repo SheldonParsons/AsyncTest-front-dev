@@ -124,7 +124,14 @@
             <span>实例名称</span>
             <input v-model="avdName" type="text" placeholder="mvp_test" :disabled="!!busyAvd" />
           </label>
-          <p class="ob-hint">将使用已安装的镜像：{{ imageHint }}</p>
+          <!-- 装了多个版本才需要选；只有一个时直接用它，少一步操作 -->
+          <label v-if="imageOptions.length > 1" class="ob-field">
+            <span>系统镜像</span>
+            <select v-model="avdImage" :disabled="!!busyAvd">
+              <option v-for="image in imageOptions" :key="image" :value="image">{{ imageLabelOf(image) }}</option>
+            </select>
+          </label>
+          <p class="ob-hint">将使用镜像：{{ avdImage ? imageLabelOf(avdImage) : imageHint }}</p>
         </template>
         <div v-if="busyAvd" class="ob-row">
           <LoaderCircle :size="13" class="is-spinning" />
@@ -221,6 +228,7 @@ import {
   LoaderCircle,
   TriangleAlert,
 } from '../icons';
+import { imageLabelOf } from '../image-label';
 import type { InstallController } from '../useInstall';
 
 type EnvItem = { key: string; label: string; level: string; ok: boolean; detail: string; action?: string };
@@ -269,7 +277,7 @@ const emit = defineEmits<{
   refresh: [];
   changeSdk: [];
   installConfirm: [];
-  createAvd: [name: string];
+  createAvd: [name: string, systemImage?: string];
   startDevice: [avd: string];
   installIme: [];
   finish: [];
@@ -315,7 +323,19 @@ const onlineDevice = computed(() => props.devices.find((item) => item.state === 
 const deviceOnline = computed(() => Boolean(onlineDevice.value));
 const onlineSerial = computed(() => onlineDevice.value?.serial ?? '');
 const keyboardReady = computed(() => Boolean(props.envData?.adb_keyboard?.ok));
-const imageHint = computed(() => props.envData?.system_images?.[0] ?? '未安装系统镜像');
+const imageHint = computed(() => {
+  const first = props.envData?.system_images?.[0];
+  return first ? imageLabelOf(first) : '未安装系统镜像';
+});
+/** 已装镜像列表：装了多版本时让用户挑，只有一个时下拉不显示 */
+const imageOptions = computed(() => props.envData?.system_images ?? []);
+const avdImage = ref('');
+// 镜像列表是异步来的（体检报告晚于第 5 步渲染），到位后补一个默认值
+watch(imageOptions, (list) => {
+  if (!avdImage.value && list.length) avdImage.value = list[0];
+}, { immediate: true });
+
+/** `android-33/google_apis_playstore/x86_64` → `Android 13 · Google Play 版 · x86_64` */
 const stageLabel = computed(() => STAGE_TEXT[props.stage] || '准备中');
 
 const stepLabel = computed(() => ['① 迎接', '② 体检中', '③ 补齐依赖', '④ 安装进度', '⑤ 拉起模拟器', '⑥ 收尾'][step.value - 1]);
@@ -406,7 +426,8 @@ async function cancelInstall() {
 
 function createAndStart() {
   startError.value = '';
-  emit('createAvd', avdName.value.trim());
+  // 带上用户选的镜像：装了多版本时，不传就会落到「已装的第一项」，容易建错版本
+  emit('createAvd', avdName.value.trim(), avdImage.value || undefined);
 }
 
 function installIme() {

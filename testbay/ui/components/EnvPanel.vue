@@ -129,6 +129,84 @@
       </div>
     </div>
 
+    <!-- 多版本镜像：环境已就绪时也能装新版本（多版本可共存） -->
+    <div class="ep-images">
+      <div class="ep-images-head">
+        <div class="ep-images-title">
+          <Layers :size="15" />
+          <div>
+            <strong>Android 版本</strong>
+            <p>{{ imageSummary }}</p>
+          </div>
+        </div>
+        <button
+          class="ep-btn ep-btn-mini ep-btn-inline"
+          type="button"
+          :disabled="imagesLoading"
+          @click="toggleImages"
+        >
+          <LoaderCircle v-if="imagesLoading" :size="13" class="is-spinning" />
+          {{ imagesOpen ? '收起' : '装其他 Android 版本' }}
+        </button>
+      </div>
+
+      <div v-if="imagesOpen" class="ep-images-body">
+        <p v-if="imagesLoading" class="ep-images-hint">
+          <LoaderCircle :size="12" class="is-spinning" />
+          正在读取镜像清单（首次约 30~60 秒，之后走缓存）
+        </p>
+        <p v-else-if="!imageRows.length" class="ep-images-hint">
+          没读到可装镜像，点下面「重新读取仓库」重试
+        </p>
+        <div
+          v-for="item in imageRows"
+          :key="item.package"
+          class="ep-image"
+          :class="{ 'is-installed': item.installed }"
+        >
+          <span class="ep-image-api">
+            {{ apiShort(item.api) }}
+            <em v-if="androidVersion(item.api)" class="ep-image-apilevel">API {{ item.api }}</em>
+          </span>
+          <span class="ep-image-tag">{{ item.tag_label }}</span>
+          <span class="ep-image-abi">{{ item.abi }}</span>
+          <span v-if="item.installed" class="ep-image-badge">已装</span>
+          <button
+            v-else
+            class="ep-image-btn"
+            type="button"
+            :disabled="imagesBusy"
+            :title="`安装 ${item.package}`"
+            @click="emit('installImage', item.package)"
+          >
+            安装
+          </button>
+        </div>
+        <p class="ep-images-note">
+          每个镜像约 2~3 GB，视网络 5~20 分钟。多版本可以共存，装好后在设备栏选镜像建实例。
+        </p>
+        <div class="ep-images-actions">
+          <button
+            v-if="hiddenImageCount > 0 || showAllImages"
+            class="ep-btn ep-btn-ghost ep-btn-mini ep-btn-inline"
+            type="button"
+            @click="showAllImages = !showAllImages"
+          >
+            {{ showAllImages ? '只看推荐版本' : `显示全部版本（还有 ${hiddenImageCount} 个）` }}
+          </button>
+          <button
+            class="ep-btn ep-btn-ghost ep-btn-mini ep-btn-inline"
+            type="button"
+            :disabled="imagesLoading"
+            @click="emit('loadImages', true)"
+          >
+            <RefreshCw :size="12" /> 重新读取仓库
+          </button>
+          <span v-if="images?.stale" class="ep-images-stale">网络没通，用的是旧缓存</span>
+        </div>
+      </div>
+    </div>
+
     <div v-if="error" class="ep-error" role="alert">{{ error }}</div>
 
     <div class="ep-groups">
@@ -159,11 +237,13 @@ import {
   CircleCheck,
   Download,
   FolderOpen,
+  Layers,
   LoaderCircle,
   RefreshCw,
   TriangleAlert,
   X,
 } from '../icons';
+import { androidVersion, apiShort } from '../image-label';
 import type { InstallController } from '../useInstall';
 
 type EnvItem = { key: string; label: string; level: string; ok: boolean; detail: string; action?: string };
@@ -174,6 +254,23 @@ type EnvData = {
   hint: string | null;
   [key: string]: unknown;
 };
+/** `cwz_system_images` 的一行可装镜像 */
+type ImageItem = {
+  package: string;
+  api: number;
+  tag: string;
+  tag_label: string;
+  abi: string;
+  installed: boolean;
+  recommended: boolean;
+  test_only: boolean;
+};
+type ImageData = {
+  installed: Array<{ image: string; api: number | null; tag: string; abi: string }>;
+  available: ImageItem[];
+  cached_at: string | null;
+  stale: boolean;
+};
 
 const props = defineProps<{
   data: EnvData | null;
@@ -182,10 +279,63 @@ const props = defineProps<{
   settingSdk?: boolean;
   /** 安装状态机（由 index.vue 统一持有，引导面板共用同一份） */
   install?: InstallController | null;
+  /** 镜像清单（懒加载：点开选择器才去问仓库） */
+  images?: ImageData | null;
+  imagesLoading?: boolean;
 }>();
-const emit = defineEmits<{ refresh: []; changeSdk: []; onboarding: [] }>();
+const emit = defineEmits<{
+  refresh: [];
+  changeSdk: [];
+  onboarding: [];
+  loadImages: [refresh: boolean];
+  installImage: [pkg: string];
+}>();
 
 const licenseOk = ref(false);
+const imagesOpen = ref(false);
+
+/** 已装镜像的 api 集合，用来在标题里说清「本机有几套」 */
+const installedApis = computed(() => {
+  const fromImages = (props.images?.installed ?? []).map((item) => item.api).filter((api) => api != null);
+  const fromEnv = ((props.data as { system_images?: string[] } | null)?.system_images ?? [])
+    .map((image) => Number(String(image).split('/')[0].replace(/^android-/, '')))
+    .filter((api) => Number.isFinite(api));
+  return [...new Set([...fromImages, ...fromEnv])].sort((a, b) => (a as number) - (b as number));
+});
+
+const imageSummary = computed(() => {
+  const apis = installedApis.value as number[];
+  if (!apis.length) return '本机还没有系统镜像，先装一个才能建实例';
+  const text = apis.map((api) => apiShort(api)).join('、');
+  return `本机已装 ${apis.length} 个版本：${text}；多版本可共存`;
+});
+
+/**
+ * 列表：过滤 ATD（智爷明确不做无界面测试镜像）。
+ * 默认只给「推荐版本 + 已装版本」——仓库里 android-21~36 全列出来会把重点淹掉，
+ * 想看全的再点开，避免第一眼就是 60 多行。
+ */
+const showAllImages = ref(false);
+const usableImages = computed(() => (props.images?.available ?? []).filter((item) => !item.test_only));
+const imageRows = computed(() => {
+  const list = usableImages.value;
+  if (showAllImages.value) return list;
+  return list.filter((item) => item.recommended || item.installed);
+});
+/** 被折叠掉的数量（给按钮上写「还有 N 个」） */
+const hiddenImageCount = computed(() => {
+  if (showAllImages.value) return 0;
+  return usableImages.value.length - imageRows.value.length;
+});
+
+/** 安装中（无论走哪条路径）都禁用所有「安装」按钮，避免并发下载抢带宽 */
+const imagesBusy = computed(() => props.install?.running.value ?? false);
+
+function toggleImages() {
+  imagesOpen.value = !imagesOpen.value;
+  // 第一次展开才去问仓库：available 首跑 30~60 秒，不能挂在首屏
+  if (imagesOpen.value && !props.images) emit('loadImages', false);
+}
 
 const checked = computed(() => !!props.data);
 const ready = computed(() => !!props.data?.ok);
@@ -357,6 +507,29 @@ const summarySub = computed(() => {
 .ep-btn-mini { margin-left: auto; height: 26px; padding: 0 9px; border-color: #d1d5db; background: #fff; color: #374151; }
 /* 放在 summary 行里时不要 auto margin：那里由 flex gap 控制间距 */
 .ep-btn-inline { margin-left: 0; }
+/* ===== 多版本镜像 ===== */
+.ep-images { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid #e5e7eb; background: #fff; }
+.ep-images-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ep-images-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; color: #059669; }
+.ep-images-title strong { display: block; font-size: 13px; font-weight: 700; color: #111827; }
+.ep-images-title p { margin: 3px 0 0; font-size: 11px; color: #6b7280; }
+.ep-images-body { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px dashed #e5e7eb; }
+.ep-images-hint { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; font-size: 11px; color: #6b7280; }
+.ep-image { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 8px; font-size: 11px; }
+.ep-image:hover { background: #f9fafb; }
+.ep-image.is-installed { opacity: .62; }
+/* 版本名是主角，API 号作括注：用户认的是「Android 15」，不是 API 35 */
+.ep-image-api { flex: none; display: inline-flex; align-items: baseline; gap: 4px; font-weight: 700; color: #111827; white-space: nowrap; }
+.ep-image-apilevel { font-style: normal; font-size: 9px; font-weight: 500; color: #9ca3af; }
+.ep-image-tag { flex: 1; min-width: 0; color: #374151; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-image-abi { flex: none; font-family: Consolas, monospace; font-size: 10px; color: #9ca3af; }
+.ep-image-badge { flex: none; padding: 1px 7px; border-radius: 999px; background: #f0fdf4; border: 1px solid #d1fae5; color: #059669; font-size: 10px; font-weight: 600; }
+.ep-image-btn { flex: none; height: 22px; padding: 0 10px; border-radius: 7px; border: 1px solid #10b981; background: #fff; color: #059669; font-size: 10px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.ep-image-btn:hover:not(:disabled) { background: #10b981; color: #fff; }
+.ep-image-btn:disabled { opacity: .45; cursor: not-allowed; }
+.ep-images-note { margin: 4px 0 0; font-size: 10px; line-height: 1.6; color: #9ca3af; }
+.ep-images-actions { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
+.ep-images-stale { font-size: 10px; color: #d97706; }
 .ep-error { padding: 9px 12px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 12px; }
 .ep-install { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 13px 14px; border-radius: 12px; border: 1px solid #e5e7eb; background: #fff; }
 .ep-install.warn { border-color: #fde68a; background: linear-gradient(135deg, #fffbf2, #fff); }

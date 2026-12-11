@@ -17,6 +17,7 @@ import { loadConfig } from '../core/config.js';
 import { runTool } from '../core/adb.js';
 import { ADBKEYBOARD_PACKAGE, DEFAULT_SYSTEM_IMAGE, packageRank } from '../core/sdk-queue.js';
 import { envCheck } from './env.js';
+import { androidVersionLabel, androidVersionName } from './sdk-images.js';
 import { JRE_LABEL, JRE_PACKAGE } from './jre.js';
 
 const VERSION_RE = /^\d+(?:\.\d+){0,3}$/;
@@ -175,6 +176,69 @@ export function resolveInstallPlan(report, config) {
   });
 
   return { ok: true, blocked: null, default_system_image: DEFAULT_SYSTEM_IMAGE, packages: ordered };
+}
+
+/**
+ * 给包名生成一个能读的标签。
+ *
+ * `system-images;android-33;google_apis_playstore;x86_64` → `Android 33 系统镜像（Google Play 版）`
+ * 其它包名原样返回 —— 认不出来的东西不该被瞎起名。
+ *
+ * @param {string} pkg
+ */
+export function packageLabel(pkg) {
+  const name = String(pkg ?? '');
+  if (name.startsWith('system-images;')) {
+    const parts = name.split(';');
+    const api = String(parts[1] ?? '').replace(/^android-/, '');
+    const tag = parts[2] ?? '';
+    const tagName = tag === 'google_apis_playstore' ? 'Google Play 版'
+      : tag === 'google_apis' ? 'Google APIs 版'
+        : tag === 'default' ? 'AOSP 纯净版'
+          : tag;
+    // API level 与版本名一起给：`android-33` 是 Android 13，只说 33 会被误读成版本号
+    const version = androidVersionName(api);
+    return version
+      ? `${androidVersionLabel(api)} 系统镜像（API ${api} · ${tagName}）`
+      : `系统镜像（API ${api} · ${tagName}）`;
+  }
+  return name;
+}
+
+/**
+ * 把用户指定的包**追加**到安装计划上。
+ *
+ * 是追加不是替换：`cwz_sdk_install` 的既有语义是「按体检计划补齐」，
+ * 用户额外点名一个镜像时，缺 sdkmanager / adb / emulator 仍然要先补上，
+ * 否则那个镜像根本装不进去。
+ *
+ * 去重按完整包名（`system-images;android-33;...` 各版本互不影响），
+ * 排完序后镜像仍然落在最后 —— 体积最大，先装小的符合预期。
+ *
+ * @param {{packages?: Array<any>, [key: string]: any}} plan `resolveInstallPlan` / `planFor` 的结果
+ * @param {string[]} extra 额外包名
+ */
+export function appendPackages(plan, extra) {
+  const list = Array.isArray(plan?.packages) ? plan.packages.slice() : [];
+  const seen = new Set(list.map((item) => item?.package));
+  for (const raw of Array.isArray(extra) ? extra : []) {
+    const pkg = String(raw ?? '').trim();
+    if (!pkg || seen.has(pkg)) continue;
+    seen.add(pkg);
+    list.push({
+      package: pkg,
+      env_key: 'extra',
+      label: packageLabel(pkg),
+      reason: '按用户指定安装',
+    });
+  }
+  list.sort((left, right) => {
+    const [ri, li] = packageRank(left.package);
+    const [rj, lj] = packageRank(right.package);
+    if (ri !== rj) return ri - rj;
+    return li < lj ? -1 : li > lj ? 1 : 0;
+  });
+  return { ...plan, packages: list };
 }
 
 /**

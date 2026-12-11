@@ -26,14 +26,18 @@
         :devices="deviceData?.devices ?? []"
         :locks="deviceData?.locks ?? []"
         :loading="deviceLoading"
-        :busy-avd="busyAvd"
-        :elapsed="elapsed"
-        :stage="stage"
-        :stopping="stopping"
+        :busy-avds="busyAvds"
+        :stopping-serials="stoppingSerials"
+        :progress="deviceProgress"
+        :images="installedImages"
+        :deleting="deletingAvd"
+        v-model:creating="creatingInstance"
         @refresh="loadDevices"
         @start="startDevice"
         @stop="stopDevice"
         @create="onCreateAvd"
+        @create-avd="onCreateInstance"
+        @delete-avd="onDeleteAvd"
       />
 
       <section class="tb-right">
@@ -60,9 +64,13 @@
             :error="envError"
             :setting-sdk="sdkSaving"
             :install="installCtl"
+            :images="imageData"
+            :images-loading="imageLoading"
             @refresh="loadEnv"
             @change-sdk="changeSdkDir"
             @onboarding="openOnboarding"
+            @load-images="loadImages"
+            @install-image="installImage"
           />
           <AppPanel v-if="activeTab === 'app'" :devices="onlineDevices" :call="call" />
           <FilePanel
@@ -108,9 +116,9 @@
       :install="installCtl"
       :avds="onboardingAvds"
       :devices="deviceData?.devices ?? []"
-      :busy-avd="busyAvd"
-      :stage="stage"
-      :elapsed="elapsed"
+      :busy-avd="busyAvds[0] ?? null"
+      :stage="onboardingStage"
+      :elapsed="onboardingElapsed"
       :sdk-saving="sdkSaving"
       :ime-installing="imeInstalling"
       :launch-error="globalError"
@@ -146,6 +154,16 @@ import { useInstall } from './useInstall';
 // 类型统一在 ../types.d.ts 声明（JS 化时从主工程 vite-env.d.ts 迁出，补齐 pickFile/mcpConfig）
 type DeviceItem = { serial: string; state: string; avd?: string | null; [key: string]: unknown };
 type DeviceData = { avds: string[]; devices: DeviceItem[]; locks: Record<string, unknown>[] };
+/** `cwz_system_images` 的返回：本机已装 + 仓库可装 */
+type ImageData = {
+  installed: Array<{ image: string; package: string | null; api: number | null; tag: string; abi: string }>;
+  available: Array<{
+    package: string; api: number; tag: string; tag_label: string; abi: string;
+    installed: boolean; recommended: boolean; test_only: boolean;
+  }>;
+  cached_at: string | null;
+  stale: boolean;
+};
 
 type TabKey = 'env' | 'app' | 'file' | 'tool' | 'mcp' | 'log';
 type TabDef = { key: TabKey; label: string; disabled: boolean };
@@ -183,6 +201,8 @@ const runtime = ref<TestbayStatus | null>(null);
 const envData = ref<CallResult['data'] | null>(null);
 const deviceData = ref<DeviceData | null>(null);
 const screenResult = ref<ScreenResult | null>(null);
+const imageData = ref<ImageData | null>(null);
+const imageLoading = ref(false);
 const envLoading = ref(false);
 const sdkSaving = ref(false);
 const deviceLoading = ref(false);
@@ -212,10 +232,20 @@ watch(globalError, (value) => {
 });
 const logs = ref<LogEntry[]>([]);
 let logSeq = 0;
-const busyAvd = ref<string | null>(null);
-const stopping = ref(false);
-const stage = ref('');
-const elapsed = ref(0);
+/**
+ * 并发状态按 AVD / serial 分开记。
+ *
+ * 旧版是单值 `busyAvd` / `stopping`：多开时启动第二台会被第一台挡住，
+ * 进度文案也会互相覆盖。这里换成集合 + 按 AVD 的进度表，
+ * 「点哪台启哪台、点哪台关哪台」才成立。
+ */
+const busyAvds = ref<string[]>([]);
+const stoppingSerials = ref<string[]>([]);
+/** avd → { stage, elapsed }：每台自己的阶段与计时 */
+const deviceProgress = ref<Record<string, { stage: string; elapsed: number }>>({});
+const deletingAvd = ref<string | null>(null);
+/** 新建实例面板开关：放在这里而不是子组件里，创建成功才能由这一层关掉 */
+const creatingInstance = ref(false);
 const onboardingVisible = ref(false);
 /** 环境缺口提示框：缺必需组件时先问一句要不要进引导，不直接把人拽进去 */
 const envPromptVisible = ref(false);
@@ -251,11 +281,18 @@ const installCtl = useInstall(call, {
       const report = envData.value as Record<string, unknown> | null;
       void installCtl.prepare(report);
     });
+    // 刚装完镜像的话，清单里的「已装」标记要跟着变（缓存命中时也会重扫磁盘）
+    if (imageData.value) void loadImages(false);
   },
 });
 
 const screenImage = computed(() => screenResult.value?.dataUrl ?? null);
 const onlineDevices = computed(() => deviceData.value?.devices.filter((d) => d.state === 'device') ?? []);
+/** 已装系统镜像：设备面板的新建实例面板用它出镜像下拉 */
+const installedImages = computed(() => ((envData.value as { system_images?: string[] } | null)?.system_images ?? []));
+/** 引导层只要「当前正在启动的那台」，多开时取第一台 */
+const onboardingStage = computed(() => deviceProgress.value[busyAvds.value[0]]?.stage ?? '');
+const onboardingElapsed = computed(() => deviceProgress.value[busyAvds.value[0]]?.elapsed ?? 0);
 
 /**
  * 引导第 5 步的 AVD 列表：设备列表与体检报告两处来源合并。
@@ -271,17 +308,26 @@ const onboardingAvds = computed(() => {
 const statusClass = computed(() => {
   if (!runtime.value) return 'idle';
   if (!runtime.value.targetExists) return 'bad';
-  if (busyAvd.value) return 'busy';
+  if (busyAvds.value.length) return 'busy';
   return runtime.value.running && runtime.value.initialized ? 'ok' : 'idle';
 });
 const badgeText = computed(() => {
   if (!runtime.value) return '未检查';
   if (!runtime.value.targetExists) return '目标缺失';
-  if (busyAvd.value) return '设备启动中';
+  if (busyAvds.value.length > 1) return `${busyAvds.value.length} 台启动中`;
+  if (busyAvds.value.length === 1) return '设备启动中';
   return runtime.value.running && runtime.value.initialized ? '链路就绪' : '待启动';
 });
 const statusText = computed(() => {
-  if (busyAvd.value) return `正在启动 ${busyAvd.value} · ${stage.value || '准备中'}`;
+  const busy = busyAvds.value;
+  if (busy.length) {
+    const head = busy[0];
+    const entry = deviceProgress.value[head];
+    const detail = entry?.stage ? ` · ${entry.stage}` : '';
+    return busy.length > 1
+      ? `正在启动 ${busy.length} 台（${busy.join('、')}）`
+      : `正在启动 ${head}${detail}`;
+  }
   if (globalError.value) return globalError.value;
   if (!runtime.value) return '就绪 · 等待操作';
   if (!runtime.value.targetExists) return '掌测舱运行时缺失';
@@ -497,31 +543,90 @@ async function loadDevices() {
   deviceLoading.value = false;
 }
 
-async function startDevice(avd: string | null) {
-  if (!avd || busyAvd.value) return;
-  busyAvd.value = avd;
-  stage.value = 'launching';
-  elapsed.value = 0;
-  globalError.value = '';
-  tickTimer = setInterval(() => { elapsed.value += 1; }, 1000);
-  const reply = await call('cwz_device_start', { avd, timeout: 180 });
-  if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
-  busyAvd.value = null;
-  stage.value = '';
-  if (reply?.ok) {
-    await loadDevices();
-  } else if (reply) globalError.value = reply.error?.message || '启动设备失败';
+/**
+ * 拉镜像清单（懒加载：用户展开「装其他 Android 版本」时才调）。
+ *
+ * 首次要跑 `sdkmanager --list`，30~60 秒；之后走主进程 24 小时缓存，秒回。
+ * `refresh: true` 才会重新问仓库。
+ */
+async function loadImages(refresh = false) {
+  if (imageLoading.value) return;
+  imageLoading.value = true;
+  try {
+    const reply = await call('cwz_system_images', { refresh });
+    if (reply?.ok) imageData.value = reply.data as ImageData;
+    else if (reply) globalError.value = reply.error?.message || '读取镜像清单失败';
+  } finally {
+    imageLoading.value = false;
+  }
 }
 
-async function stopDevice(serial: string | null) {  if (stopping.value) return;
-  stopping.value = true;
+/** 装一个指定版本的系统镜像（环境已就绪时的主要入口） */
+async function installImage(pkg: string) {
+  const target = String(pkg || '').trim();
+  if (!target || installCtl.running.value) return;
+  globalError.value = '';
+  await installCtl.startExtra([target], envData.value as Record<string, unknown> | null);
+}
+
+/** 每秒推进所有「启动中」AVD 的计时，全部结束时自动停表 */
+function ensureTick() {
+  if (tickTimer) return;
+  tickTimer = setInterval(() => {
+    if (!busyAvds.value.length) {
+      if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+      return;
+    }
+    for (const avd of busyAvds.value) {
+      const entry = deviceProgress.value[avd];
+      if (entry) entry.elapsed += 1;
+    }
+  }, 1000);
+}
+
+async function startDevice(avd: string | null) {
+  const target = String(avd ?? '').trim();
+  if (!target) return;
+  // 只挡同一台：不同 AVD 可以同时启动（多开）
+  if (busyAvds.value.includes(target)) return;
+  busyAvds.value = [...busyAvds.value, target];
+  deviceProgress.value[target] = { stage: 'launching', elapsed: 0 };
+  globalError.value = '';
+  ensureTick();
+  const reply = await call('cwz_device_start', { avd: target, timeout: 180 });
+  busyAvds.value = busyAvds.value.filter((name) => name !== target);
+  delete deviceProgress.value[target];
+  if (reply?.ok) {
+    // 内存软提示：一律不拦启动，只把话说明白
+    const memory = (reply.data as { memory?: { level?: string; message?: string } } | null)?.memory;
+    if (memory?.message && memory.level !== 'ok') globalError.value = memory.message;
+    await loadDevices();
+  } else if (reply) {
+    globalError.value = reply.error?.message || '启动设备失败';
+  }
+}
+
+/**
+ * 停设备：必须点名（serial 或 avd）。
+ *
+ * 只挡同一台 —— 两台同时关互不影响，这也是「点哪台关哪台」的前提。
+ */
+async function stopDevice(serial: string | null, avd?: string) {
+  const targetSerial = String(serial ?? '').trim();
+  const targetAvd = String(avd ?? '').trim();
+  const key = targetSerial || targetAvd;
+  if (!key || stoppingSerials.value.includes(key)) return;
+  stoppingSerials.value = [...stoppingSerials.value, key];
   globalError.value = '';
   try {
-    const reply = await call('cwz_device_stop', serial ? { serial } : {});
+    const args: Record<string, unknown> = {};
+    if (targetSerial) args.serial = targetSerial;
+    else args.avd = targetAvd;
+    const reply = await call('cwz_device_stop', args);
     if (reply?.ok) await loadDevices();
     else if (reply) globalError.value = reply.error?.message || '停止设备失败';
   } finally {
-    stopping.value = false;
+    stoppingSerials.value = stoppingSerials.value.filter((item) => item !== key);
   }
 }
 
@@ -547,6 +652,43 @@ function onCreateAvd() {
   onboardingVisible.value = true;
 }
 
+/**
+ * 设备面板「新建实例」：直接建，不跳引导。
+ *
+ * `replace: false` 是刻意的 —— 撞名时报错让用户换名，而不是静默复用旧实例。
+ * 复用的表现是「建了新的却还是旧配置」，比报错更难排查。
+ */
+async function onCreateInstance(name: string, systemImage?: string) {
+  const avd = String(name || '').trim();
+  if (!avd) return;
+  globalError.value = '';
+  const args: Record<string, unknown> = { name: avd, replace: false };
+  if (systemImage) args.system_image = systemImage;
+  const reply = await call('cwz_avd_create', args);
+  if (!reply?.ok) {
+    globalError.value = reply?.error?.message || '创建模拟器失败';
+    return;
+  }
+  // 建完就收面板：留着会立刻变「该名称已存在」，用户以为没建成功
+  creatingInstance.value = false;
+  await loadDevices();
+}
+
+/** 删除一台实例（后端会拦住运行中的） */
+async function onDeleteAvd(name: string) {
+  const avd = String(name || '').trim();
+  if (!avd || deletingAvd.value) return;
+  deletingAvd.value = avd;
+  globalError.value = '';
+  try {
+    const reply = await call('cwz_avd_delete', { name: avd });
+    if (reply?.ok) await loadDevices();
+    else if (reply) globalError.value = reply.error?.message || '删除模拟器失败';
+  } finally {
+    deletingAvd.value = null;
+  }
+}
+
 // ===== 引导层回调 =====
 
 /** 引导第 4 步：真正开始安装（许可已在第 3 步勾选） */
@@ -555,14 +697,17 @@ async function onOnboardingInstall() {
 }
 
 /** 引导第 5 步：先建 AVD 再启动；已存在则复用（replace: true） */
-async function onOnboardingCreateAvd(name: string) {
+async function onOnboardingCreateAvd(name: string, systemImage?: string) {
   const avd = String(name || '').trim();
   if (!avd) {
     globalError.value = '请先给模拟器起个名字';
     return;
   }
   globalError.value = '';
-  const reply = await call('cwz_avd_create', { name: avd, replace: true });
+  const args: Record<string, unknown> = { name: avd, replace: true };
+  // 装了多版本镜像时必须带上，否则会落到「已装的第一项」，建出与用户预期不符的实例
+  if (systemImage) args.system_image = systemImage;
+  const reply = await call('cwz_avd_create', args);
   if (!reply?.ok) {
     globalError.value = reply?.error?.message || '创建模拟器失败';
     return;
@@ -636,9 +781,12 @@ onMounted(() => {
     offStage = client.onStage((payload) => {
       if (!payload?.stage) return;
       // 只有启动类长任务更新阶段；其它工具没有阶段语义
-      if (payload.name === 'cwz_device_start' || payload.name === 'cwz_show_emulator') {
-        stage.value = payload.stage;
-      }
+      if (payload.name !== 'cwz_device_start' && payload.name !== 'cwz_show_emulator') return;
+      // 按 AVD 归属：多开时两台同时 booting，不分开就会互相覆盖文案
+      const avd = String((payload as { avd?: string }).avd ?? '').trim() || busyAvds.value[0];
+      if (!avd) return;
+      const entry = deviceProgress.value[avd] ?? { stage: '', elapsed: 0 };
+      deviceProgress.value[avd] = { ...entry, stage: payload.stage };
     });
   }
   if (typeof client?.onEvent === 'function') {

@@ -15,11 +15,13 @@ export {
   Download,
   FolderOpen,
   ImageOff,
+  Layers,
   LoaderCircle,
   MousePointerClick,
   Play,
   Plus,
   RefreshCw,
+  Trash2,
   TriangleAlert,
   X,
 } from '@lucide/vue';

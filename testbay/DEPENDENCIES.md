@@ -39,7 +39,7 @@
 
 | 项 | 用途 |
 |---|---|
-| `%LOCALAPPDATA%\cwz-testbay` | 状态目录：`config.json`、`devices/*.json`、`locks/*.lock`、`onboarding.json`、`sdk-install-queue.json`、`screens/*.png` |
+| `%LOCALAPPDATA%\cwz-testbay` | 状态目录：`config.json`、`devices/*.json`、`locks/*.lock`、`onboarding.json`、`sdk-install-queue.json`、`sdk-repo-cache.json`、`screens/*.png`、`logs/emulator-<avd>.log` |
 | `LOCALAPPDATA` / `JAVA_HOME` / `ANDROID_HOME` / `ANDROID_SDK_ROOT` | SDK 与 Java 自动探测 |
 | `ANDROID_AVD_HOME` | 自定义 AVD 目录 |
 
@@ -55,6 +55,9 @@
 - 无 stdin 输入时显式 `ignore`：打包后的 GUI 会 FreeConsole，继承的 stdin 句柄已失效
 - **`adb exec-out` 的二进制输出可能被 `\x1a`（Ctrl-Z）截断**：PNG 签名第 7 个字节恰好是 `0x1A`，管道按文本模式处理时会当 EOF，截图数据被截在 0~6 字节。`screen` 因此准备了「设备端落盘 + `adb pull`」的兜底路线
 - **`emulator.exe` / `qemu-system-x86_64.exe` 是 CONSOLE 子系统程序**：只给 `CREATE_NO_WINDOW` 会让 qemu 自建一个可见控制台（那个「cmd 黑框」），要用「存在但隐藏的控制台」启动
+- **启动模拟器时 `ANDROID_SDK_ROOT` / `ANDROID_HOME` 必须显式传**：AVD 的 `config.ini` 里 `image.sysdir.1` 是相对路径（`system-images\android-34\...`），emulator 靠环境变量拼绝对路径。宿主机器上只要装过一个旧版 Android Studio，系统里的 `ANDROID_HOME` 就会指向另一个空目录，emulator 直接 `FATAL | Cannot find AVD system path` 秒退
+- **传给 PowerShell 的环境变量要按大小写去重**：Windows 环境不区分大小写，`.NET` 的进程启动字典却区分。同时存在 `HTTPS_PROXY` 和 `https_proxy` 时 `Start-Process` 抛「已添加项」，模拟器拉不起来。`dedupeEnv()` 负责这件事
+- **模拟器 pid 走文件回传，不要走 pipe**：emulator 会再拉起 `qemu-system-x86_64`，孙进程继承 stdout 句柄后 pipe 要等整棵进程树退出才关，父进程拿不到 pid 会把成功启动误判成失败
 
 ### 1.6 Node 侧依赖
 
@@ -106,3 +109,46 @@
 ```
 
 用 Electron 自带 Node 启动，用户无额外环境要求。
+
+## 4. 工具语义变更（V3.2 多版本镜像与多开）
+
+工具总数 27 → **29**。以下是**对外语义有变化**的部分，外部 Agent 接入手册要同步。
+
+| 工具 | 变更 | 兼容性 |
+|---|---|---|
+| `cwz_device_stop` | **必须传 `serial` 或 `avd`**，两者都不给直接抛 `E_DEVICE_TARGET_REQUIRED` | ⚠️ **行为变更**：旧版不传会回退 `config.defaultSerial`，多开时会关错设备。**传了 `serial` 的老调用完全不受影响**；只影响「什么都不传」这一种写法 |
+| `cwz_avd_create` | `name` 不再必填，缺省 `mvp_test`；`system_image` 在装了多版本时建议显式带上 | 向后兼容 |
+| `cwz_sdk_install` | 新增 `packages: string[]`，**追加**在体检计划之后（缺 sdkmanager/adb 时仍会先补） | 向后兼容 |
+| `cwz_system_images` | **新增**（第 28 个）：列出本机已装 + 仓库可装的 x86_64 镜像，24 小时缓存 | 新增 |
+| `cwz_avd_delete` | **新增**（第 29 个）：删除 AVD 定义，运行中拒绝（`E_AVD_BUSY`） | 新增 |
+
+新增错误码：
+
+| 码 | 触发点 |
+|---|---|
+| `E_SDK_REPO_UNAVAILABLE` | `cwz_system_images` 拉不到仓库清单（无 sdkmanager / 网络不通 / 超时） |
+| `E_AVD_BUSY` | 删除正在运行的 AVD |
+| `E_AVD_NOT_FOUND` | 删除不存在的 AVD |
+| `E_AVD_DELETE_FAILED` | avdmanager 返回非 0，或删完目录仍在 |
+| `E_DEVICE_TARGET_REQUIRED` | `cwz_device_stop` 未给 serial / avd |
+
+多开注意：emulator 从 5554 起每次 +2 自动找空闲端口，**不需要传 `-port`**。
+同一 AVD 无法开两台（数据目录锁），要多开同版本请建多个 AVD（`mvp_test` / `mvp_test_2`）。
+
+## 5. 启动失败怎么查
+
+`cwz_device_start` 失败时会带上模拟器自己吐的原因（以前只有一句「进程提前退出」）。完整日志固定落在：
+
+```
+%LOCALAPPDATA%\cwz-testbay\logs\emulator-<avd>.log
+```
+
+每次启动覆盖写。常见原因对照：
+
+| 日志里的关键字 | 原因 | 处理 |
+|---|---|---|
+| `Cannot find AVD system path` | `ANDROID_SDK_ROOT` 没指到装镜像的那个 SDK | 已在启动时显式注入；若仍出现，检查配置里的 SDK 根目录 |
+| `Running multiple emulators with the same AVD` | 上次异常退出残留了 `multiinstance.lock` | 程序会在确认 adb 上没有设备时清锁重试一次；仍失败就手动删 `<avd>.avd\multiinstance.lock` |
+| `Not enough disk space` | 数据分区放不下 | 清 `%LOCALAPPDATA%\cwz-testbay\` 下的旧截图/日志 |
+| `HAXM` / `AEHD` 相关 | 硬件加速驱动缺失 | 装 AEHD，或用不带加速的镜像 |
+| `Failed to allocate memory` | 内存不足 | 少开一台；工具本身也会在启动前给软提示 |
