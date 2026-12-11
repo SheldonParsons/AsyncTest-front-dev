@@ -93,6 +93,27 @@
             <button
               type="button"
               class="vb-ghost-ico"
+              aria-label="项目知识库健康体检"
+              title="健康体检（重复/超重/无结构/陈旧/孤儿图）"
+              :disabled="!projectId"
+              @click="healthAuditOpen = true"
+            >
+              <Activity :size="13" :stroke-width="2" />
+            </button>
+            <button
+              v-if="canViewAudit"
+              type="button"
+              class="vb-ghost-ico"
+              aria-label="补齐当前项目缺失向量"
+              title="补齐缺失向量"
+              :disabled="!projectId || syncingProjectEmb"
+              @click="onQuickSyncEmbeddings"
+            >
+              <Zap :size="13" :stroke-width="2" :class="{ 'vb-spin': syncingProjectEmb }" />
+            </button>
+            <button
+              type="button"
+              class="vb-ghost-ico"
               aria-label="刷新文档列表"
               title="刷新文档树"
               @click="loadTree"
@@ -341,6 +362,31 @@
           </div>
         </div>
 
+        <!-- Drafts Comparison Banner (Closed-loop review for protected doc drafts/) -->
+        <div v-if="draftTargetDoc" class="vb-draft-banner">
+          <GitCompareArrows :size="15" :stroke-width="2" />
+          <span>
+            当前为对正式文档 <code class="vb-mono">{{ draftTargetDoc.path }}</code>（rev {{ draftTargetDoc.rev }}）的草稿修改建议
+          </span>
+          <div class="vb-snap-actions">
+            <button
+              type="button"
+              class="vb-btn vb-btn--primary vb-btn--sm"
+              @click="openDraftDiffModal"
+            >
+              <GitCompareArrows :size="12" :stroke-width="2" />
+              <span>对比正式版 Diff</span>
+            </button>
+            <button
+              type="button"
+              class="vb-btn vb-btn--sm"
+              @click="selectDocument(draftTargetDoc.path)"
+            >
+              打开正式版
+            </button>
+          </div>
+        </div>
+
         <p v-if="errorMsg" class="vb-error-banner">{{ errorMsg }}</p>
 
         <!-- Mode 1: Editorial Preview + Sticky Outline -->
@@ -367,7 +413,7 @@
                 <span v-for="t in currentDoc.tags" :key="t" class="vb-doc-tag">#{{ t }}</span>
               </div>
 
-              <div class="vb-markdown" v-html="renderedHtml" />
+              <div class="vb-markdown" v-html="renderedHtml" @click="onMarkdownClick" />
             </article>
           </div>
 
@@ -454,6 +500,95 @@
         </div>
       </template>
     </section>
+
+    <!-- Health Audit Modal -->
+    <HealthAuditModal
+      :open="healthAuditOpen"
+      :project-id="projectId"
+      :can-view-audit="canViewAudit"
+      @close="healthAuditOpen = false"
+      @open-doc="(p) => selectDocument(p)"
+    />
+
+    <!-- Draft vs Official Document Diff Modal -->
+    <VibeModal
+      :open="draftDiffModalOpen"
+      title="草稿建议 vs 正式文档对比"
+      :subtitle="draftTargetDoc && currentDoc ? `${draftTargetDoc.path} (rev ${draftTargetDoc.rev}) → ${currentDoc.path} (rev ${currentDoc.rev})` : ''"
+      width="920px"
+      @close="draftDiffModalOpen = false"
+    >
+      <VibeDiffViewer :diff-text="draftDiffText" :show-header="true" />
+      <template #footer>
+        <button
+          v-if="draftTargetDoc"
+          type="button"
+          class="vb-btn"
+          @click="draftDiffModalOpen = false; selectDocument(draftTargetDoc.path)"
+        >
+          跳转正式文档
+        </button>
+        <button type="button" class="vb-btn vb-btn--primary" @click="draftDiffModalOpen = false">关闭</button>
+      </template>
+    </VibeModal>
+
+    <!-- Markdown Image Lightbox Overlay -->
+    <Teleport to="body">
+      <div
+        v-if="lightbox.open"
+        class="vb-lightbox-mask"
+        role="dialog"
+        aria-modal="true"
+        aria-label="图片放大预览"
+        @click.self="closeLightbox"
+      >
+        <div class="vb-lightbox-bar">
+          <span class="vb-lightbox-title">{{ lightbox.alt || '文档内嵌图片' }}</span>
+          <div class="vb-lightbox-controls">
+            <button
+              type="button"
+              class="vb-lb-btn"
+              aria-label="缩小图片"
+              @click="lightbox.scale = Math.max(0.5, +(lightbox.scale - 0.25).toFixed(2))"
+            >
+              <Minus :size="14" :stroke-width="2" />
+            </button>
+            <button
+              type="button"
+              class="vb-lb-btn vb-mono"
+              aria-label="重置缩放比例"
+              @click="lightbox.scale = 1"
+            >
+              {{ Math.round(lightbox.scale * 100) }}%
+            </button>
+            <button
+              type="button"
+              class="vb-lb-btn"
+              aria-label="放大图片"
+              @click="lightbox.scale = Math.min(3, +(lightbox.scale + 0.25).toFixed(2))"
+            >
+              <Plus :size="14" :stroke-width="2" />
+            </button>
+            <button
+              type="button"
+              class="vb-lb-btn"
+              aria-label="关闭图片预览"
+              @click="closeLightbox"
+            >
+              <X :size="15" :stroke-width="2" />
+            </button>
+          </div>
+        </div>
+        <div class="vb-lightbox-stage" @click.self="closeLightbox">
+          <img
+            :src="lightbox.src"
+            :alt="lightbox.alt"
+            class="vb-lightbox-img"
+            :style="{ transform: `scale(${lightbox.scale})` }"
+          />
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -463,6 +598,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import {
+  Activity,
   BookOpen,
   Braces,
   Check,
@@ -473,13 +609,16 @@ import {
   Download,
   FileText,
   FolderOpen,
+  GitCompareArrows,
   History,
   Link2,
   ListTree,
   Lock,
   LockOpen,
+  Minus,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Quote,
   RefreshCw,
   Search,
@@ -487,10 +626,14 @@ import {
   Sparkles,
   TriangleAlert,
   UserRound,
+  X,
+  Zap,
 } from '@/components/icons/lucide'
 import VibeInput from './VibeInput.vue'
 import VibeSelect, { type VibeSelectOption } from './VibeSelect.vue'
+import VibeModal from './VibeModal.vue'
 import VibeDiffViewer from './VibeDiffViewer.vue'
+import HealthAuditModal from './HealthAuditModal.vue'
 import {
   buildKbShareLink,
   downloadKbRaw,
@@ -501,6 +644,7 @@ import {
   fetchKbTree,
   searchKb,
   setKbDocumentProtection,
+  syncProjectEmbeddings,
   type KbDocumentDetail,
   type KbRevisionItem,
   type KbSearchHit,
@@ -1043,12 +1187,186 @@ function formatTime(iso: string): string {
 }
 
 function onGlobalKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && lightbox.value.open) {
+    closeLightbox()
+    return
+  }
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
     ev.preventDefault()
     railCollapsed.value = false
     void nextTick(() => searchInputRef.value?.focus())
   }
 }
+
+const healthAuditOpen = ref(false)
+const syncingProjectEmb = ref(false)
+const draftTargetDoc = ref<KbDocumentDetail | null>(null)
+const draftDiffModalOpen = ref(false)
+const draftDiffText = ref('')
+const lightbox = ref<{ open: boolean; src: string; alt: string; scale: number }>({
+  open: false,
+  src: '',
+  alt: '',
+  scale: 1,
+})
+
+async function onQuickSyncEmbeddings() {
+  if (!props.projectId || syncingProjectEmb.value) return
+  syncingProjectEmb.value = true
+  try {
+    const res = await syncProjectEmbeddings(props.projectId)
+    notify(
+      res.encoded > 0
+        ? `向量补齐完成：新编码 ${res.encoded} 块，复用 ${res.reused} 块`
+        : '当前项目向量已齐备（或已有后台任务正在同步）',
+    )
+  } catch (err: any) {
+    notify(err?.message || '触发向量补齐失败', 'error')
+  } finally {
+    syncingProjectEmb.value = false
+  }
+}
+
+function onMarkdownClick(ev: MouseEvent) {
+  const target = ev.target as HTMLElement | null
+  if (!target || target.tagName !== 'IMG') return
+  const img = target as HTMLImageElement
+  if (!img.src) return
+  lightbox.value = {
+    open: true,
+    src: img.src,
+    alt: img.alt || '',
+    scale: 1,
+  }
+}
+
+function closeLightbox() {
+  lightbox.value.open = false
+}
+
+function buildUnifiedDiff(oldText: string, newText: string, oldLabel: string, newLabel: string): string {
+  const a = (oldText || '').split('\n')
+  const b = (newText || '').split('\n')
+  const n = a.length
+  const m = b.length
+  // Lightweight line diff (exact LCS for moderate docs, prefix/suffix fallback for huge docs)
+  type Op = { type: ' ' | '-' | '+'; line: string }
+  const ops: Op[] = []
+  let start = 0
+  while (start < n && start < m && a[start] === b[start]) start++
+  let endA = n - 1
+  let endB = m - 1
+  while (endA >= start && endB >= start && a[endA] === b[endB]) {
+    endA--
+    endB--
+  }
+  for (let i = 0; i < start; i++) ops.push({ type: ' ', line: a[i] })
+  const midA = a.slice(start, endA + 1)
+  const midB = b.slice(start, endB + 1)
+  if (midA.length * midB.length <= 200_000) {
+    const dp: Int32Array[] = Array.from({ length: midA.length + 1 }, () => new Int32Array(midB.length + 1))
+    for (let i = midA.length - 1; i >= 0; i--) {
+      for (let j = midB.length - 1; j >= 0; j--) {
+        dp[i][j] = midA[i] === midB[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+      }
+    }
+    let i = 0
+    let j = 0
+    while (i < midA.length && j < midB.length) {
+      if (midA[i] === midB[j]) {
+        ops.push({ type: ' ', line: midA[i] })
+        i++
+        j++
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        ops.push({ type: '-', line: midA[i++] })
+      } else {
+        ops.push({ type: '+', line: midB[j++] })
+      }
+    }
+    while (i < midA.length) ops.push({ type: '-', line: midA[i++] })
+    while (j < midB.length) ops.push({ type: '+', line: midB[j++] })
+  } else {
+    for (const line of midA) ops.push({ type: '-', line })
+    for (const line of midB) ops.push({ type: '+', line })
+  }
+  for (let i = endA + 1; i < n; i++) ops.push({ type: ' ', line: a[i] })
+  if (!ops.some((o) => o.type !== ' ')) return ''
+
+  const out: string[] = [`--- a/${oldLabel}`, `+++ b/${newLabel}`]
+  const ctx = 3
+  let idx = 0
+  let oldLn = 1
+  let newLn = 1
+  while (idx < ops.length) {
+    if (ops[idx].type === ' ') {
+      oldLn++
+      newLn++
+      idx++
+      continue
+    }
+    const hStart = Math.max(0, idx - ctx)
+    let hEnd = idx
+    let lastDiff = idx
+    while (hEnd < ops.length) {
+      if (ops[hEnd].type !== ' ') lastDiff = hEnd
+      if (hEnd - lastDiff > ctx * 2) break
+      hEnd++
+    }
+    hEnd = Math.min(ops.length, lastDiff + ctx + 1)
+    let sOld = 1
+    let sNew = 1
+    for (let k = 0; k < hStart; k++) {
+      if (ops[k].type !== '+') sOld++
+      if (ops[k].type !== '-') sNew++
+    }
+    let cOld = 0
+    let cNew = 0
+    const body: string[] = []
+    for (let k = hStart; k < hEnd; k++) {
+      const op = ops[k]
+      if (op.type !== '+') cOld++
+      if (op.type !== '-') cNew++
+      body.push(`${op.type}${op.line}`)
+    }
+    out.push(`@@ -${sOld},${cOld} +${sNew},${cNew} @@`)
+    out.push(...body)
+    for (let k = idx; k < hEnd; k++) {
+      if (ops[k].type !== '+') oldLn++
+      if (ops[k].type !== '-') newLn++
+    }
+    idx = hEnd
+  }
+  return out.join('\n')
+}
+
+function openDraftDiffModal() {
+  if (!draftTargetDoc.value || !currentDoc.value) return
+  draftDiffText.value = buildUnifiedDiff(
+    draftTargetDoc.value.content || '',
+    currentDoc.value.content || '',
+    draftTargetDoc.value.path,
+    currentDoc.value.path,
+  )
+  draftDiffModalOpen.value = true
+}
+
+watch(
+  () => [props.projectId, currentDoc.value?.path, currentDoc.value?.rev] as const,
+  async ([pid, docPath]) => {
+    draftTargetDoc.value = null
+    if (!pid || !docPath || !docPath.startsWith('drafts/')) return
+    const targetPath = docPath.slice('drafts/'.length)
+    if (!targetPath) return
+    try {
+      const target = await fetchKbDocument(pid, targetPath)
+      if (currentDoc.value?.path === docPath && !target.is_deleted) {
+        draftTargetDoc.value = target
+      }
+    } catch {
+      draftTargetDoc.value = null
+    }
+  },
+)
 
 watch(
   () => props.projectId,
@@ -2025,6 +2343,94 @@ defineExpose({
   font-size: 12.5px;
   color: rgba(0, 0, 0, 0.46);
   line-height: 1.55;
+}
+
+.vb-draft-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  background: rgba(59, 130, 246, 0.08);
+  border-bottom: 1px solid rgba(59, 130, 246, 0.22);
+  color: #1d4ed8;
+  font-size: 12.5px;
+  flex-wrap: wrap;
+}
+
+.vb-markdown :deep(img) {
+  cursor: zoom-in;
+  transition: opacity 0.14s ease;
+  &:hover {
+    opacity: 0.92;
+  }
+}
+
+.vb-lightbox-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 4200;
+  background: rgba(10, 15, 28, 0.88);
+  backdrop-filter: blur(6px);
+  display: flex;
+  flex-direction: column;
+}
+
+.vb-lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  color: #f8fafc;
+  background: rgba(15, 23, 42, 0.72);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.vb-lightbox-title {
+  font-size: 13px;
+  color: rgba(248, 250, 252, 0.9);
+}
+
+.vb-lightbox-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vb-lb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  font-size: 12px;
+  cursor: pointer;
+  &:hover {
+    background: rgba(255, 255, 255, 0.18);
+  }
+}
+
+.vb-lightbox-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.vb-lightbox-img {
+  max-width: 90vw;
+  max-height: 82vh;
+  border-radius: 8px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  transition: transform 0.16s ease;
+  transform-origin: center center;
 }
 
 .vb-spin {

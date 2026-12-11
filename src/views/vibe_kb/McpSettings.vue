@@ -259,6 +259,57 @@
       </section>
     </div>
 
+    <!-- Newly Issued Token Modal (Mandatory One-Time Copy Opportunity) -->
+    <VibeModal
+      :open="tokenModal.open"
+      title="MCP 访问凭证已签发"
+      :subtitle="`凭证名称：${tokenModal.name}（${tokenModal.prefix}…）· 明文 Token 仅在当前弹窗展示一次，关闭后无法再次查看。`"
+      width="580px"
+      @close="attemptCloseTokenModal"
+    >
+      <div class="vb-issued-modal-body">
+        <div class="vb-issued-warn">
+          <TriangleAlert :size="15" :stroke-width="2" />
+          <span>请立即复制保存下方 Token 或完整客户端配置；关闭弹窗后内存中的明文将立即清除。</span>
+        </div>
+
+        <div class="vb-issued-block">
+          <div class="vb-issued-label">明文 Bearer Token</div>
+          <div class="vb-issued-code-row">
+            <code class="vb-mono">{{ createdToken }}</code>
+            <button type="button" class="vb-btn vb-btn--primary vb-btn--sm" @click="copyCreatedToken">
+              <Copy :size="13" :stroke-width="2" />
+              <span>{{ tokenModal.copied ? '已复制 Token' : '复制 Token' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="vb-issued-block">
+          <div class="vb-issued-label-row">
+            <span class="vb-issued-label">已自动填入 Token 的客户端配置（{{ snippetTabs.find((t) => t.key === activeSnippet)?.label }}）</span>
+            <button type="button" class="vb-btn vb-btn--sm" @click="copyCreatedSnippet">
+              <Copy :size="12" :stroke-width="2" />
+              <span>复制完整配置</span>
+            </button>
+          </div>
+          <pre class="vb-issued-pre vb-mono"><code>{{ currentSnippet }}</code></pre>
+        </div>
+
+        <p v-if="tokenModal.closeWarnArmed && !tokenModal.copied" class="vb-issued-close-warn">
+          你尚未点击复制按钮，确认直接关闭并永久隐藏该明文 Token 吗？再次点击「确认关闭」将关闭弹窗。
+        </p>
+      </div>
+      <template #footer>
+        <button type="button" class="vb-btn vb-btn--primary" @click="copyCreatedToken">
+          <Copy :size="13" :stroke-width="2" />
+          <span>复制 Token</span>
+        </button>
+        <button type="button" class="vb-btn" @click="attemptCloseTokenModal">
+          {{ tokenModal.copied ? '我已保存，关闭' : tokenModal.closeWarnArmed ? '确认关闭' : '关闭' }}
+        </button>
+      </template>
+    </VibeModal>
+
     <!-- Revoke Confirmation Modal -->
     <VibeModal
       :open="revokeModal.open"
@@ -267,6 +318,11 @@
       width="460px"
       @close="revokeModal.open = false"
     >
+      <div v-if="revokeModal.item" class="vb-revoke-meta vb-mono">
+        <span>累计调用 {{ revokeModal.item.call_count ?? 0 }} 次</span>
+        <span>·</span>
+        <span>最近使用 {{ formatTime(revokeModal.item.last_used_at) }}</span>
+      </div>
       <p class="vb-revoke-note">撤销操作不可恢复，如需继续接入请重新签发新凭证。</p>
       <template #footer>
         <button type="button" class="vb-btn" @click="revokeModal.open = false">取消</button>
@@ -343,6 +399,37 @@ const revokeModal = reactive<{
   open: false,
   item: null,
 })
+
+const tokenModal = reactive({
+  open: false,
+  name: '',
+  prefix: '',
+  copied: false,
+  closeWarnArmed: false,
+})
+
+async function copyCreatedToken() {
+  if (!createdToken.value) return
+  await copyText(createdToken.value, '明文 Token 已复制')
+  tokenModal.copied = true
+  tokenModal.closeWarnArmed = false
+}
+
+async function copyCreatedSnippet() {
+  await copyText(currentSnippet.value, '含当前 Token 的完整配置已复制')
+  tokenModal.copied = true
+  tokenModal.closeWarnArmed = false
+}
+
+function attemptCloseTokenModal() {
+  if (!tokenModal.copied && !tokenModal.closeWarnArmed) {
+    tokenModal.closeWarnArmed = true
+    return
+  }
+  tokenModal.open = false
+  tokenModal.closeWarnArmed = false
+  createdToken.value = ''
+}
 
 const expiryOptions: VibeSelectOption<number>[] = [
   { value: 30, label: '30 天', sublabel: '适合短期协作或临时验证' },
@@ -515,8 +602,13 @@ async function handleCreate() {
       expires_in_days: form.expires_in_days,
     })
     createdToken.value = res.token
+    tokenModal.name = res.credential?.name || form.name.trim()
+    tokenModal.prefix = res.credential?.token_prefix || res.token.slice(0, 14)
+    tokenModal.copied = false
+    tokenModal.closeWarnArmed = false
+    tokenModal.open = true
     form.name = ''
-    notify('个人 MCP 凭证已签发')
+    notify('个人 MCP 凭证已签发，请在弹窗中立即复制')
     await load()
   } catch (err: any) {
     errorMsg.value = err?.message || '创建 MCP 凭证失败'
@@ -1173,6 +1265,93 @@ onMounted(() => {
   background: #f5f5f7;
   color: rgba(0, 0, 0, 0.48);
   font-size: 13px;
+}
+
+.vb-revoke-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.04);
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.68);
+}
+
+.vb-issued-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vb-issued-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.12);
+  color: #92400e;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.vb-issued-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vb-issued-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vb-issued-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.vb-issued-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.06);
+
+  code {
+    font-size: 12.5px;
+    word-break: break-all;
+    color: #065f46;
+  }
+}
+
+.vb-issued-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.vb-issued-close-warn {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.1);
+  color: #dc2626;
+  font-size: 12.5px;
 }
 
 .vb-revoke-note {

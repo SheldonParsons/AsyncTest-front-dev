@@ -747,6 +747,113 @@ export async function downloadMcpAuditDiagnostics(
   }
 }
 
+export interface KbHealthDuplicatePair {
+  path_a: string
+  title_a: string
+  path_b: string
+  title_b: string
+  similarity: number
+}
+
+export interface KbHealthHeavyDoc {
+  path: string
+  title: string
+  size_bytes: number
+  size_kb: number
+}
+
+export interface KbHealthUnstructuredDoc {
+  path: string
+  title: string
+  size_bytes: number
+}
+
+export interface KbHealthStaleDoc {
+  path: string
+  title: string
+  updated_at: string
+  days_stale: number
+}
+
+export interface KbHealthAuditReport {
+  ok: boolean
+  project_id: number
+  latency_ms: number
+  summary: {
+    active_docs: number
+    deleted_docs: number
+    total_chunks: number
+    embedded_chunks: number
+    coverage_pct: number
+    duplicate_pairs_count: number
+    heavy_docs_count: number
+    unstructured_docs_count: number
+    stale_docs_count: number
+    local_assets_count: number
+    orphan_assets_count: number
+  }
+  duplicate_pairs: KbHealthDuplicatePair[]
+  heavy_docs: KbHealthHeavyDoc[]
+  unstructured_docs: KbHealthUnstructuredDoc[]
+  stale_docs: KbHealthStaleDoc[]
+  orphan_assets: string[]
+}
+
+export interface KbPruneOrphansResult {
+  ok: boolean
+  dry_run: boolean
+  project_id: number
+  orphan_count?: number
+  orphan_refs?: string[]
+  deleted_count?: number
+  deleted_refs?: string[]
+  freed_bytes?: number
+}
+
+export interface McpBlindSpotItem {
+  query: string
+  count: number
+  user_count: number
+  last_seen: string
+  project_ids: number[]
+  project_names: string[]
+}
+
+export interface McpBlindSpotsResponse {
+  ok: boolean
+  days: number
+  project_id: number | null
+  scanned_search_calls: number
+  total_zero_hit_calls: number
+  unique_blind_spots: number
+  items: McpBlindSpotItem[]
+}
+
+export async function fetchProjectHealthAudit(projectId: number): Promise<KbHealthAuditReport> {
+  return harnessRequest<KbHealthAuditReport>('GET', `/vibe-kb/projects/${projectId}/health-audit`)
+}
+
+export async function pruneProjectOrphanAssets(
+  projectId: number,
+  dryRun = false,
+): Promise<KbPruneOrphansResult> {
+  return harnessRequest<KbPruneOrphansResult>('POST', `/vibe-kb/projects/${projectId}/assets/prune-orphans`, {
+    dry_run: dryRun,
+  })
+}
+
+export async function fetchMcpBlindSpots(
+  params: { days?: number; project_id?: number } = {},
+): Promise<McpBlindSpotsResponse> {
+  return harnessRequest<McpBlindSpotsResponse>(
+    'GET',
+    withQuery('/vibe-kb/mcp/audit-logs/blind-spots', {
+      days: params.days || 30,
+      project_id: params.project_id || undefined,
+    }),
+  )
+}
+
 export async function pruneMcpAuditLogs(payload: {
   scope: 'older_than_days' | 'before_date' | 'all'
   days?: number

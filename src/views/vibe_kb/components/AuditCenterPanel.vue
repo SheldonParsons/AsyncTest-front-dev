@@ -306,6 +306,14 @@
           <div class="vb-mcp-action-row">
             <button
               type="button"
+              class="vb-btn vb-btn--sm"
+              @click="blindSpotsOpen = true"
+            >
+              <Compass :size="13" :stroke-width="2" />
+              <span>知识盲区 Top 20</span>
+            </button>
+            <button
+              type="button"
               class="vb-btn vb-btn--primary vb-btn--sm"
               :disabled="Boolean(exportingDiagnostics) || !mcpLogs.length"
               @click="handleDownloadDiagnostics('json')"
@@ -705,6 +713,12 @@
         </button>
       </template>
     </VibeModal>
+    <!-- Knowledge Blind Spots Modal -->
+    <BlindSpotsModal
+      :open="blindSpotsOpen"
+      :project-id="projectId"
+      @close="blindSpotsOpen = false"
+    />
   </div>
 </template>
 
@@ -713,6 +727,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import {
   ArchiveRestore,
   CircleAlert,
+  Compass,
   Copy,
   Database,
   Download,
@@ -729,6 +744,7 @@ import VibeInput from './VibeInput.vue'
 import VibeSelect, { type VibeSelectOption } from './VibeSelect.vue'
 import VibeModal from './VibeModal.vue'
 import VibeDiffViewer from './VibeDiffViewer.vue'
+import BlindSpotsModal from './BlindSpotsModal.vue'
 import {
   downloadMcpAuditDiagnostics,
   fetchMcpAuditLogs,
@@ -765,6 +781,7 @@ const deletedDocs = computed<KbDeletedDocumentItem[]>(() => auditData.value?.del
 const expandedDiffs = ref<Set<string>>(new Set())
 
 const mcpLogsData = ref<McpAuditLogsResponse | null>(null)
+const blindSpotsOpen = ref(false)
 const mcpLogs = ref<McpAuditLogItem[]>([])
 const selectedMcpLog = ref<McpAuditLogItem | null>(null)
 const exportingDiagnostics = ref<'' | 'json' | 'md'>('')
