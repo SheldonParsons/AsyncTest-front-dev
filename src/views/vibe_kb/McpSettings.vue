@@ -264,7 +264,7 @@
       :open="tokenModal.open"
       title="MCP 访问凭证已签发"
       :subtitle="`凭证名称：${tokenModal.name}（${tokenModal.prefix}…）· 明文 Token 仅在当前弹窗展示一次，关闭后无法再次查看。`"
-      width="580px"
+      width="640px"
       @close="attemptCloseTokenModal"
     >
       <div class="vb-issued-modal-body">
@@ -277,7 +277,7 @@
           <div class="vb-issued-label">明文 Bearer Token</div>
           <div class="vb-issued-code-row">
             <code class="vb-mono">{{ createdToken }}</code>
-            <button type="button" class="vb-btn vb-btn--primary vb-btn--sm" @click="copyCreatedToken">
+            <button type="button" class="vb-btn vb-btn--primary vb-btn--sm vb-shrink-0" @click="copyCreatedToken">
               <Copy :size="13" :stroke-width="2" />
               <span>{{ tokenModal.copied ? '已复制 Token' : '复制 Token' }}</span>
             </button>
@@ -300,9 +300,9 @@
         </p>
       </div>
       <template #footer>
-        <button type="button" class="vb-btn vb-btn--primary" @click="copyCreatedToken">
+        <button type="button" class="vb-btn vb-btn--primary" @click="copyCreatedSnippet">
           <Copy :size="13" :stroke-width="2" />
-          <span>复制 Token</span>
+          <span>复制完整配置</span>
         </button>
         <button type="button" class="vb-btn" @click="attemptCloseTokenModal">
           {{ tokenModal.copied ? '我已保存，关闭' : tokenModal.closeWarnArmed ? '确认关闭' : '关闭' }}
@@ -326,7 +326,7 @@
       <p class="vb-revoke-note">撤销操作不可恢复，如需继续接入请重新签发新凭证。</p>
       <template #footer>
         <button type="button" class="vb-btn" @click="revokeModal.open = false">取消</button>
-        <button type="button" class="vb-btn vb-btn--danger" :disabled="revoking" @click="confirmRevoke">
+        <button type="button" class="vb-btn vb-btn--danger-solid" :disabled="revoking" @click="confirmRevoke">
           {{ revoking ? '撤销中…' : '确认立即撤销' }}
         </button>
       </template>
@@ -1320,17 +1320,23 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   padding: 9px 11px;
   border-radius: 8px;
   border: 1px solid rgba(16, 185, 129, 0.35);
   background: rgba(16, 185, 129, 0.06);
 
   code {
+    min-width: 0;
+    flex: 1;
     font-size: 12.5px;
     word-break: break-all;
     color: #065f46;
   }
+}
+
+.vb-shrink-0 {
+  flex-shrink: 0;
 }
 
 .vb-issued-pre {

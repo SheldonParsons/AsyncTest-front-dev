@@ -92,13 +92,14 @@
           <div class="vb-meta-actions">
             <button
               type="button"
-              class="vb-ghost-ico"
+              class="vb-rail-pill-btn"
               aria-label="项目知识库健康体检"
               title="健康体检（重复/超重/无结构/陈旧/孤儿图）"
               :disabled="!projectId"
               @click="healthAuditOpen = true"
             >
-              <Activity :size="13" :stroke-width="2" />
+              <Activity :size="12" :stroke-width="2" />
+              <span>健康体检</span>
             </button>
             <button
               v-if="canViewAudit"
@@ -1477,7 +1478,34 @@ defineExpose({
 .vb-meta-actions {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
+}
+
+.vb-rail-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid rgba(0, 113, 227, 0.22);
+  border-radius: 980px;
+  background: rgba(0, 113, 227, 0.08);
+  color: #0066cc;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+
+  &:hover:not(:disabled) {
+    background: rgba(0, 113, 227, 0.15);
+    border-color: rgba(0, 113, 227, 0.38);
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 }
 
 .vb-ghost-ico {

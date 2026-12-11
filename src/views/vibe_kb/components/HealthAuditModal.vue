@@ -133,7 +133,7 @@
               <button
                 v-if="canViewAudit"
                 type="button"
-                class="vb-btn vb-btn--danger vb-btn--sm"
+                :class="confirmOrphan ? 'vb-btn vb-btn--danger-solid vb-btn--sm' : 'vb-btn vb-btn--danger vb-btn--sm'"
                 :disabled="pruningOrphans"
                 @click="onPruneOrphans"
               >

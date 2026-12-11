@@ -18,36 +18,48 @@
             </p>
           </div>
 
-          <div class="vb-audit-subtabs" role="tablist">
+          <div class="vb-audit-head-controls">
+            <div class="vb-audit-subtabs" role="tablist">
+              <button
+                type="button"
+                class="vb-subtab"
+                :class="{ active: subTab === 'changes' }"
+                @click="subTab = 'changes'"
+              >
+                <History :size="14" :stroke-width="2" />
+                <span>变更审计</span>
+                <span v-if="auditData" class="vb-sub-cnt vb-mono">{{ auditData.stats.total_revisions }}</span>
+              </button>
+              <button
+                type="button"
+                class="vb-subtab"
+                :class="{ active: subTab === 'trash' }"
+                @click="subTab = 'trash'"
+              >
+                <ArchiveRestore :size="14" :stroke-width="2" />
+                <span>软删除回收站</span>
+                <span v-if="auditData" class="vb-sub-cnt vb-mono">{{ auditData.stats.deleted_count }}</span>
+              </button>
+              <button
+                type="button"
+                class="vb-subtab"
+                :class="{ active: subTab === 'mcp' }"
+                @click="switchToMcpLogs"
+              >
+                <Terminal :size="14" :stroke-width="2" />
+                <span>MCP 调用流水</span>
+                <span v-if="mcpLogsData" class="vb-sub-cnt vb-mono">{{ mcpLogsData.stats.total_calls }}</span>
+              </button>
+            </div>
+
             <button
               type="button"
-              class="vb-subtab"
-              :class="{ active: subTab === 'changes' }"
-              @click="subTab = 'changes'"
+              class="vb-blindspot-hero-btn"
+              title="查看近 7/30/90 天零命中检索词 Top 20"
+              @click="blindSpotsOpen = true"
             >
-              <History :size="14" :stroke-width="2" />
-              <span>变更审计</span>
-              <span v-if="auditData" class="vb-sub-cnt vb-mono">{{ auditData.stats.total_revisions }}</span>
-            </button>
-            <button
-              type="button"
-              class="vb-subtab"
-              :class="{ active: subTab === 'trash' }"
-              @click="subTab = 'trash'"
-            >
-              <ArchiveRestore :size="14" :stroke-width="2" />
-              <span>软删除回收站</span>
-              <span v-if="auditData" class="vb-sub-cnt vb-mono">{{ auditData.stats.deleted_count }}</span>
-            </button>
-            <button
-              type="button"
-              class="vb-subtab"
-              :class="{ active: subTab === 'mcp' }"
-              @click="switchToMcpLogs"
-            >
-              <Terminal :size="14" :stroke-width="2" />
-              <span>MCP 调用流水</span>
-              <span v-if="mcpLogsData" class="vb-sub-cnt vb-mono">{{ mcpLogsData.stats.total_calls }}</span>
+              <Search :size="13" :stroke-width="2" />
+              <span>知识盲区 Top 20</span>
             </button>
           </div>
         </div>
@@ -1256,6 +1268,36 @@ watch(
   margin: 5px 0 0;
   font-size: 12.8px;
   color: rgba(255, 255, 255, 0.62);
+}
+
+.vb-audit-head-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vb-blindspot-hero-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 980px;
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+
+  &:hover {
+    background: rgba(251, 191, 36, 0.24);
+    border-color: rgba(251, 191, 36, 0.68);
+    color: #fef3c7;
+  }
 }
 
 .vb-audit-subtabs {
