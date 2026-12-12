@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 const DEFAULT_BUCKET = 'asynctest';
 const DEFAULT_ENDPOINT = 'oss-cn-shenzhen.aliyuncs.com';
 const DEFAULT_KEEP_VERSIONS = 3;
+const DEFAULT_KEEP_BLOCKMAPS = 20;
 const CHANNEL_PREFIX_RE = /^core\/updates\/[^/]+\/[^/]+\/[^/]+\/$/;
 const DELETE_BATCH_LIMIT = 1000;
 
@@ -435,12 +436,14 @@ export function planPrune({
   objects,
   manifestsByKey,
   keepVersions = DEFAULT_KEEP_VERSIONS,
+  keepBlockmaps = DEFAULT_KEEP_BLOCKMAPS,
   productPrefix = 'AsyncTest',
 }) {
   const normalizedPrefix = normalizeChannelPrefix(prefix);
   if (!Number.isInteger(keepVersions) || keepVersions < 1) {
     throw new Error(`keepVersions must be a positive integer, got: ${keepVersions}`);
   }
+  const effectiveKeepBlockmaps = Math.max(keepVersions, Number.isInteger(keepBlockmaps) && keepBlockmaps >= 1 ? keepBlockmaps : keepVersions);
 
   const protectedKeys = new Set();
   const protectedVersions = new Set();
@@ -529,15 +532,23 @@ export function planPrune({
     protectedVersions.add(ver.version);
   }
 
+  const protectedBlockmapVersions = new Set(protectedVersions);
+  for (const ver of discoveredVersionsDesc.slice(0, effectiveKeepBlockmaps)) {
+    protectedBlockmapVersions.add(ver.version);
+  }
+
   const keepArtifacts = [];
   const deleteList = [];
 
   for (const ver of discoveredVersionsDesc) {
     const group = versionArtifacts.get(ver.version);
     const isProtectedVersion = protectedVersions.has(ver.version);
+    const isProtectedBlockmap = protectedBlockmapVersions.has(ver.version);
     for (const obj of group.objects) {
       if (isProtectedVersion || protectedKeys.has(obj.key)) {
         keepArtifacts.push({ ...obj, version: ver.version, reason: isProtectedVersion ? 'kept_version' : 'manifest_referenced' });
+      } else if (isProtectedBlockmap && obj.key.endsWith('.blockmap')) {
+        keepArtifacts.push({ ...obj, version: ver.version, reason: 'kept_blockmap' });
       } else {
         // Hard safety checks before adding to deleteList
         if (!obj.key.startsWith(normalizedPrefix) || obj.key.endsWith('/') || obj.key.slice(normalizedPrefix.length).includes('/')) {
@@ -553,10 +564,14 @@ export function planPrune({
   return {
     prefix: normalizedPrefix,
     keepVersions,
+    keepBlockmaps: effectiveKeepBlockmaps,
     manifests: manifestSummaries,
     discoveredVersions: discoveredVersionsDesc.map((v) => v.version),
     keptVersions: discoveredVersionsDesc
       .filter((v) => protectedVersions.has(v.version))
+      .map((v) => v.version),
+    keptBlockmapVersions: discoveredVersionsDesc
+      .filter((v) => protectedBlockmapVersions.has(v.version))
       .map((v) => v.version),
     prunedVersions: discoveredVersionsDesc
       .filter((v) => !protectedVersions.has(v.version))
@@ -577,6 +592,7 @@ export async function runPrune({
   ossClient,
   prefix,
   keepVersions = DEFAULT_KEEP_VERSIONS,
+  keepBlockmaps = DEFAULT_KEEP_BLOCKMAPS,
   dryRun = false,
   productPrefix = 'AsyncTest',
   maxKeys = 1000,
@@ -607,6 +623,7 @@ export async function runPrune({
     objects,
     manifestsByKey,
     keepVersions,
+    keepBlockmaps,
     productPrefix,
   });
 
@@ -626,6 +643,7 @@ export function parseCliArgs(argv, env = process.env) {
     os: '',
     arch: '',
     keep: Number(env.KEEP_VERSIONS || DEFAULT_KEEP_VERSIONS),
+    keepBlockmaps: Number(env.KEEP_BLOCKMAPS || DEFAULT_KEEP_BLOCKMAPS),
     dryRun: false,
     bucket: env.OSS_BUCKET || DEFAULT_BUCKET,
     endpoint: env.OSS_ENDPOINT || DEFAULT_ENDPOINT,
@@ -648,6 +666,8 @@ export function parseCliArgs(argv, env = process.env) {
       args.arch = argv[++i] || '';
     } else if (token === '--keep') {
       args.keep = Number(argv[++i]);
+    } else if (token === '--keep-blockmaps') {
+      args.keepBlockmaps = Number(argv[++i]);
     } else if (token === '--bucket') {
       args.bucket = argv[++i] || '';
     } else if (token === '--endpoint') {
@@ -700,6 +720,7 @@ async function main() {
     ossClient,
     prefix: normalizedPrefix,
     keepVersions: cli.keep,
+    keepBlockmaps: cli.keepBlockmaps,
     dryRun: cli.dryRun,
   });
 
@@ -709,7 +730,7 @@ async function main() {
   }
 
   const modeLabel = result.dryRun ? '[DRY-RUN]' : '[PRUNE]';
-  console.log(`${modeLabel} Channel: ${result.prefix} (keep=${result.keepVersions})`);
+  console.log(`${modeLabel} Channel: ${result.prefix} (keep=${result.keepVersions}, keepBlockmaps=${result.keepBlockmaps})`);
   console.log(
     `  Manifests: ${result.manifests.map((m) => `${path.posix.basename(m.key)}=${m.version}`).join(', ')}`
   );

@@ -131,7 +131,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import WinWindowControls from '@/components/layout/headers/WinWindowControls.vue';
 import type { CallResult, ScreenResult, TestbayApi, TestbayStatus } from './types';
-import testbayMark from './assets/testbay_full.png';
+import testbayMark from './assets/testbay_full.webp';
 import DevicePanel from './components/DevicePanel.vue';
 import EnvPanel from './components/EnvPanel.vue';
 import AppPanel from './components/AppPanel.vue';

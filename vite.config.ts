@@ -80,14 +80,15 @@ export default defineConfig({
       },
     }),
     (monacoEditorPlugin as any).default({
-      // 这里的列表是 Worker，Python 没有 Worker，所以去掉 python
-      languageWorkers: ['editorWorkerService', 'typescript', 'json'],
+      // 这里的列表是 Worker，Python 没有 Worker；且项目未使用 TS/JS 编辑器，移除 typescript worker（省 8.6 MB）
+      languageWorkers: ['editorWorkerService', 'json'],
       // 强制指定你需要的高亮语言（防止默认加载全部）
-      languages: ['json', 'typescript', 'python']
+      languages: ['json', 'python']
     }),
     vitePluginCompression({
       verbose: true,
-      disable: false,
+      // Electron 走 file:// 读取 app.asar，从不使用 .gz，关闭可立省 ~5.3 MB 不可压缩冗余体积
+      disable: isElectron,
       threshold: 10240,
       algorithm: "gzip",
       ext: ".gz",

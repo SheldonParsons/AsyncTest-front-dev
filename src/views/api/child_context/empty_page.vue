@@ -4,7 +4,7 @@
       ><img
         class="logo-img g-unselect empty-img"
         style="height: inherit"
-        src="@/assets/img/projectStyle/bird-main-2.png"
+        src="@/assets/img/projectStyle/bird-main-2.webp"
         alt="empty"
     /></span>
     <div @click="open_summary" class="opening">

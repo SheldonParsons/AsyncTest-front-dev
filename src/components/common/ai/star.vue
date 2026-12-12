@@ -2,7 +2,7 @@
   <div class="star-div">
     <img
       class="magic"
-      src="@/assets/logo/simple-colorful-logo.png"
+      src="@/assets/logo/simple-colorful-logo.webp"
       alt=""
     />
   </div>

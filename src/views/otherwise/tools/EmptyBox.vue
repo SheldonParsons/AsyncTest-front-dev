@@ -32,7 +32,7 @@ function showTips() {
 <style lang="scss" scoped>
 .tool {
   cursor: pointer;
-  background-image: url('@/assets/img/projectStyle/l-bg-5.png');
+  background-image: url('@/assets/img/projectStyle/l-bg-5.webp');
   height: var(--dyToolsHeight);
   width: var(--dyToolsWidth);
   //   margin-left: 20px;

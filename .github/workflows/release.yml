@@ -142,6 +142,10 @@ jobs:
 
           strip -x *.node || true
 
+      - name: Prepare Pyright runtime bundle (mac)
+        shell: bash
+        run: yarn prepare:pyright
+
       - name: Vite build
         shell: bash
         env:
@@ -331,6 +335,7 @@ jobs:
           OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
           APP_ENV: ${{ steps.env.outputs.APP_ENV }}
           KEEP_VERSIONS: "3"
+          KEEP_BLOCKMAPS: "20"
         run: |
           set -euo pipefail
           node scripts/prune-oss-updates.mjs --prefix "core/updates/${APP_ENV}/mac/${{ matrix.arch }}/"
@@ -435,6 +440,10 @@ jobs:
             echo "VITE_MODE=internal" >> $GITHUB_OUTPUT
           fi
 
+      - name: Prepare Pyright runtime bundle (win)
+        shell: bash
+        run: yarn prepare:pyright
+
       - name: Vite build
         shell: bash
         env:
@@ -536,6 +545,7 @@ jobs:
           OSS_ENDPOINT: ${{ secrets.OSS_ENDPOINT }}
           APP_ENV: ${{ steps.env.outputs.APP_ENV }}
           KEEP_VERSIONS: "3"
+          KEEP_BLOCKMAPS: "20"
         run: |
           node scripts/prune-oss-updates.mjs --prefix "core/updates/$env:APP_ENV/win/x64/"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

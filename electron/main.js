@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { installProcessOutputSafety } from './processOutputSafety.node.js';
 import { writeStartupFailure } from './startupFailure.node.js';
 
-import { initUpdater } from './updater.js';
+import { initUpdater, stopUpdater } from './updater.js';
 import { WindowManager } from './windowManager.js';
 import { initAmindMain } from './amind/ipcMain.node.js';
 import { initGeneratorMain } from './generator/ipcMain.node.js';
@@ -104,7 +104,8 @@ let amindMain = null;
 // ===== 单实例锁（Windows 必需）=====
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
-  app.quit();
+  // 立即退出，避免第二实例继续初始化窗口/端口/管道导致更新交接期异常
+  app.exit(0);
 }
 
 // ===== 打开文件：多入口统一调度（pending + 去重，避免兜底重复触发）=====
@@ -438,6 +439,8 @@ ipcMain.handle('wm:open', async (event, options) => {
       });
     }
     win.once('closed', () => {
+      // 退出或更新重装期间严禁反向拉起主窗口，避免窗口销毁竞态引发 Windows 崩溃
+      if (isQuitting || isQuitApproved || isQuittingForUpdate()) return;
       // 兜底：关掉子窗口后，若主窗口不可见，立即恢复，避免「像整个 app 都退了」
       if (key !== 'main' && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
         mainWindow.show();
@@ -756,8 +759,51 @@ ipcMain.handle('wm:popupMenu', async (event, options = {}) => {
   });
 });
 
+async function prepareForUpdateInstall() {
+  // 1. 若有思维导图等需要未保存确认的子窗口，在拉起安装器之前先完成确认，
+  //    避免 app.quit() 被 beforeClose 阻塞进而触发 NSIS 强杀进程。
+  for (const key of getManagedChildWindowKeys()) {
+    if (key === 'testbay-workbench') continue;
+    const childWin = windowManager?.get(key);
+    if (!childWin) continue;
+
+    windowManager?.bringToFront(key);
+    const closed = await windowManager.requestManagedClose(key);
+    if (!closed) {
+      return false;
+    }
+  }
+
+  // 2. 确认进入更新退出阶段：标记状态、同步清理子进程与后台桥接，并先隐藏窗口减少闪烁与竞态
+  isQuitApproved = true;
+  isQuitting = true;
+  app['__isQuittingForUpdate'] = true;
+
+  stopUpdater();
+  cleanupLsp();
+  cleanupPythonRunner();
+  cleanupTestbay();
+  try { mindMcpBridge?.close?.(); } catch {}
+
+  if (reportMain?.close) {
+    await Promise.race([
+      Promise.resolve(reportMain.close()).catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
+  }
+
+  for (const win of BrowserWindow.getAllWindows()) {
+    try {
+      if (win && !win.isDestroyed()) win.hide();
+    } catch {}
+  }
+
+  return true;
+}
+
 // ===== App 生命周期 =====
 let startupStage = '等待应用准备';
+if (gotLock) {
 app.whenReady().then(async () => {
   startupStage = '初始化报告服务';
   reportMain = await initReportMain();
@@ -795,7 +841,7 @@ app.whenReady().then(async () => {
   }
 
   startupStage = '初始化自动更新';
-  initUpdater(win);
+  initUpdater(win, { prepareForUpdateInstall });
   ipcMain.emit('check-for-update');
 }).catch(error => {
   const { message, logPath } = writeStartupFailure({
@@ -810,6 +856,7 @@ app.whenReady().then(async () => {
     ].join('\n\n'));
   } finally { app.exit(1); }
 });
+}
 
 app.on('activate', () => {
   if (shouldRestoreMainWindowOnActivate()) {
@@ -823,6 +870,7 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', (event) => {
+  stopUpdater();
   cleanupLsp();
   cleanupPythonRunner();
   cleanupTestbay();
