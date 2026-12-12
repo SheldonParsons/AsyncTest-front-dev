@@ -3,7 +3,7 @@
   "description": "AsyncTest Platform",
   "author": "Sheldon <leesheldonparsons@gmail.com>",
   "private": true,
-  "version": "3.7.5",
+  "version": "3.8.0",
   "type": "module",
   "packageManager": "yarn@1.22.22",
   "engines": {
@@ -27,7 +27,7 @@
       }
     ],
     "releaseInfo": {
-      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 优化：优化界面交互细节与基础使用体验。\\n#### 修复：修复已知问题，提升整体运行稳定性。\",\"publishDate\":\"2026-12-11\"}"
+      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 优化：全面精简客户端安装包与本地磁盘占用，进一步提升后续增量更新速度与命中率。\\n#### 优化：Windows 端自动更新升级为静默覆盖并自动重启，大幅缩短更新安装等待时间。\\n#### 修复：修复 Windows 端更新重装与多窗口退出时偶发卡顿、跨盘符覆盖异常及崩溃问题。\",\"publishDate\":\"2026-12-12\"}"
     },
     "publish": [
       {
