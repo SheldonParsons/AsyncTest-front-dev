@@ -28,6 +28,15 @@ const DEVICE_DEPENDENT_KEYS = new Set(['adb_keyboard']);
  * 放进「需要你在系统里处理」会让人误以为要手动操作。
  */
 const HANDLED_LATER_KEYS = new Set(['avd']);
+/**
+ * 系统级检查项。
+ *
+ * 这几项（虚拟化、硬件加速、磁盘）**检测结论并不可靠**：`emulator -accel-check`
+ * 在 AEHD 被占用、WHPX 已启用但返回非 0 等情况下都会报不通过，而模拟器实际能跑。
+ * 所以它们不该出现在引导第 3 步的「你要处理」清单里 —— 那是纯心理压力。
+ * 归到 `kind: 'system'`，界面默认折叠成一行灰字，环境面板里才给明细。
+ */
+const SYSTEM_KEYS = new Set(['virtualization', 'acceleration', 'disk']);
 
 /** 引导状态文件路径 */
 export function statePath() {
@@ -123,6 +132,8 @@ export function planFor(report, config) {
       continue;
     }
     const entry = { ...item };
+    // system：检测结论不可靠、默认折叠；device：设备侧包（adb install），第 6 步补
+    entry.kind = SYSTEM_KEYS.has(key) ? 'system' : 'device';
     if (deferred.has(key)) entry.action = '这项要先把模拟器启动起来（第 5 步），回来再装';
     manual.push(entry);
   }
@@ -137,6 +148,7 @@ export function planFor(report, config) {
       key,
       label,
       level: 'recommended',
+      kind: 'device',
       action: '这项要先把模拟器启动起来（第 5 步），回来再装',
     });
   }
@@ -150,7 +162,7 @@ export function planFor(report, config) {
       : '先把模拟器启动起来（第 5 步），再回来装中文输入法';
     const existing = manual.find((item) => item?.key === 'adb_keyboard');
     if (existing) existing.action = action;
-    else manual.push({ key: 'adb_keyboard', label, level: 'recommended', action });
+    else manual.push({ key: 'adb_keyboard', label, level: 'recommended', kind: 'device', action });
   }
 
   const avds = Array.isArray(report?.avds) ? report.avds : [];

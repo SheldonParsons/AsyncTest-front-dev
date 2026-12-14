@@ -1,9 +1,14 @@
 <template>
-  <div v-if="visible" class="ob-mask" role="dialog" aria-modal="true" aria-label="首次启动引导">
+  <div v-if="visible" class="ob-mask" role="dialog" aria-modal="true" aria-label="首次启动引导" @click.self="requestClose">
     <div class="ob-card">
       <header class="ob-head">
         <span class="ob-step">{{ stepLabel }}</span>
-        <span class="ob-count">{{ step }} / {{ STEPS }}</span>
+        <span class="ob-head-right">
+          <span class="ob-count">{{ step }} / {{ STEPS }}</span>
+          <button class="ob-close" type="button" title="关闭（Esc）" aria-label="关闭引导" @click="requestClose">
+            <X :size="14" />
+          </button>
+        </span>
       </header>
 
       <p class="ob-kicker">{{ kicker }}</p>
@@ -58,12 +63,17 @@
             <span class="ob-row-label">{{ item.label }}</span>
             <em class="ob-tag">可自动安装</em>
           </div>
-          <div v-if="manualItems.length" class="ob-divider">以下几项需要你处理（勾选表示已知晓）：</div>
-          <label v-for="item in manualItems" :key="item.key" class="ob-row ob-row-check">
-            <input v-model="acked" type="checkbox" :value="item.key" />
-            <span class="ob-row-label">{{ item.label }}</span>
-            <em class="ob-row-note">{{ item.action || '按提示处理' }}</em>
-          </label>
+          <!-- 系统级项默认折叠成一行灰字：检测结论不可靠，展开只会制造压力 -->
+          <button v-if="systemItems.length" class="ob-note" type="button" @click="showSystem = !showSystem">
+            {{ showSystem ? '收起系统级检查' : `另有 ${systemItems.length} 项系统级检查未通过 · 不影响使用` }}
+          </button>
+          <template v-if="showSystem">
+            <div v-for="item in systemItems" :key="item.key" class="ob-row ob-row-muted">
+              <Circle :size="13" class="tone-idle" />
+              <span class="ob-row-label">{{ item.label }}</span>
+              <em class="ob-row-note">{{ item.action || item.detail || '按提示处理' }}</em>
+            </div>
+          </template>
           <label v-if="autoItems.length" class="ob-license">
             <input v-model="licenseOk" type="checkbox" />
             <span>我同意让掌测舱自动接受 Android SDK 许可（仅限 SDK 组件，不含 AEHD 等系统驱动）</span>
@@ -152,15 +162,22 @@
           <CircleCheck :size="13" class="tone-ok" />
           <span class="ob-row-label">MCP 链路已就绪</span>
         </div>
-        <div class="ob-row">
-          <CircleCheck v-if="keyboardReady" :size="13" class="tone-ok" />
-          <TriangleAlert v-else :size="13" class="tone-warn" />
+        <div v-if="keyboardReady" class="ob-row">
+          <CircleCheck :size="13" class="tone-ok" />
           <span class="ob-row-label">ADBKeyboard 中文输入</span>
-          <em class="ob-row-note">{{ keyboardReady ? '已就绪' : (deviceOnline ? '未安装（可选）' : '需设备在线才能装') }}</em>
+          <em class="ob-row-note">已就绪</em>
         </div>
-        <p v-if="!keyboardReady && deviceOnline" class="ob-hint">
-          Agent 输入中文要用它，不装也不影响其他功能。
-        </p>
+        <!-- 剩下的活一次点完：这里只列「能自动补的」，不给需要用户动手的项 -->
+        <div v-if="fixItems.length" class="ob-divider">还有 {{ fixItems.length }} 项可以顺手补上：</div>
+        <div v-for="item in fixItems" :key="item.key" class="ob-row">
+          <LoaderCircle v-if="fixing && fixingKey === item.key" :size="13" class="is-spinning" />
+          <Download v-else :size="13" class="tone-info" />
+          <span class="ob-row-label">{{ item.label }}</span>
+          <em class="ob-tag">可自动</em>
+        </div>
+        <div v-if="fixing && installTotal" class="ob-bar"><span :style="{ width: `${installPercent}%` }" /></div>
+        <p v-if="fixItems.length" class="ob-hint">不补也不影响使用，环境面板里随时能再来一次。</p>
+        <div v-if="startError || launchError" class="ob-error">{{ startError || launchError }}</div>
       </div>
 
       <footer class="ob-foot">
@@ -211,13 +228,14 @@
 
           <template v-if="step === 6">
             <button
-              v-if="!keyboardReady && deviceOnline"
+              v-if="fixItems.length"
               class="ob-btn ob-btn-ghost"
               type="button"
-              :disabled="imeInstalling"
-              @click="installIme"
+              :disabled="fixing"
+              @click="emit('fixAll')"
             >
-              {{ imeInstalling ? '安装中…' : '装中文输入法' }}
+              <LoaderCircle v-if="fixing" :size="13" class="is-spinning" />
+              {{ fixing ? '补齐中…' : `一键补齐 ${fixItems.length} 项` }}
             </button>
             <button class="ob-btn" type="button" @click="finish">进入控制台</button>
           </template>
@@ -228,7 +246,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import {
   Circle,
   CircleAlert,
@@ -237,11 +255,13 @@ import {
   FolderOpen,
   LoaderCircle,
   TriangleAlert,
+  X,
 } from '../icons';
 import { imageLabelOf } from '../image-label';
 import type { InstallController } from '../useInstall';
 
 type EnvItem = { key: string; label: string; level: string; ok: boolean; detail: string; action?: string };
+type ManualItem = { key: string; label: string; level?: string; kind?: string; action?: string; detail?: string };
 type EnvData = {
   ok: boolean;
   sdk_root: string;
@@ -289,24 +309,34 @@ const emit = defineEmits<{
   installConfirm: [];
   createAvd: [name: string, systemImage?: string];
   startDevice: [avd: string];
-  installIme: [];
+  fixAll: [];
   finish: [];
 }>();
 
 const step = ref(1);
 const licenseOk = ref(false);
-const acked = ref<string[]>([]);
+/** 系统级检查明细是否展开：默认折叠，展开只是给愿意深究的人看 */
+const showSystem = ref(false);
 const selectedAvd = ref('');
 const avdName = ref('mvp_test');
 const startError = ref('');
 
 const requiredItems = computed(() => props.envData?.items.filter((i) => i.level === 'required') ?? []);
 const installReady = computed(() => Boolean(props.envData?.ok));
-const manualItems = computed(() => {
-  // 与环境面板同一条规则：体检已经 ok 的项不该再算「装不了」。
-  // 否则用户装完组件、起了模拟器，这一步还要求他勾选已知晓。
+/** 系统级检查的兜底名单：后端还没给 kind 时按 key 认 */
+const SYSTEM_KEYS = new Set(['virtualization', 'acceleration', 'disk']);
+/**
+ * 引导第 3 步只折叠展示「系统级」项。
+ *
+ * 这些项（虚拟化、硬件加速）检测结论并不可靠，实际不影响首次使用；
+ * 列成「需要你处理」只会让人以为不装就用不了。设备侧项（ADBKeyboard）
+ * 也不在这里 —— 它在第 6 步跟其它剩余项一起「一键补齐」。
+ */
+const systemItems = computed(() => {
   const solved = new Set((props.envData?.items ?? []).filter((i) => i.ok).map((i) => i.key));
-  return props.install.manualItems.value.filter((item) => !solved.has(item.key));
+  return (props.install.manualItems.value as ManualItem[]).filter(
+    (item) => !solved.has(item.key) && (item.kind === 'system' || SYSTEM_KEYS.has(item.key)),
+  );
 });
 const autoItems = computed(() => {
   // 第 3 步的「可自动安装」= 安装计划里的包对应的体检项
@@ -353,6 +383,26 @@ const selectedOnline = computed(() => Boolean(selectedOnlineDevice.value));
 /** 第 6 步优先报选中实例的 serial，多开时不至于显示成另一台 */
 const activeSerial = computed(() => selectedOnlineDevice.value?.serial ?? onlineSerial.value);
 const keyboardReady = computed(() => Boolean(props.envData?.adb_keyboard?.ok));
+/**
+ * 第 6 步「一键补齐」的待办。
+ *
+ * 只收「点一下就能自动搞定」的：没装完的 SDK 包 + 设备侧输入法。
+ * 系统级项（虚拟化/加速）不进来 —— 那些不是按个按钮就能好的，列出来只会让人卡在收尾页。
+ */
+const fixItems = computed<Array<{ key: string; label: string }>>(() => {
+  const list: Array<{ key: string; label: string }> = [];
+  for (const item of props.install.packages.value) {
+    if (props.install.statuses.value[item.package] === 'done') continue;
+    list.push({ key: item.package, label: item.label });
+  }
+  if (!keyboardReady.value && deviceOnline.value) {
+    list.push({ key: 'adb_keyboard', label: 'ADBKeyboard 中文输入' });
+  }
+  return list;
+});
+const fixing = computed(() => props.install.running.value || props.imeInstalling);
+/** 正在补哪一项：让列表里的那一行转圈，而不是整块一起转 */
+const fixingKey = computed(() => (props.imeInstalling ? 'adb_keyboard' : props.install.current.value));
 const imageHint = computed(() => {
   const first = props.envData?.system_images?.[0];
   return first ? imageLabelOf(first) : '未安装系统镜像';
@@ -375,7 +425,10 @@ const kicker = computed(() => {
   switch (step.value) {
     case 1: return '首次打开';
     case 2: return '后台静默扫描';
-    case 3: return planFailed.value ? '安装计划不可用' : (installReady.value ? '环境就绪' : `缺 ${autoItems.value.length + manualItems.value.length} 项`);
+    case 3:
+      if (planFailed.value) return '安装计划不可用';
+      if (installReady.value) return '环境就绪';
+      return autoItems.value.length ? `缺 ${autoItems.value.length} 项` : '无需安装';
     case 4: return `安装队列 · ${installDone.value}/${installTotal.value} 项完成`;
     case 5: return '环境就绪';
     default: return '就绪 · 可随时关闭';
@@ -385,7 +438,10 @@ const title = computed(() => {
   switch (step.value) {
     case 1: return '嗨，先花 10 秒准备一下';
     case 2: return '正在检查环境';
-    case 3: return planFailed.value ? '没能读取安装计划' : (installReady.value ? '环境已经就绪' : '能装的我都装好');
+    case 3:
+      if (planFailed.value) return '没能读取安装计划';
+      if (installReady.value) return '环境已经就绪';
+      return autoItems.value.length ? '能装的我都装好' : '没有要装的了';
     case 4: return '正在安装缺失组件';
     case 5: return props.avds.length ? '好了，启动一台模拟器？' : '先建一台模拟器';
     default: return '准备完了';
@@ -394,14 +450,14 @@ const title = computed(() => {
 const desc = computed(() => {
   switch (step.value) {
     case 1:
-      return '先确认 Android SDK 放在哪，组件会下载到这里。缺的能装的我直接装好，装不了的我告诉你在哪点。';
+      return '先确认 Android SDK 放在哪，组件会下载到这里。缺什么我一键装好，你只管下一步。';
     case 2:
       return '不转圈、不卡住。每项一行，勾完就过。';
     case 3:
       if (planFailed.value) return '比对仓库清单这一步没走通，重试一次；一直失败可以先跳过，到环境检测里单个装。';
-      return installReady.value
-        ? '必需组件都齐了，可以直接拉起一台模拟器。'
-        : '能自动装的排在前面，一键开始；系统级的只给官方入口，不会偷偷动你的电脑。';
+      if (installReady.value) return '必需组件都齐了，可以直接拉起一台模拟器。';
+      if (!autoItems.value.length) return '没有需要下载的组件，直接下一步。';
+      return '能自动装的都在这里，一键开始；系统级检查不影响使用，真起不来时再看也不迟。';
     case 4:
       return '显示当前包与进度。可取消；关掉软件下次会接着装。';
     case 5:
@@ -416,10 +472,6 @@ const desc = computed(() => {
 const status = computed(() => {
   if (props.busyAvd) return `正在启动 ${props.busyAvd} · ${stageLabel.value} · ${props.elapsed}s`;
   if (step.value === 2) return props.envLoading ? '正在检查…' : (props.envError || '');
-  if (step.value === 3 && manualItems.value.length) {
-    const pending = manualItems.value.filter((item) => !acked.value.includes(item.key));
-    return pending.length ? `还有 ${pending.length} 项需你确认` : '';
-  }
   return '';
 });
 
@@ -461,10 +513,6 @@ function createAndStart() {
   emit('createAvd', avdName.value.trim(), avdImage.value || undefined);
 }
 
-function installIme() {
-  emit('installIme');
-}
-
 function finish() {
   emit('finish');
 }
@@ -502,14 +550,32 @@ watch(selectedOnline, (online) => {
   if (online) startError.value = '';
 });
 
+/**
+ * 关闭引导。
+ *
+ * 任何一步都要能关：右上角 X、Esc、点遮罩。安装进行中也允许关 ——
+ * 安装状态机在父层，关掉只是收起界面，任务照跑，环境面板能看进度。
+ */
+function requestClose() {
+  emit('close');
+}
+
+function onKey(event: KeyboardEvent) {
+  if (event.key === 'Escape') requestClose();
+}
+
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+
 // 重新打开引导时回到第 1 步
 watch(
   () => props.visible,
   (visible) => {
+    if (visible) window.addEventListener('keydown', onKey);
+    else window.removeEventListener('keydown', onKey);
     if (!visible) return;
     step.value = 1;
     licenseOk.value = false;
-    acked.value = [];
+    showSystem.value = false;
     startError.value = '';
     if (props.avds.length) selectedAvd.value = props.avds[0];
   },
@@ -531,6 +597,9 @@ defineExpose({ step });
 .ob-mask { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, .38); backdrop-filter: blur(2px); }
 .ob-card { width: min(720px, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding: 22px 24px 16px; border-radius: 16px; background: #fff; box-shadow: 0 24px 60px rgba(15, 23, 42, .24); }
 .ob-head { display: flex; align-items: center; justify-content: space-between; }
+.ob-head-right { display: inline-flex; align-items: center; gap: 8px; }
+.ob-close { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: none; border-radius: 7px; background: transparent; color: #9ca3af; cursor: pointer; }
+.ob-close:hover { background: #f3f4f6; color: #4b5563; }
 .ob-step { font-size: 11px; font-weight: 700; color: #059669; letter-spacing: .04em; }
 .ob-count { font-size: 11px; color: #9ca3af; }
 .ob-kicker { margin: 14px 0 2px; font-size: 11px; color: #9ca3af; }
@@ -545,8 +614,9 @@ defineExpose({ step });
 .ob-row-label { color: #1f2937; flex: none; }
 .ob-row-note { margin-left: auto; font-family: Consolas, monospace; font-size: 10px; color: #9ca3af; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
 .ob-row-reason { margin: 0 0 4px 19px; font-size: 10px; line-height: 1.5; color: #b91c1c; word-break: break-word; }
-.ob-row-check { cursor: pointer; }
-.ob-row-check input { accent-color: #10b981; }
+.ob-row-muted .ob-row-label { color: #6b7280; }
+.ob-note { align-self: flex-start; margin: 8px 0 0; padding: 0; border: none; background: transparent; font-family: inherit; font-size: 10px; color: #9ca3af; cursor: pointer; text-align: left; }
+.ob-note:hover { color: #6b7280; text-decoration: underline; }
 .ob-tag { margin-left: auto; font-style: normal; font-size: 10px; color: #059669; background: #ecfdf5; border-radius: 6px; padding: 2px 7px; }
 .ob-divider { padding: 10px 0 4px; font-size: 10px; color: #9ca3af; border-top: 1px solid #f3f4f6; }
 .ob-license { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; padding: 9px 11px; border-radius: 9px; background: #f9fafb; border: 1px dashed #d1d5db; font-size: 11px; color: #374151; cursor: pointer; }

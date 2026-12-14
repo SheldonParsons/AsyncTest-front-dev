@@ -61,6 +61,10 @@
           >
             <Check :size="13" /> 同意并安装 {{ packages.length }} 项
           </button>
+          <!-- 点开安装卡又不装了，得能退出来：否则许可勾选框一直挂着，像强制 -->
+          <button v-if="phase === 'need-license'" class="ep-btn ep-btn-ghost" type="button" @click="dismissPlan">
+            暂不安装
+          </button>
           <button
             v-else-if="phase === 'running'"
             class="ep-btn ep-btn-ghost"
@@ -529,6 +533,12 @@ async function confirmInstall() {
 
 async function cancelInstall() {
   await props.install?.cancel();
+}
+
+/** 退出安装卡：回到 idle，许可勾选与包列表一起清掉 */
+function dismissPlan() {
+  licenseOk.value = false;
+  props.install?.reset();
 }
 
 const groups = computed(() => [

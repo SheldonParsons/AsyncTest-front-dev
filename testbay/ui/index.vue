@@ -112,6 +112,7 @@
     />
 
     <OnboardingOverlay
+      ref="onboardingRef"
       :visible="onboardingVisible"
       :env-data="envData"
       :env-loading="envLoading"
@@ -125,20 +126,20 @@
       :sdk-saving="sdkSaving"
       :ime-installing="imeInstalling"
       :launch-error="globalError"
-      @close="onboardingVisible = false"
+      @close="onCloseOnboarding"
       @refresh="loadEnv"
       @change-sdk="changeSdkDir"
       @install-confirm="onOnboardingInstall"
       @create-avd="onOnboardingCreateAvd"
       @start-device="startDevice"
-      @install-ime="installAdbKeyboard"
+      @fix-all="onOnboardingFixAll"
       @finish="onOnboardingFinish"
     />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import WinWindowControls from '@/components/layout/headers/WinWindowControls.vue';
 import type { CallResult, ScreenResult, TestbayApi, TestbayStatus } from './types';
@@ -282,6 +283,8 @@ const deletingAvd = ref<string | null>(null);
 /** 新建实例面板开关：放在这里而不是子组件里，创建成功才能由这一层关掉 */
 const creatingInstance = ref(false);
 const onboardingVisible = ref(false);
+/** 引导层实例：安装中途关掉后重开要能直接跳回进度页 */
+const onboardingRef = ref<{ step: number } | null>(null);
 /** 环境缺口提示框：缺必需组件时先问一句要不要进引导，不直接把人拽进去 */
 const envPromptVisible = ref(false);
 const envPromptMissing = ref<{ key: string; label: string }[]>([]);
@@ -520,9 +523,15 @@ function primeInstallForOnboarding() {
 }
 
 /** 环境面板的「引导」按钮：手动重走一遍 */
-function openOnboarding() {
+async function openOnboarding() {
   primeInstallForOnboarding();
   onboardingVisible.value = true;
+  // 安装还在后台跑（用户中途关了引导）：直接回到进度页，
+  // 否则重开又回第 1 步，用户以为要从头再来，实际任务还在跑
+  if (installCtl.running.value) {
+    await nextTick();
+    if (onboardingRef.value) onboardingRef.value.step = 4;
+  }
 }
 
 async function loadStatus() {
@@ -686,7 +695,7 @@ async function captureScreen(args: { serial?: string; compare?: string }) {
 
 function onCreateAvd() {
   // 设备面板的「创建模拟器」：走引导第 5 步那套（同样的后端能力）
-  onboardingVisible.value = true;
+  void openOnboarding();
 }
 
 /**
@@ -781,6 +790,42 @@ async function onOnboardingFinish() {
   await quietCall('cwz_onboarding_mark');
 }
 
+/**
+ * 关掉引导层（X / Esc / 点遮罩）。
+ *
+ * 安装和启动都是父层在跑，关掉界面不会中断任务 —— 但用户得知道，
+ * 否则会以为「关了就等于取消了」，或者反过来以为装完了。
+ */
+function onCloseOnboarding() {
+  onboardingVisible.value = false;
+  if (installCtl.running.value) {
+    globalError.value = '组件还在后台安装，可在「环境检测」里看进度';
+  } else if (busyAvds.value.length) {
+    globalError.value = `正在启动 ${busyAvds.value[0]}，完成后可在设备栏看到`;
+  }
+}
+
+/**
+ * 引导第 6 步「一键补齐」：把剩下的自动项按顺序点完。
+ *
+ * 顺序有讲究：先补 SDK 包（可能带系统镜像，后面起模拟器要用），
+ * 再装设备侧输入法（它要求设备已在线）。任何一步失败都不拦下一步 ——
+ * 补齐本身是「顺手的事」，不该因此卡住收尾。
+ */
+async function onOnboardingFixAll() {
+  const report = envData.value as Record<string, unknown> | null;
+  const pending = installCtl.packages.value.filter(
+    (item) => installCtl.statuses.value[item.package] !== 'done',
+  );
+  if (pending.length) {
+    await installCtl.start(report, true);
+  }
+  const keyboardReady = Boolean((envData.value as { adb_keyboard?: { ok?: boolean } } | null)?.adb_keyboard?.ok);
+  if (!keyboardReady && onlineDevices.value.length) {
+    await installAdbKeyboard();
+  }
+}
+
 function selectTab(tab: TabDef) {
   if (!tab.disabled) activeTab.value = tab.key;
 }
@@ -806,6 +851,11 @@ function onVisibilityChange() {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  // 模态层挡着时，别让 F5 / Ctrl+N 在背后切 Tab —— 用户看不见结果，只会以为界面乱了
+  if (onboardingVisible.value || envPromptVisible.value) {
+    if (event.key === 'F5') event.preventDefault();
+    return;
+  }
   if (event.key === 'F5') { event.preventDefault(); void Promise.all([loadEnv(), loadDevices()]); }
   if (event.ctrlKey && /^[1-6]$/.test(event.key)) {
     event.preventDefault();
