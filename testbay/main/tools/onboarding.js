@@ -14,7 +14,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { readJson, stateDir, writeJsonAtomic } from '../core/state.js';
-import { resolveInstallPlan } from './sdk-plan.js';
+import { ADBKEYBOARD_PACKAGE } from '../core/sdk-queue.js';
+import { reportOk, resolveInstallPlan } from './sdk-plan.js';
 
 export const STATE_NAME = 'onboarding.json';
 export const STEPS = 6;
@@ -102,8 +103,10 @@ export function planFor(report, config) {
     resolved = null;
   }
   const packages = resolved?.packages ?? [];
+  /** 真正走 sdkmanager 的包；设备侧伪包（ADBKeyboard）单独挂到 manual */
+  const sdkPackages = packages.filter((spec) => spec?.package !== ADBKEYBOARD_PACKAGE);
 
-  const autoKeys = new Set(packages.map((spec) => spec?.env_key).filter(Boolean));
+  const autoKeys = new Set(sdkPackages.map((spec) => spec?.env_key).filter(Boolean));
   const hasDevice = Array.isArray(report?.devices) && report.devices.length > 0;
   const deferred = new Set();
   for (const spec of packages) {
@@ -138,6 +141,18 @@ export function planFor(report, config) {
     });
   }
 
+  // ADBKeyboard 是设备侧伪包（adb install），不是 SDK 组件。
+  // 它确实要用户处理，但必须说成「装到模拟器上」而不是「下载 SDK 包 + 接受许可」。
+  if (!reportOk(report, 'adb_keyboard')) {
+    const label = items.find((item) => item?.key === 'adb_keyboard')?.label ?? 'ADBKeyboard 中文输入';
+    const action = hasDevice
+      ? '点「装输入法」安装到当前模拟器（约 300 KB，不走 SDK 下载）'
+      : '先把模拟器启动起来（第 5 步），再回来装中文输入法';
+    const existing = manual.find((item) => item?.key === 'adb_keyboard');
+    if (existing) existing.action = action;
+    else manual.push({ key: 'adb_keyboard', label, level: 'recommended', action });
+  }
+
   const avds = Array.isArray(report?.avds) ? report.avds : [];
   return {
     ready: Boolean(report?.ok),
@@ -146,8 +161,10 @@ export function planFor(report, config) {
     auto_installable: auto,
     manual,
     avd: avds.length ? avds[0] : null,
-    // 引导只装「可自动」的包，其余交给用户在环境面板单点
-    packages: packages.filter((spec) => !deferred.has(spec?.env_key)),
+    // 只留真正走 sdkmanager 的包。
+    // ADBKeyboard 是设备侧伪包（adb install），留在里面会让界面弹出
+    // 「同意 Android SDK 许可 · 共 1 个包需要联网下载几十到几百 MB」——两件事都不成立。
+    packages: sdkPackages.filter((spec) => !deferred.has(spec?.env_key)),
   };
 }
 

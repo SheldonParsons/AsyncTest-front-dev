@@ -514,17 +514,19 @@ register({
     additionalProperties: false,
   },
   handler: async (args, hooks) => {
-    const result = await installAdbKeyboard(loadConfig(), {
+    const config = loadConfig();
+    const result = await installAdbKeyboard(config, {
       serial: args?.serial ?? null,
       onEvent: hooks?.onEvent,
       signal: hooks?.signal,
     });
     if (!result.ok) {
-      throw new TestBayError(
-        'E_ADBKEYBOARD_INSTALL',
-        result.error || '输入法安装失败',
-        `设备 ${result.serial}；包需能通过 adb install 安装，且 IME 名称与配置一致`,
-      );
+      // 失败点不同，给的办法也不同：APK 装不上和「装上了但没启用」是两回事
+      const tailText = (result.tail ?? []).slice(-2).join(' / ');
+      const hint = result.stage === 'ime'
+        ? `设备 ${result.serial}：APK 已在设备上，只是输入法没启用。可手动执行 adb -s ${result.serial} shell ime enable ${config.adbKeyboardIme}`
+        : `设备 ${result.serial}：adb install 失败，确认设备在线且磁盘可写${tailText ? `；输出：${tailText}` : ''}`;
+      throw new TestBayError('E_ADBKEYBOARD_INSTALL', result.error || '输入法安装失败', hint);
     }
     return result;
   },

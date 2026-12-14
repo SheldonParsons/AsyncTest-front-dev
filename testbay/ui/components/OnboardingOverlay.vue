@@ -58,7 +58,7 @@
             <span class="ob-row-label">{{ item.label }}</span>
             <em class="ob-tag">可自动安装</em>
           </div>
-          <div v-if="manualItems.length" class="ob-divider">以下几项装不了，需要你在系统里处理（勾选表示已知晓）：</div>
+          <div v-if="manualItems.length" class="ob-divider">以下几项需要你处理（勾选表示已知晓）：</div>
           <label v-for="item in manualItems" :key="item.key" class="ob-row ob-row-check">
             <input v-model="acked" type="checkbox" :value="item.key" />
             <span class="ob-row-label">{{ item.label }}</span>
@@ -111,8 +111,10 @@
             </select>
           </label>
           <div class="ob-row">
-            <Circle :size="13" :class="deviceOnline ? 'tone-ok' : 'tone-idle'" />
-            <span class="ob-row-label">{{ deviceOnline ? `已上线 · ${onlineSerial}` : `${selectedAvd} · 未启动` }}</span>
+            <Circle :size="13" :class="selectedOnline ? 'tone-ok' : 'tone-idle'" />
+            <span class="ob-row-label">
+              {{ selectedOnline ? `已上线 · ${selectedOnlineDevice?.serial}` : `${selectedAvd} · 未启动` }}
+            </span>
           </div>
         </template>
         <template v-else>
@@ -144,7 +146,7 @@
       <div v-if="step === 6" class="ob-rows">
         <div class="ob-row">
           <CircleCheck :size="13" class="tone-ok" />
-          <span class="ob-row-label">{{ deviceOnline ? `模拟器运行中 · ${onlineSerial}` : '已跳过启动' }}</span>
+          <span class="ob-row-label">{{ deviceOnline ? `模拟器运行中 · ${activeSerial}` : '已跳过启动' }}</span>
         </div>
         <div class="ob-row">
           <CircleCheck :size="13" class="tone-ok" />
@@ -193,10 +195,18 @@
             <button v-if="!avds.length" class="ob-btn" type="button" :disabled="!!busyAvd || !avdName" @click="createAndStart">
               创建并启动模拟器
             </button>
-            <button v-else class="ob-btn" type="button" :disabled="!!busyAvd" @click="emit('startDevice', selectedAvd)">
-              {{ deviceOnline ? '已启动' : (busyAvd ? '启动中…' : '启动模拟器') }}
+            <button
+              v-else
+              class="ob-btn"
+              type="button"
+              :disabled="!!busyAvd || selectedOnline"
+              @click="emit('startDevice', selectedAvd)"
+            >
+              {{ selectedOnline ? '已启动' : (busyAvd ? '启动中…' : '启动模拟器') }}
             </button>
-            <button class="ob-btn ob-btn-ghost" type="button" @click="step = 6">跳过</button>
+            <button class="ob-btn ob-btn-ghost" type="button" @click="step = 6">
+              {{ selectedOnline ? '下一步' : '跳过' }}
+            </button>
           </template>
 
           <template v-if="step === 6">
@@ -322,6 +332,26 @@ const installHint = computed(() => props.install.hint.value);
 const onlineDevice = computed(() => props.devices.find((item) => item.state === 'device') ?? null);
 const deviceOnline = computed(() => Boolean(onlineDevice.value));
 const onlineSerial = computed(() => onlineDevice.value?.serial ?? '');
+
+/**
+ * 「选中的这台」是否已经在线。
+ *
+ * 不能拿任意一台在线设备冒充：多开时先启动了 A，用户在引导里选 B，
+ * 按钮要是显示「已启动」就骗人了。所以按 avd 名精确对。
+ */
+const selectedOnlineDevice = computed(() => {
+  const avd = selectedAvd.value;
+  if (!avd) return null;
+  const exact = props.devices.find((item) => item.state === 'device' && item.avd === avd);
+  if (exact) return exact;
+  // adb 拿不到 avd 名（字段为空）时，只有「单实例 + 单在线设备」才敢认，宁可让点也不误灰
+  const online = props.devices.filter((item) => item.state === 'device');
+  if (online.length === 1 && !online[0].avd && props.avds.length === 1) return online[0];
+  return null;
+});
+const selectedOnline = computed(() => Boolean(selectedOnlineDevice.value));
+/** 第 6 步优先报选中实例的 serial，多开时不至于显示成另一台 */
+const activeSerial = computed(() => selectedOnlineDevice.value?.serial ?? onlineSerial.value);
 const keyboardReady = computed(() => Boolean(props.envData?.adb_keyboard?.ok));
 const imageHint = computed(() => {
   const first = props.envData?.system_images?.[0];
@@ -375,6 +405,7 @@ const desc = computed(() => {
     case 4:
       return '显示当前包与进度。可取消；关掉软件下次会接着装。';
     case 5:
+      if (selectedOnline.value) return `${selectedAvd.value} 已经在跑了，直接下一步就行。`;
       return props.avds.length
         ? '启动后模拟器是独立窗口——你随时能关掉它，面板不受影响。'
         : `将用已安装镜像 ${imageHint.value} 创建实例，然后直接启动。`;
@@ -460,6 +491,13 @@ watch(installPhase, (phase) => {
 
 // 设备上线 → 进第 6 步
 watch(deviceOnline, (online) => {
+  if (online && step.value === 5) step.value = 6;
+  if (online) startError.value = '';
+});
+
+// 选中这台启动成功 → 也进第 6 步。
+// 上面那条只管「从无到有」，先启动过别的实例时 deviceOnline 早就是 true，不会触发。
+watch(selectedOnline, (online) => {
   if (online && step.value === 5) step.value = 6;
   if (online) startError.value = '';
 });

@@ -115,7 +115,7 @@
       </div>
 
       <div v-if="visibleManualItems.length" class="ep-manual">
-        <p>以下几项装不了，需要你在系统里处理：</p>
+        <p>以下几项需要你处理：</p>
         <div v-for="item in visibleManualItems" :key="item.key" class="ep-manual-row">
           <TriangleAlert :size="12" class="tone-warn" />
           <span class="ep-manual-label">{{ item.label }}</span>
@@ -209,6 +209,14 @@
 
     <div v-if="error" class="ep-error" role="alert">{{ error }}</div>
 
+    <!-- 输入法安装失败：完整原因留在这儿，别只靠 3 秒就消失的 toast -->
+    <div v-if="showImeError" class="ep-error ep-ime-error" role="alert">
+      <span>{{ imeError }}</span>
+      <button class="ep-btn ep-btn-mini ep-btn-inline" type="button" @click="copyImeError">
+        {{ imeCopied ? '已复制' : '复制' }}
+      </button>
+    </div>
+
     <div class="ep-groups">
       <section v-for="group in groups" :key="group.level" class="ep-group">
         <div class="ep-group-head">
@@ -222,6 +230,18 @@
           <Circle v-else :size="14" class="tone-idle" />
           <span class="ep-row-label">{{ item.label }}</span>
           <code class="ep-row-detail">{{ item.detail || '—' }}</code>
+          <!-- ADBKeyboard 装到设备上（adb install），不是下载 SDK 包：给个直达按钮 -->
+          <button
+            v-if="item.key === 'adb_keyboard' && !item.ok"
+            class="ep-btn ep-btn-mini ep-row-action"
+            type="button"
+            :disabled="imeInstalling || !hasOnlineDevice"
+            :title="hasOnlineDevice ? '安装到当前在线模拟器' : '需要先启动一台模拟器'"
+            @click="emit('installIme')"
+          >
+            <LoaderCircle v-if="imeInstalling" :size="11" class="is-spinning" />
+            {{ imeInstalling ? '安装中' : '装输入法' }}
+          </button>
         </div>
       </section>
     </div>
@@ -252,6 +272,8 @@ type EnvData = {
   sdk_root: string;
   items: EnvItem[];
   hint: string | null;
+  /** 在线设备列表：ADBKeyboard 装到设备上，没设备时按钮要禁掉 */
+  devices?: Array<{ serial: string; state?: string }>;
   [key: string]: unknown;
 };
 /** `cwz_system_images` 的一行可装镜像 */
@@ -282,6 +304,10 @@ const props = defineProps<{
   /** 镜像清单（懒加载：点开选择器才去问仓库） */
   images?: ImageData | null;
   imagesLoading?: boolean;
+  /** 正在装 ADBKeyboard：与引导共用同一份状态 */
+  imeInstalling?: boolean;
+  /** 上次装输入法失败的原因：toast 会消失，这条留着能复制 */
+  imeError?: string;
 }>();
 const emit = defineEmits<{
   refresh: [];
@@ -289,10 +315,40 @@ const emit = defineEmits<{
   onboarding: [];
   loadImages: [refresh: boolean];
   installImage: [pkg: string];
+  installIme: [];
 }>();
 
 const licenseOk = ref(false);
 const imagesOpen = ref(false);
+/** 「复制」按钮的短暂反馈 */
+const imeCopied = ref(false);
+
+/** 复制输入法报错原文：能粘到聊天里给我看，比截图强 */
+async function copyImeError() {
+  const text = props.imeError ?? '';
+  if (!text) return;
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  } catch {
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      ok = document.execCommand('copy');
+      document.body.removeChild(area);
+    } catch {
+      ok = false;
+    }
+  }
+  if (!ok) return;
+  imeCopied.value = true;
+  setTimeout(() => { imeCopied.value = false; }, 1500);
+}
 
 /** 已装镜像的 api 集合，用来在标题里说清「本机有几套」 */
 const installedApis = computed(() => {
@@ -362,6 +418,14 @@ const manualItems = computed(() => props.install?.manualItems.value ?? []);
 const visibleManualItems = computed(() => {
   const solved = new Set((props.data?.items ?? []).filter((item) => item.ok).map((item) => item.key));
   return manualItems.value.filter((item) => !solved.has(item.key));
+});
+/** 有没有在线设备：ADBKeyboard 走 adb install，没设备时按钮必须禁掉 */
+const hasOnlineDevice = computed(() => (props.data?.devices ?? []).some((item) => item.state === 'device'));
+/** 体检已经绿了就说明输入法装好了，旧报错不该一直挂着 */
+const showImeError = computed(() => {
+  if (!props.imeError) return false;
+  const item = (props.data?.items ?? []).find((entry) => entry.key === 'adb_keyboard');
+  return !item?.ok;
 });
 const installError = computed(() => props.install?.error.value ?? '');
 const installHint = computed(() => props.install?.hint.value ?? '');
@@ -531,6 +595,10 @@ const summarySub = computed(() => {
 .ep-images-actions { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
 .ep-images-stale { font-size: 10px; color: #d97706; }
 .ep-error { padding: 9px 12px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 12px; }
+/* 输入法报错：长句要能换行，复制按钮靠右 */
+.ep-ime-error { display: flex; align-items: flex-start; gap: 8px; }
+.ep-ime-error span { flex: 1; min-width: 0; word-break: break-word; line-height: 1.5; }
+.ep-ime-error .ep-btn { flex: none; }
 .ep-install { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 13px 14px; border-radius: 12px; border: 1px solid #e5e7eb; background: #fff; }
 .ep-install.warn { border-color: #fde68a; background: linear-gradient(135deg, #fffbf2, #fff); }
 .ep-install.ok { border-color: #d1fae5; background: linear-gradient(135deg, #f0fdf4, #fff); }
@@ -562,7 +630,7 @@ const summarySub = computed(() => {
 .ep-manual p { margin: 0 0 5px; font-size: 10px; color: #9ca3af; }
 .ep-manual-row { display: flex; align-items: flex-start; gap: 6px; padding: 2px 0; font-size: 11px; }
 .ep-manual-label { flex: none; color: #374151; }
-.ep-manual-action { color: #9ca3af; font-size: 10px; }
+.ep-manual-action { flex: 1; min-width: 0; color: #9ca3af; font-size: 10px; }
 .ep-install-error { padding: 8px 10px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 11px; display: flex; flex-direction: column; gap: 3px; }
 .ep-install-error small { color: #9ca3af; font-size: 10px; }
 .ep-groups { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
@@ -573,6 +641,8 @@ const summarySub = computed(() => {
 .ep-row { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px solid #f3f4f6; min-width: 0; }
 .ep-row-label { font-size: 11px; color: #1f2937; flex: none; }
 .ep-row-detail { margin-left: auto; font-family: Consolas, monospace; font-size: 10px; color: #9ca3af; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }
+/* 行内动作按钮：ADBKeyboard 是设备侧安装，直接在体检行上给入口 */
+.ep-row-action { flex: none; margin-left: 2px; padding: 0 7px; height: 22px; font-size: 10px; }
 .tone-ok { color: #10b981; }
 .tone-warn { color: #d97706; }
 .tone-error { color: #dc2626; }

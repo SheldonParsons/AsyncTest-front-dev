@@ -66,11 +66,14 @@
             :install="installCtl"
             :images="imageData"
             :images-loading="imageLoading"
+            :ime-installing="imeInstalling"
+            :ime-error="imeError"
             @refresh="loadEnv"
             @change-sdk="changeSdkDir"
             @onboarding="openOnboarding"
             @load-images="loadImages"
             @install-image="installImage"
+            @install-ime="installAdbKeyboard"
           />
           <AppPanel v-if="activeTab === 'app'" :devices="onlineDevices" :call="call" />
           <FilePanel
@@ -98,7 +101,7 @@
     </footer>
 
     <Transition name="tb-toast">
-      <div v-if="globalError" class="tb-toast" role="alert" title="点击立即关闭" @click="globalError = ''">{{ globalError }}</div>
+      <div v-if="globalError" class="tb-toast" role="alert" title="点击复制并关闭" @click="copyToast">{{ globalError }}</div>
     </Transition>
 
     <EnvPrompt
@@ -128,7 +131,7 @@
       @install-confirm="onOnboardingInstall"
       @create-avd="onOnboardingCreateAvd"
       @start-device="startDevice"
-      @install-ime="onOnboardingInstallIme"
+      @install-ime="installAdbKeyboard"
       @finish="onOnboardingFinish"
     />
   </div>
@@ -230,6 +233,38 @@ watch(globalError, (value) => {
     toastTimer = null;
   }, TOAST_TTL);
 });
+
+/**
+ * 复制文本。`navigator.clipboard` 在打包后的 file:// 页面里可能不可用，
+ * 退回到 textarea + execCommand —— 复制失败不该让按钮看起来没反应。
+ */
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(area);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+/** 点红条：先复制再关掉（3 秒自动消失根本来不及手选） */
+async function copyToast() {
+  const text = globalError.value;
+  globalError.value = '';
+  if (text) await copyText(text);
+}
 const logs = ref<LogEntry[]>([]);
 let logSeq = 0;
 /**
@@ -259,6 +294,8 @@ const envPromptMissing = ref<{ key: string; label: string }[]>([]);
  */
 let envPrompted = false;
 const imeInstalling = ref(false);
+/** 输入法安装失败的原因（toast 3 秒就没，这条留在环境面板上，能复制） */
+const imeError = ref('');
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 /** 阶段推送的退订函数（启动模拟器时主进程主动推 booting/bootanim/package/unlock/ui/ready） */
 let offStage: (() => void) | null = null;
@@ -716,14 +753,22 @@ async function onOnboardingCreateAvd(name: string, systemImage?: string) {
   await startDevice(avd);
 }
 
-/** 引导第 6 步：补装中文输入法（要先有在线设备） */
-async function onOnboardingInstallIme() {
+/** 补装中文输入法：引导第 6 步与环境面板共用（要先有在线设备） */
+async function installAdbKeyboard() {
   if (imeInstalling.value) return;
   imeInstalling.value = true;
+  imeError.value = '';
   globalError.value = '';
   try {
     const reply = await call('cwz_ime_install', {});
-    if (reply && !reply.ok) globalError.value = reply.error?.message || '安装中文输入法失败';
+    if (reply && !reply.ok) {
+      const message = reply.error?.message || '安装中文输入法失败';
+      const hint = reply.error?.hint;
+      // toast 只活 3 秒，用户根本来不及复制；完整原因（含后端给的排查建议）
+      // 留在环境面板上，能复制也能事后看
+      imeError.value = hint ? `${message}｜${hint}` : message;
+      globalError.value = message;
+    }
     await loadEnv();
   } finally {
     imeInstalling.value = false;

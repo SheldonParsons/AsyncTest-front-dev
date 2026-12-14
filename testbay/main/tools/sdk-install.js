@@ -65,6 +65,18 @@ function needsLicenses(pkg) {
 }
 
 /**
+ * 这一批里有没有需要 sdkmanager 许可的包。
+ *
+ * 许可门禁必须按批判断：队列里只有 ADBKeyboard（adb install 到设备上）时
+ * 让用户勾「同意自动接受 Android SDK 许可」纯属误伤，它根本不经过 sdkmanager。
+ *
+ * @param {Array<{package?: string}>} items
+ */
+export function planNeedsLicense(items) {
+  return (Array.isArray(items) ? items : []).some((item) => needsLicenses(item?.package));
+}
+
+/**
  * 现场探测 sdkmanager。
  *
  * **不能用 `config.sdkmanager`**：那个值在 `loadConfig()` 时就定死了，
@@ -253,38 +265,78 @@ async function resolveAdbKeyboardApk(config, ctx = {}, d = deps()) {
  * 安装 ADBKeyboard 到当前设备并注册 IME。
  * `cwz_ime_install` 直接调这个，不走队列。
  *
+ * 三步各自独立判断，别把「这台设备最终能不能打中文」跟「这次 adb 返回什么」绑死：
+ *   1. 包已经在设备上 → 跳过 install（重复 `install -r` 在部分 ROM 上会报版本降级/已存在）
+ *   2. `ime enable` 失败 → 再试 `ime set`（有的 ROM 只认 set）
+ *   3. 失败信息必须说清停在哪一步，否则界面只有一句看不懂的 adb 输出
+ *
  * @param {any} config
  * @param {{serial?: string | null, onEvent?: Function, signal?: AbortSignal}} [options]
  */
 export async function installAdbKeyboard(config, options = {}, d = deps()) {
   const serial = await d.resolveSerial(config, options.serial ?? null);
-  const apk = await resolveAdbKeyboardApk(config, options, d);
+  const pkg = config.adbKeyboardPackage;
+  const ime = config.adbKeyboardIme;
+  /** @type {string[]} */
+  const tail = [];
+  const log = (line) => {
+    tail.push(line);
+    appendLog(sdkLogPath(), `[ime ${new Date().toISOString()}] ${line}\n`);
+  };
 
-  const installed = await d.adbWrite(config, serial, ['install', '-r', apk], { timeout: 300 });
-  const output = `${installed.stdout ?? ''}\n${installed.stderr ?? ''}`;
-  if (installed.code !== 0 || !output.includes('Success')) {
-    const tail = output.split('\n').map((line) => line.trim()).filter(Boolean);
-    return {
-      ok: false,
-      serial,
-      error: tail.length ? tail[tail.length - 1] : `adb install 退出码 ${installed.code}`,
-      tail,
-      cancelled: false,
-    };
+  // ① 已经装过就别再 install：目标状态是「设备上有这个包」，不是「这次 adb 返回 Success」
+  let alreadyInstalled = false;
+  try {
+    const listed = await d.adbWrite(config, serial, ['shell', 'pm', 'list', 'packages', pkg], { timeout: 30 });
+    const out = String(listed.stdout ?? '').trim();
+    alreadyInstalled = out.includes(pkg);
+    log(`pm list packages ${pkg} → ${out || '(空)'}`);
+  } catch (error) {
+    log(`pm list packages 失败：${error?.message ?? error}`);
   }
 
-  const enabled = await d.adbWrite(config, serial, ['shell', 'ime', 'enable', config.adbKeyboardIme], { timeout: 30 });
+  if (!alreadyInstalled) {
+    const apk = await resolveAdbKeyboardApk(config, options, d);
+    const installed = await d.adbWrite(config, serial, ['install', '-r', apk], { timeout: 300 });
+    const output = `${installed.stdout ?? ''}\n${installed.stderr ?? ''}`;
+    const lines = output.split('\n').map((line) => line.trim()).filter(Boolean);
+    log(`adb install 退出码 ${installed.code}：${lines.join(' | ') || '(无输出)'}`);
+    const success = installed.code === 0 && output.includes('Success');
+    // 「已经存在 / 版本降级」也视为目标达成，继续去注册 IME
+    const tolerable = /INSTALL_FAILED_ALREADY_EXISTS|INSTALL_FAILED_VERSION_DOWNGRADE/i.test(output);
+    if (!success && !tolerable) {
+      return {
+        ok: false,
+        serial,
+        stage: 'install',
+        error: `安装 APK 失败：${lines.length ? lines[lines.length - 1] : `adb 退出码 ${installed.code}`}`,
+        tail,
+        cancelled: false,
+      };
+    }
+  }
+
+  // ② 注册 IME：enable 失败再试 set，两个都失败才算失败
+  const enabled = await d.adbWrite(config, serial, ['shell', 'ime', 'enable', ime], { timeout: 30 });
+  const enableOut = `${enabled.stdout ?? ''}\n${enabled.stderr ?? ''}`.trim();
+  log(`ime enable 退出码 ${enabled.code}：${enableOut || '(无输出)'}`);
   if (enabled.code !== 0) {
-    const tail = `${enabled.stdout ?? ''}\n${enabled.stderr ?? ''}`.split('\n').map((line) => line.trim()).filter(Boolean);
-    return {
-      ok: false,
-      serial,
-      error: tail.length ? tail[tail.length - 1] : 'IME 注册失败',
-      tail,
-      cancelled: false,
-    };
+    const applied = await d.adbWrite(config, serial, ['shell', 'ime', 'set', ime], { timeout: 30 });
+    const setOut = `${applied.stdout ?? ''}\n${applied.stderr ?? ''}`.trim();
+    log(`ime set 退出码 ${applied.code}：${setOut || '(无输出)'}`);
+    if (applied.code !== 0) {
+      return {
+        ok: false,
+        serial,
+        stage: 'ime',
+        // 这一步失败时 APK 其实已经装上了，说清楚，用户复检能看到包在、只是没启用
+        error: `APK 已装到设备，但 IME 没启用：${setOut || enableOut || '未知原因'}`,
+        tail,
+        cancelled: false,
+      };
+    }
   }
-  return { ok: true, serial, error: '', tail: [], cancelled: false };
+  return { ok: true, serial, stage: 'done', error: '', tail, cancelled: false, already_installed: alreadyInstalled };
 }
 
 /**
@@ -507,7 +559,8 @@ export async function installPackages(plan, options) {
     emit(overall(queue));
     return queue;
   }
-  if (!queue.license_confirmed) {
+  // 许可门禁按批判断，不是无条件拦：只有 ADBKeyboard 这类设备侧包时不该要求确认
+  if (planNeedsLicense(queue.items) && !queue.license_confirmed) {
     return blockQueue(queue, {
       code: 'E_SDK_LICENSE_NOT_CONFIRMED',
       message: '尚未确认自动接受 Android SDK 许可',

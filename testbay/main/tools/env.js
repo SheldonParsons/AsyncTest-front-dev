@@ -328,8 +328,8 @@ export async function envCheck(config) {
     envItem('sdkmanager', 'SDK 命令行工具', 'recommended', sdkmanager.ok,
       sdkmanager.version || sdkmanager.error || '', '安装 Android SDK Command-line Tools'),
     envItem('adb_keyboard', 'ADBKeyboard 中文输入', 'recommended', keyboardReady,
-      keyboardReady ? `已就绪 · ${serial}` : (keyboard.error || '未就绪'),
-      '安装 ADBKeyboard 并确认 IME 已注册'),
+      keyboardReady ? `已就绪 · ${serial}` : (keyboard.error || '未安装或 IME 未注册'),
+      '装到模拟器上（adb install），不需要下载 SDK 组件'),
   ];
   const optional = [
     envItem('device', '在线设备', 'optional', devices.length > 0,

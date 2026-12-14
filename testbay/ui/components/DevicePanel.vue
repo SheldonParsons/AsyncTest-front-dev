@@ -106,12 +106,12 @@
       <button
         class="dp-btn dp-btn-primary"
         type="button"
-        :disabled="loading || (selected ? isBusy(selected) : false) || !selected"
+        :disabled="loading || !selected || (selected ? isBusy(selected) : false) || selectedRunning"
         @click="emit('start', selected)"
       >
         <LoaderCircle v-if="selected && isBusy(selected)" :size="14" class="is-spinning" />
         <Play v-else :size="14" />
-        {{ selected && isBusy(selected) ? '启动中…' : '启动' }}
+        {{ selectedRunning ? '已启动' : (selected && isBusy(selected) ? '启动中…' : '启动') }}
       </button>
       <button
         class="dp-btn dp-btn-ghost"
@@ -256,6 +256,9 @@ const externalDevices = computed(() => props.devices.filter((d) => !d.avd));
 const stopSerial = computed(() => props.devices.find((d) => d.avd === selected.value)?.serial ?? null);
 const stopTarget = computed(() => stopSerial.value ?? (externalDevices.value[0]?.serial ?? null));
 const stopExternal = computed(() => !stopSerial.value && !!externalDevices.value.length);
+
+/** 选中的这台已经在跑：启动按钮直接置灰，别再让人点一次白等 */
+const selectedRunning = computed(() => (selected.value ? runningAvd(selected.value) : false));
 
 /** 任意一台在启动中：用于禁用「启动」按钮的通用态（单台判断在模板里按 avd 做） */
 const anyBusy = computed(() => props.busyAvds.length > 0);
