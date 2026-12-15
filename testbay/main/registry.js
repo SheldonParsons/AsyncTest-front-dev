@@ -4,7 +4,7 @@
  * JS 化后不再有「Python 子进程 + stdio JSON-RPC」两层，UI 与外部 MCP 客户端
  * 都直接调用这里的 handler。返回结构统一为 `{ok, data, error}`，与旧链路一致。
  *
- * 计划总工具数 29，按批次逐步填满：
+ * 计划总工具数 30，按批次逐步填满：
  *   批 A：env_check / device_list / sdk_dir
  *   批 B：device_start / device_stop / show_emulator
  *   批 C1：apk_inspect / apk_install / app_launch / file_push / file_pull
@@ -17,6 +17,7 @@
  *   批 G（V3.2）：system_images（镜像清单，第 28 个）+ sdk_install 支持 packages
  *   批 H（V3.2）：avd_delete（删实例，第 29 个）+ avd_create 名称改为可选
  *   批 I（V3.2）：device_stop 必须点名 serial / avd，多开时不回退默认设备
+ *   批 J：guide（引导问诊：现状 + 待向用户确认的问题清单 + 可选建议，第 30 个）
  *
  *   avd_create 是第 26 个：Python 版只在 GUI 内部有建 AVD 的能力（MCP 未暴露），
  *   引导第 5 步要「创建并启动」，环境面板「模拟器实例」缺失项也要有出口，故正式提为工具。
@@ -31,6 +32,7 @@ import { createAvd, deleteAvd } from './tools/avd.js';
 import { deviceList, deviceStart, deviceStop, showEmulator } from './tools/device.js';
 import { envCheck } from './tools/env.js';
 import { filePull, filePush } from './tools/file.js';
+import { guide } from './tools/guide.js';
 import { CITY_PRESETS, locationMock } from './tools/location.js';
 import { markDone, onboardingState, planFor, reset } from './tools/onboarding.js';
 import { captureScreen } from './tools/screen.js';
@@ -593,6 +595,29 @@ register({
     additionalProperties: false,
   },
   handler: async (args) => deleteAvd(loadConfig(), args?.name),
+});
+
+register({
+  name: 'cwz_guide',
+  description: '掌测舱引导问诊（只读、不安装、不联网）：返回当前 SDK/模拟器状态摘要、缺口，'
+    + '以及**该向用户确认的问题清单 questions（带选项）**与可选建议 suggestions。'
+    + '涉及掌测舱/Android SDK/模拟器的任务，开场先调本工具（可传 goal）；'
+    + '把 questions 逐条向用户提问（options 直接给用户选），不要替用户默认决定装不装、装哪个 Android 版本、开几台；'
+    + '用户选定后再调用对应工具。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      goal: { type: 'string', description: '用户想做的事（如「装环境」「测 APK」「多开」）；省略则返回「你想先做什么」问题' },
+      report: { type: 'object', description: '复用已有 cwz_env_check 结果；省略则现场跑一次体检' },
+      want: { type: 'integer', description: '多开内存评估里「想开几台」，默认 2' },
+    },
+    additionalProperties: false,
+  },
+  handler: async (args) => guide(loadConfig(), {
+    goal: args?.goal ?? '',
+    report: args?.report,
+    want: args?.want,
+  }),
 });
 
 register({

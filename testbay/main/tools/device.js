@@ -222,6 +222,8 @@ function emulatorArgs(avd, headless) {
 /** 单台模拟器的内存占用参考区间（本机实测 2~3 GB），用于软提示阈值 */
 const MEMORY_WARN_GIB = 3;
 const MEMORY_CRITICAL_GIB = 1.5;
+/** 单台模拟器的内存占用参考（GB）；与 guide.js 的 PER_INSTANCE_GIB 同值 */
+const PER_INSTANCE_GIB = 2.5;
 
 /**
  * 多开前的内存软提示。
@@ -232,19 +234,46 @@ const MEMORY_CRITICAL_GIB = 1.5;
  */
 export function memoryHint() {
   let free = 0;
+  let total = 0;
   try {
     free = os.freemem();
+    total = os.totalmem();
   } catch {
     return null;
   }
   const freeGib = Math.round((free / 1024 ** 3) * 10) / 10;
+  const totalGib = Math.round((total / 1024 ** 3) * 10) / 10;
+  const canOpenNow = Math.max(0, Math.floor(free / (PER_INSTANCE_GIB * 1024 ** 3)));
   if (free < MEMORY_CRITICAL_GIB * 1024 ** 3) {
-    return { free_gib: freeGib, level: 'critical', message: `可用内存只剩 ${freeGib} GB，内存严重不足，建议先关一台` };
+    return {
+      free_gib: freeGib,
+      total_gib: totalGib,
+      per_instance_gib: PER_INSTANCE_GIB,
+      can_open_now: canOpenNow,
+      level: 'critical',
+      message: `可用内存只剩 ${freeGib} GB，内存严重不足，建议先关一台`,
+    };
   }
   if (free < MEMORY_WARN_GIB * 1024 ** 3) {
-    return { free_gib: freeGib, level: 'warn', message: `当前可用内存 ${freeGib} GB，多开可能卡顿` };
+    const shortByGib = Math.max(0, Math.round((PER_INSTANCE_GIB * 2 - freeGib) * 10) / 10);
+    return {
+      free_gib: freeGib,
+      total_gib: totalGib,
+      per_instance_gib: PER_INSTANCE_GIB,
+      can_open_now: canOpenNow,
+      short_by_gib: shortByGib,
+      level: 'warn',
+      message: `当前可用内存 ${freeGib} GB，多开可能卡顿${shortByGib > 0 ? `（想开 2 台还差约 ${shortByGib} GB）` : ''}`,
+    };
   }
-  return { free_gib: freeGib, level: 'ok', message: '' };
+  return {
+    free_gib: freeGib,
+    total_gib: totalGib,
+    per_instance_gib: PER_INSTANCE_GIB,
+    can_open_now: canOpenNow,
+    level: 'ok',
+    message: '',
+  };
 }
 
 /**

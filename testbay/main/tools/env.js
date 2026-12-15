@@ -211,18 +211,19 @@ export async function envCheck(config) {
     throw new TestBayError('E_ENV_MISSING', '环境配置不可用');
   }
 
-  const tools = {
-    adb: await toolStatus(config.adb, ['version']),
-    emulator: await toolStatus(config.emulator, ['-version'], { env: config.emulatorEnv() }),
-    aapt: await toolStatus(config.aapt, ['version']),
-  };
-
-  const sdkmanager = config.sdkmanager
-    ? await toolStatus(config.sdkmanager, ['--version'], { env: config.sdkmanagerEnv() })
-    : { ok: false, path: null, error: '未找到 sdkmanager' };
-  const java = config.java
-    ? await toolStatus(config.java, ['-version'], { env: config.emulatorEnv() })
-    : { ok: false, path: null, error: '未找到可用 Java' };
+  // 五项探活互相独立，并行跑（串行要等五条命令依次结束，引导问诊会明显变慢）
+  const [adb, emulator, aapt, sdkmanager, java] = await Promise.all([
+    toolStatus(config.adb, ['version']),
+    toolStatus(config.emulator, ['-version'], { env: config.emulatorEnv() }),
+    toolStatus(config.aapt, ['version']),
+    config.sdkmanager
+      ? toolStatus(config.sdkmanager, ['--version'], { env: config.sdkmanagerEnv() })
+      : Promise.resolve({ ok: false, path: null, error: '未找到 sdkmanager' }),
+    config.java
+      ? toolStatus(config.java, ['-version'], { env: config.emulatorEnv() })
+      : Promise.resolve({ ok: false, path: null, error: '未找到可用 Java' }),
+  ]);
+  const tools = { adb, emulator, aapt };
   java.path = config.java ?? null;
   java.home = config.javaHome ?? null;
 
