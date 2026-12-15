@@ -4,6 +4,7 @@
  * 直接从 @lucide/vue 导出，主工程那份共享导出保持不动（Mind 模块也在用同名图标）。
  */
 export {
+  BookOpen,
   Camera,
   Check,
   ChevronDown,

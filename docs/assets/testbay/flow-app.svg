@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 300" width="1040" height="300" role="img" aria-label="操作 APK 与界面推荐顺序：读 APK 信息 → 装 APK → 启动应用 → 截图 / 看控件树 → 点按 → 截图确认结果">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#10b981"/>
+    </marker>
+    <style>
+      .node { fill: #f0fdf4; stroke: #a7f3d0; stroke-width: 1.5; }
+      .num-bg { fill: #10b981; }
+      .num-text { fill: #ffffff; font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 14px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+      .label { fill: #065f46; font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; font-size: 17px; font-weight: 600; dominant-baseline: central; }
+      .tag-bg { fill: #ecfdf5; stroke: #d1fae5; stroke-width: 1; }
+      .tag-text { fill: #059669; font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; font-size: 14px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+      .row-bg { fill: #ffffff; stroke: #e5e7eb; stroke-width: 1.2; }
+      .arrow { stroke: #10b981; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1038" height="298" rx="18" fill="#f8fafc" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- 第一行：安装与启动 -->
+  <rect class="row-bg" x="24" y="28" width="992" height="108" rx="16"/>
+  <rect class="tag-bg" x="42" y="66" width="84" height="32" rx="16"/>
+  <text class="tag-text" x="84" y="82">安装启动</text>
+
+  <rect class="node" x="289" y="58" width="196" height="48" rx="24"/>
+  <circle class="num-bg" cx="317" cy="82" r="13"/>
+  <text class="num-text" x="317" y="82">1</text>
+  <text class="label" x="339" y="82">读 APK 信息</text>
+
+  <path class="arrow" d="M491 82 H515"/>
+
+  <rect class="node" x="521" y="58" width="148" height="48" rx="24"/>
+  <circle class="num-bg" cx="549" cy="82" r="13"/>
+  <text class="num-text" x="549" y="82">2</text>
+  <text class="label" x="571" y="82">装 APK</text>
+
+  <path class="arrow" d="M675 82 H699"/>
+
+  <rect class="node" x="705" y="58" width="168" height="48" rx="24"/>
+  <circle class="num-bg" cx="733" cy="82" r="13"/>
+  <text class="num-text" x="733" y="82">3</text>
+  <text class="label" x="755" y="82">启动应用</text>
+
+  <!-- 第二行：查看与操作 -->
+  <rect class="row-bg" x="24" y="160" width="992" height="108" rx="16"/>
+  <rect class="tag-bg" x="42" y="198" width="84" height="32" rx="16"/>
+  <text class="tag-text" x="84" y="214">查看操作</text>
+
+  <rect class="node" x="192" y="190" width="206" height="48" rx="24"/>
+  <circle class="num-bg" cx="220" cy="214" r="13"/>
+  <text class="num-text" x="220" y="214">4</text>
+  <text class="label" x="242" y="214">截图 / 看控件树</text>
+
+  <path class="arrow" d="M404 214 H428"/>
+
+  <rect class="node" x="438" y="190" width="286" height="48" rx="24"/>
+  <circle class="num-bg" cx="466" cy="214" r="13"/>
+  <text class="num-text" x="466" y="214">5</text>
+  <text class="label" x="488" y="214">点按（按文字 / ID 选控件）</text>
+
+  <path class="arrow" d="M730 214 H754"/>
+
+  <rect class="node" x="764" y="190" width="204" height="48" rx="24"/>
+  <circle class="num-bg" cx="792" cy="214" r="13"/>
+  <text class="num-text" x="792" y="214">6</text>
+  <text class="label" x="814" y="214">截图确认结果</text>
+</svg>

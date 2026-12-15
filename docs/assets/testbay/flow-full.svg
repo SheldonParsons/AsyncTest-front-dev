@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 460" width="1040" height="460" role="img" aria-label="从新机器到跑起应用的典型完整流程">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#10b981"/>
+    </marker>
+    <style>
+      .row-bg { fill: #ffffff; stroke: #e5e7eb; stroke-width: 1.2; }
+      .tag-bg { fill: #d1fae5; }
+      .tag-text { fill: #047857; font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; font-size: 15px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+      .chip { fill: #f0fdf4; stroke: #a7f3d0; stroke-width: 1.5; }
+      .chip-text { fill: #065f46; font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif; font-size: 16px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
+      .arrow { stroke: #10b981; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1038" height="458" rx="18" fill="#f8fafc" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- 第一行：准备环境 -->
+  <rect class="row-bg" x="24" y="24" width="992" height="76" rx="16"/>
+  <rect class="tag-bg" x="40" y="42" width="92" height="40" rx="20"/>
+  <text class="tag-text" x="86" y="62">准备环境</text>
+  <rect class="chip" x="164" y="42" width="112" height="40" rx="20"/>
+  <text class="chip-text" x="220" y="62">问诊</text>
+  <path class="arrow" d="M282 62 H312"/>
+  <rect class="chip" x="318" y="42" width="130" height="40" rx="20"/>
+  <text class="chip-text" x="383" y="62">装组件</text>
+  <path class="arrow" d="M454 62 H484"/>
+  <rect class="chip" x="490" y="42" width="192" height="40" rx="20"/>
+  <text class="chip-text" x="586" y="62">轮询安装队列</text>
+
+  <!-- 第二行：启动模拟器 -->
+  <rect class="row-bg" x="24" y="112" width="992" height="76" rx="16"/>
+  <rect class="tag-bg" x="40" y="130" width="92" height="40" rx="20"/>
+  <text class="tag-text" x="86" y="150">启动设备</text>
+  <rect class="chip" x="164" y="130" width="130" height="40" rx="20"/>
+  <text class="chip-text" x="229" y="150">建实例</text>
+  <path class="arrow" d="M300 150 H330"/>
+  <rect class="chip" x="336" y="130" width="150" height="40" rx="20"/>
+  <text class="chip-text" x="411" y="150">启模拟器</text>
+
+  <!-- 第三行：安装与启动应用 -->
+  <rect class="row-bg" x="24" y="200" width="992" height="76" rx="16"/>
+  <rect class="tag-bg" x="40" y="218" width="92" height="40" rx="20"/>
+  <text class="tag-text" x="86" y="238">起应用</text>
+  <rect class="chip" x="164" y="218" width="188" height="40" rx="20"/>
+  <text class="chip-text" x="258" y="238">读 APK 信息</text>
+  <path class="arrow" d="M358 238 H388"/>
+  <rect class="chip" x="394" y="218" width="140" height="40" rx="20"/>
+  <text class="chip-text" x="464" y="238">装 APK</text>
+  <path class="arrow" d="M540 238 H570"/>
+  <rect class="chip" x="576" y="218" width="164" height="40" rx="20"/>
+  <text class="chip-text" x="658" y="238">启动应用</text>
+
+  <!-- 第四行：操作与验证 -->
+  <rect class="row-bg" x="24" y="288" width="992" height="76" rx="16"/>
+  <rect class="tag-bg" x="40" y="306" width="92" height="40" rx="20"/>
+  <text class="tag-text" x="86" y="326">操作验证</text>
+  <rect class="chip" x="164" y="306" width="206" height="40" rx="20"/>
+  <text class="chip-text" x="267" y="326">截图 / 看控件树</text>
+  <path class="arrow" d="M376 326 H406"/>
+  <rect class="chip" x="412" y="306" width="216" height="40" rx="20"/>
+  <text class="chip-text" x="520" y="326">点按 / 输入文字</text>
+  <path class="arrow" d="M634 326 H664"/>
+  <rect class="chip" x="670" y="306" width="180" height="40" rx="20"/>
+  <text class="chip-text" x="760" y="326">读日志确认</text>
+
+  <!-- 第五行：收尾 -->
+  <rect class="row-bg" x="24" y="376" width="992" height="60" rx="16"/>
+  <rect x="40" y="386" width="92" height="40" rx="20" fill="#fee2e2"/>
+  <text class="tag-text" style="fill:#b91c1c" x="86" y="406">收尾</text>
+  <rect class="chip" x="164" y="386" width="150" height="40" rx="20"/>
+  <text class="chip-text" x="239" y="406">停模拟器</text>
+</svg>

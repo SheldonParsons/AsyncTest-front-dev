@@ -9,6 +9,9 @@
         </div>
       </div>
       <div class="tb-titlebar-right">
+        <button class="tb-doc-btn" type="button" title="使用指南" aria-label="打开使用指南" @click="docVisible = true">
+          <BookOpen :size="16" :stroke-width="1.8" />
+        </button>
         <span class="tb-badge" :class="statusClass">{{ badgeText }}</span>
         <div v-if="showWindowControls" class="tb-wincontrols">
           <WinWindowControls
@@ -112,8 +115,7 @@
     />
 
     <OnboardingOverlay
-      ref="onboardingRef"
-      :visible="onboardingVisible"
+      ref="onboardingRef"      :visible="onboardingVisible"
       :env-data="envData"
       :env-loading="envLoading"
       :env-error="envError"
@@ -135,6 +137,8 @@
       @fix-all="onOnboardingFixAll"
       @finish="onOnboardingFinish"
     />
+
+    <DocDrawer :visible="docVisible" @close="docVisible = false" />
   </div>
 </template>
 
@@ -153,6 +157,8 @@ import McpPanel from './components/McpPanel.vue';
 import LogPanel from './components/LogPanel.vue';
 import OnboardingOverlay from './components/OnboardingOverlay.vue';
 import EnvPrompt from './components/EnvPrompt.vue';
+import DocDrawer from './components/DocDrawer.vue';
+import { BookOpen } from './icons';
 import { useInstall } from './useInstall';
 
 // 类型统一在 ../types.d.ts 声明（JS 化时从主工程 vite-env.d.ts 迁出，补齐 pickFile/mcpConfig）
@@ -283,6 +289,8 @@ const deletingAvd = ref<string | null>(null);
 /** 新建实例面板开关：放在这里而不是子组件里，创建成功才能由这一层关掉 */
 const creatingInstance = ref(false);
 const onboardingVisible = ref(false);
+/** 使用指南抽屉：标题栏右上角书本图标打开 */
+const docVisible = ref(false);
 /** 引导层实例：安装中途关掉后重开要能直接跳回进度页 */
 const onboardingRef = ref<{ step: number } | null>(null);
 /** 环境缺口提示框：缺必需组件时先问一句要不要进引导，不直接把人拽进去 */
@@ -925,6 +933,9 @@ onBeforeUnmount(() => {
 .tb-badge.ok { background: #d1fae5; color: #065f46; }
 .tb-badge.busy { background: #dbeafe; color: #1d4ed8; }
 .tb-badge.bad { background: #fee2e2; color: #b91c1c; }
+.tb-doc-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #6b7280; cursor: pointer; -webkit-app-region: no-drag; transition: .15s ease; }
+.tb-doc-btn:hover { color: #059669; background: #f0fdf4; }
+.tb-doc-btn:focus-visible { outline: 2px solid #10b981; outline-offset: 1px; }
 .tb-main { flex: 1; display: flex; min-height: 0; }
 .tb-right { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #fff; }
 .tb-tabs { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 16px; border-bottom: 1px solid #e5e7eb; background: #fff; overflow-x: auto; }
