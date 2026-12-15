@@ -21,6 +21,10 @@ import { TestBayError } from '../core/errors.js';
 
 export const REPOSITORY_URL = 'https://dl.google.com/android/repository/repository2-3.xml';
 export const OFFICIAL_HOST = 'dl.google.com';
+/** 官方仓库根地址（relative url 的 base，也是镜像映射的裁剪前缀） */
+export const OFFICIAL_REPOSITORY_BASE = 'https://dl.google.com/android/repository/';
+/** 国内镜像站（腾讯云）：目录结构与 dl.google.com/android/repository/ 一一对应 */
+export const MIRROR_BASE = 'https://mirrors.cloud.tencent.com/AndroidSDK/';
 /** cmdline-tools 版本上限：再高就换成 android.exe 转发了 */
 export const CMDLINE_TOOLS_MAX_VERSION = [19, 0, 0];
 
@@ -185,4 +189,140 @@ export async function fetchRepositoryXml(options = {}) {
       else reject(new TestBayError('E_SDK_REPOSITORY', '读取 SDK 仓库失败', String(error?.message ?? error)));
     });
   });
+}
+
+/**
+ * 官方下载地址 → 国内镜像地址。
+ *
+ * 只认 Google 官方仓库前缀：镜像站（腾讯云）目录结构与
+ * `dl.google.com/android/repository/` 一一对应。不在这个前缀下的地址返回 null，
+ * 表示「没有镜像可用」，调用方应回退官方源。
+ *
+ * 镜像只提供**字节**：大小与校验值仍以官方仓库 XML 为准，下完必须过校验。
+ *
+ * @param {string} officialUrl
+ * @returns {string | null}
+ */
+export function mirrorUrl(officialUrl) {
+  const text = String(officialUrl ?? '').trim();
+  if (!text.startsWith(OFFICIAL_REPOSITORY_BASE)) return null;
+  return `${MIRROR_BASE}${text.slice(OFFICIAL_REPOSITORY_BASE.length)}`;
+}
+
+/**
+ * 系统镜像仓库 XML 地址：`sys-img/<tag>/sys-img2-1.xml`。
+ * tag 来自包名，直接拼进 URL 前必须校验字符集，避免被当成任意路径。
+ * @param {string} tag
+ */
+export function systemImageRepositoryUrl(tag) {
+  const safe = String(tag ?? '').trim();
+  if (!/^[A-Za-z0-9_]+$/.test(safe)) {
+    throw new TestBayError('E_SDK_REPOSITORY_PARSE', `系统镜像渠道名不合法: ${tag}`);
+  }
+  return `${OFFICIAL_REPOSITORY_BASE}sys-img/${safe}/sys-img2-1.xml`;
+}
+
+/** 拉某个渠道的系统镜像仓库 XML（官方源） */
+export async function fetchSystemImageXml(tag, options = {}) {
+  return fetchRepositoryXml({ ...options, url: options.url ?? systemImageRepositoryUrl(tag) });
+}
+
+/**
+ * 从包块（`<remotePackage>` 内部）里挑一个可下载的完整归档。
+ *
+ * 优先级：有 host-os 的只留目标平台（无 host-os 视为通用包，如老版镜像）；
+ * 同平台有多个架构时只留 x64（Windows/Intel 主机上 arm64 镜像跑不起来）。
+ *
+ * @param {string} block 包块 XML
+ * @param {string} baseUrl 相对 url 的 base
+ * @param {string} [hostOs]
+ */
+function pickArchive(block, baseUrl, hostOs = 'windows') {
+  /** @type {Array<{url: string, size: number, checksum: string, kind: 'sha1'|'sha256', host: string|null, arch: string|null}>} */
+  const all = [];
+  for (const archive of block.matchAll(/<archive\b[^>]*>([\s\S]*?)<\/archive>/g)) {
+    const body = archive[1];
+    const complete = /<complete\b[^>]*>([\s\S]*?)<\/complete>/.exec(body)?.[1];
+    if (!complete) continue;
+    const url = tagText(complete, 'url');
+    const checksumMatch = /<checksum\b([^>]*)>([^<]*)<\/checksum>/.exec(complete);
+    if (!url || !checksumMatch || !checksumMatch[2].trim()) continue;
+    const kind = (/type\s*=\s*["']([^"']*)["']/.exec(checksumMatch[1])?.[1] ?? 'sha1').toLowerCase();
+    all.push({
+      url: officialUrl(url, baseUrl),
+      size: Number(tagText(complete, 'size')) || 0,
+      checksum: checksumMatch[2].trim(),
+      kind: kind === 'sha256' ? 'sha256' : 'sha1',
+      host: tagText(body, 'host-os'),
+      arch: tagText(body, 'host-arch'),
+    });
+  }
+  const platformOk = all.filter((item) => !item.host || item.host === hostOs);
+  if (!platformOk.length) return null;
+  const x64 = platformOk.filter((item) => !item.arch || /x64|x86_64|amd64/i.test(item.arch));
+  const chosen = (x64.length ? x64 : platformOk)[0];
+  return { url: chosen.url, kind: chosen.kind, checksum: chosen.checksum, size: chosen.size };
+}
+
+/**
+ * 在主仓库 XML 里找某个包的归档信息。
+ * 同一路径可能有多条（稳定渠道 channel-0 与预览渠道 channel-2 并存），
+ * 优先取稳定渠道，没有再退回任意一条（用户显式指定预览包时仍能下）。
+ *
+ * @param {string} xmlText
+ * @param {string} pkg
+ * @returns {{url: string, kind: 'sha1'|'sha256', checksum: string, size: number}}
+ */
+export function parseRepositoryArchive(xmlText, pkg) {
+  const text = String(xmlText ?? '');
+  if (!text.includes('remotePackage')) {
+    throw new TestBayError('E_SDK_REPOSITORY_PARSE', '仓库内容里没有 remotePackage', '可能是网络返回了错误页');
+  }
+  /** @type {string[]} */
+  const blocks = [];
+  for (const match of text.matchAll(/<remotePackage\b([^>]*)>([\s\S]*?)<\/remotePackage>/g)) {
+    const pathAttr = /path\s*=\s*["']([^"']*)["']/.exec(match[1])?.[1] ?? '';
+    if (pathAttr === pkg) blocks.push(match[2]);
+  }
+  if (!blocks.length) {
+    throw new TestBayError('E_SDK_REPOSITORY_PARSE', `官方仓库里找不到包: ${pkg}`);
+  }
+  const stable = blocks.find((block) => isStable(block));
+  const archive = pickArchive(stable ?? blocks[0], REPOSITORY_URL);
+  if (!archive) {
+    throw new TestBayError('E_SDK_REPOSITORY_PARSE', `官方仓库里没有适合 Windows 的归档: ${pkg}`);
+  }
+  return archive;
+}
+
+/**
+ * 在系统镜像仓库 XML 里找指定镜像的归档信息。
+ *
+ * @param {string} xmlText sys-img2-1.xml 文本
+ * @param {string} pkg `system-images;android-31;google_apis_playstore;x86_64`
+ * @param {string} [tag] 渠道名，用于拼 baseUrl
+ * @returns {{url: string, kind: 'sha1'|'sha256', checksum: string, size: number}}
+ */
+export function parseSystemImageArchive(xmlText, pkg, tag = '') {
+  const text = String(xmlText ?? '');
+  if (!text.includes('remotePackage')) {
+    throw new TestBayError('E_SDK_REPOSITORY_PARSE', '系统镜像仓库内容里没有 remotePackage', '可能是网络返回了错误页');
+  }
+  const parts = String(pkg ?? '').split(';');
+  const channel = tag || parts[2] || '';
+  const baseUrl = systemImageRepositoryUrl(channel);
+  /** @type {string[]} */
+  const blocks = [];
+  for (const match of text.matchAll(/<remotePackage\b([^>]*)>([\s\S]*?)<\/remotePackage>/g)) {
+    const pathAttr = /path\s*=\s*["']([^"']*)["']/.exec(match[1])?.[1] ?? '';
+    if (pathAttr === pkg) blocks.push(match[2]);
+  }
+  if (!blocks.length) {
+    throw new TestBayError('E_SDK_REPOSITORY_PARSE', `系统镜像仓库里找不到包: ${pkg}`);
+  }
+  const archive = pickArchive(blocks[0], baseUrl);
+  if (!archive) {
+    throw new TestBayError('E_SDK_REPOSITORY_PARSE', `系统镜像没有可用的归档: ${pkg}`);
+  }
+  return archive;
 }

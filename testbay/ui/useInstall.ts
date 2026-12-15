@@ -29,8 +29,10 @@ export type InstallEvent = {
   type: string;
   package?: string;
   percent?: number;
-  done?: number;
+  bytes?: number;
   total?: number;
+  done?: number;
+  totalCount?: number;
   error?: string;
   line?: string;
   blocked?: { code: string; message: string; hint?: string };
@@ -38,7 +40,15 @@ export type InstallEvent = {
 
 export type PackageStatus = 'waiting' | 'running' | 'done' | 'failed' | 'cancelled' | 'skipped';
 
-export type InstallPhase = 'idle' | 'planning' | 'need-license' | 'running' | 'done' | 'failed' | 'blocked';
+export type InstallPhase = 'idle' | 'planning' | 'need-license' | 'running' | 'done' | 'failed' | 'blocked' | 'cancelled';
+
+/** `cwz_sdk_queue` 返回的队列快照（只列这里用得到的字段） */
+export type InstallQueueLike = {
+  status?: string;
+  current?: string | null;
+  blocked?: { code: string; message: string; hint?: string } | null;
+  items?: Array<{ package: string; status: string; error?: string | null; progress?: number }>;
+};
 
 type CallFn = (name: string, args?: Record<string, unknown>) => Promise<CallResult | null>;
 
@@ -61,7 +71,11 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
   /** 本轮安装已用时（秒）。sdkmanager 在非交互环境里**不回显进度**，
    *  1GB 的系统镜像要下好几分钟，光看 0% 会以为卡死，得有确定性反馈 */
   const elapsed = ref(0);
+  /** 当前包已下载字节 / 总字节（镜像直下会持续给真实数字） */
+  const downloadBytes = ref(0);
+  const downloadTotal = ref(0);
   let timer: ReturnType<typeof setInterval> | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   function startTimer() {
     stopTimer();
@@ -79,6 +93,33 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     }
   }
 
+  function stopPoll() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  /** 「等这一轮装完」的等待者：fixAll 这类串行流程需要等前一步真正结束 */
+  let doneResolvers: Array<(ok: boolean) => void> = [];
+  function settleWaiters(ok: boolean) {
+    const list = doneResolvers;
+    doneResolvers = [];
+    for (const resolve of list) resolve(ok);
+  }
+  function waitDone(): Promise<boolean> {
+    if (!running.value) return Promise.resolve(phase.value === 'done');
+    return new Promise((resolve) => doneResolvers.push(resolve));
+  }
+
+  const downloadedText = computed(() => {
+    if (!downloadBytes.value) return '';
+    const mb = (value: number) => `${(value / 1048576).toFixed(1)} MB`;
+    return downloadTotal.value > 0
+      ? `${mb(downloadBytes.value)} / ${mb(downloadTotal.value)}`
+      : mb(downloadBytes.value);
+  });
+
   const packages = computed(() => plan.value?.packages ?? []);
   const running = computed(() => phase.value === 'running' || phase.value === 'planning');
   const hasWork = computed(() => packages.value.length > 0);
@@ -88,7 +129,11 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
 
   function reset() {
     stopTimer();
+    stopPoll();
+    settleWaiters(false);
     elapsed.value = 0;
+    downloadBytes.value = 0;
+    downloadTotal.value = 0;
     phase.value = 'idle';
     percent.value = 0;
     doneCount.value = 0;
@@ -179,6 +224,8 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
           statuses.value[pkg] = 'running';
           current.value = pkg;
           currentPercent.value = 0;
+          downloadBytes.value = 0;
+          downloadTotal.value = 0;
         }
         break;
       case 'package_progress':
@@ -191,12 +238,16 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
           const step = totalCount.value ? value / totalCount.value : 0;
           percent.value = Math.min(100, Math.floor(base + step));
         }
+        if (typeof event.bytes === 'number') downloadBytes.value = event.bytes;
+        if (typeof event.total === 'number' && event.total > 0) downloadTotal.value = event.total;
         break;
       case 'package_done':
         if (pkg) statuses.value[pkg] = 'done';
         doneCount.value = Math.min(totalCount.value, doneCount.value + 1);
         current.value = '';
         currentPercent.value = 0;
+        downloadBytes.value = 0;
+        downloadTotal.value = 0;
         break;
       case 'package_failed':
         if (pkg) {
@@ -247,8 +298,121 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     return hit?.package ?? pkg;
   }
 
+  const TERMINAL_QUEUE_STATUSES = new Set(['done', 'failed', 'cancelled', 'blocked', 'interrupted']);
+
+  function statusWord(status: string | undefined): PackageStatus {
+    switch (status) {
+      case 'done': return 'done';
+      case 'failed': return 'failed';
+      case 'cancelled': return 'cancelled';
+      case 'running': return 'running';
+      default: return 'waiting';
+    }
+  }
+
+  /** 把队列快照同步进界面状态（轮询与首次返回共用） */
+  function syncFromQueue(queue: InstallQueueLike | null | undefined) {
+    const items = Array.isArray(queue?.items) ? queue.items : [];
+    if (!items.length) return;
+    const next: Record<string, PackageStatus> = { ...statuses.value };
+    let total = 0;
+    let done = 0;
+    let runningPkg = '';
+    for (const item of items) {
+      const key = planKeyOf(String(item?.package ?? ''));
+      const mapped = statusWord(String(item?.status ?? 'pending'));
+      if (mapped === 'done') done += 1;
+      if (mapped === 'running') runningPkg = key;
+      if (mapped === 'failed' && item?.error) failures.value[key] = String(item.error);
+      // 设备侧包因无在线设备被跳过时队列里仍是 pending：别在轮询时把「已跳过」抹成「等待中」
+      next[key] = (mapped === 'waiting' && statuses.value[key] === 'skipped') ? 'skipped' : mapped;
+      total += 1;
+    }
+    statuses.value = next;
+    totalCount.value = total;
+    doneCount.value = done;
+    if (runningPkg) current.value = runningPkg;
+    if (queue?.current) current.value = planKeyOf(String(queue.current));
+    if (total) percent.value = Math.max(percent.value, Math.floor((done * 100) / total));
+  }
+
+  /** 队列进终态：收尾、通知外部、停掉轮询 */
+  function finishWithQueue(queue: InstallQueueLike | null | undefined) {
+    stopPoll();
+    stopTimer();
+    current.value = '';
+    downloadBytes.value = 0;
+    downloadTotal.value = 0;
+    const status = String(queue?.status ?? '');
+    if (status === 'blocked') {
+      phase.value = 'blocked';
+      error.value = queue?.blocked?.message || '安装被阻断';
+      hint.value = queue?.blocked?.hint || '';
+      options.onFinish?.(false);
+      settleWaiters(false);
+      return;
+    }
+    if (status === 'cancelled') {
+      phase.value = 'cancelled';
+      error.value = '安装已取消';
+      hint.value = '未完成的组件可以点「重试」继续装';
+      options.onFinish?.(false);
+      settleWaiters(false);
+      return;
+    }
+    if (status === 'interrupted') {
+      phase.value = 'failed';
+      error.value = '上次安装中断了，点「重试」可以继续装（已下载的部分会续传）';
+      hint.value = '';
+      options.onFinish?.(false);
+      settleWaiters(false);
+      return;
+    }
+    const failedItem = (queue?.items ?? []).find((item) => item.status === 'failed');
+    const failed = status === 'failed' || Boolean(failedItem);
+    phase.value = failed ? 'failed' : 'done';
+    if (failed) {
+      error.value = failedItem?.error || '部分组件安装失败，展开可看每个包的原因';
+      options.onFinish?.(false);
+    } else {
+      percent.value = 100;
+      options.onFinish?.(true);
+    }
+    settleWaiters(!failed);
+  }
+
   /**
-   * 真正开始安装（长任务）
+   * 轮询后台安装队列。
+   *
+   * `cwz_sdk_install` 现在立即返回（任务在后台继续），不能靠一次 await 等它装完；
+   * 事件流负责细进度（下载百分比），轮询负责「装到哪了 / 是否结束」这个事实，
+   * 事件丢了也不会让界面永远停在「安装中」。
+   */
+  function beginPolling() {
+    stopPoll();
+    let inFlight = false;
+    const tick = async () => {
+      if (inFlight || !running.value) return;
+      inFlight = true;
+      try {
+        const reply = await call('cwz_sdk_queue', { action: 'get' });
+        if (!reply?.ok) return;
+        const queue = reply.data as InstallQueueLike | null;
+        if (!queue || !Array.isArray(queue.items)) return;
+        syncFromQueue(queue);
+        if (TERMINAL_QUEUE_STATUSES.has(String(queue.status ?? ''))) finishWithQueue(queue);
+      } catch {
+        /* 下一拍再试 */
+      } finally {
+        inFlight = false;
+      }
+    };
+    pollTimer = setInterval(() => void tick(), 1000);
+    setTimeout(() => void tick(), 200);
+  }
+
+  /**
+   * 真正开始安装（后台任务）
    *
    * @param report 体检报告，透传给后端省一次探测
    * @param licenseConfirmed 是否已确认自动接受许可
@@ -263,13 +427,18 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     phase.value = 'running';
     error.value = '';
     hint.value = '';
+    failures.value = {};
+    downloadBytes.value = 0;
+    downloadTotal.value = 0;
     startTimer();
+    stopPoll();
     try {
       const args: Record<string, unknown> = { license_confirmed: licenseConfirmed };
       if (report) args.report = report;
       if (extra.length) args.packages = extra;
       const reply = await call('cwz_sdk_install', args);
       if (!reply?.ok) {
+        stopTimer();
         const code = reply?.error?.code ?? '';
         if (code === 'E_SDK_LICENSE_NOT_CONFIRMED') {
           phase.value = 'need-license';
@@ -279,9 +448,26 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
         error.value = reply?.error?.message || '安装失败';
         hint.value = reply?.error?.hint || '';
         options.onFinish?.(false);
+        settleWaiters(false);
         return reply;
       }
-      const data = reply.data as { items?: Array<{ package: string; status: string; error?: string | null }> } | null;
+      const data = reply.data as {
+        started?: boolean;
+        running?: boolean;
+        queue?: InstallQueueLike | null;
+        items?: Array<{ package: string; status: string; error?: string | null }>;
+      } | null;
+      if (data?.queue && Array.isArray(data.queue.items)) {
+        syncFromQueue(data.queue);
+        // 被 blocked / 许可门禁 / 已结束：直接收尾；否则后台在跑，开始轮询
+        if (TERMINAL_QUEUE_STATUSES.has(String(data.queue.status ?? '')) || data.running === false) {
+          finishWithQueue(data.queue);
+        } else {
+          beginPolling();
+        }
+        return reply;
+      }
+      // 兼容旧返回结构（直接给 items）
       for (const item of data?.items ?? []) {
         const key = planKeyOf(item.package);
         if (item.status === 'done') statuses.value[key] = 'done';
@@ -292,27 +478,36 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
         else statuses.value[key] = 'waiting';
       }
       const failed = (data?.items ?? []).some((item) => item.status === 'failed');
+      stopTimer();
       phase.value = failed ? 'failed' : 'done';
       percent.value = failed ? percent.value : 100;
       if (failed) error.value = '部分组件安装失败，展开可看每个包的原因';
       options.onFinish?.(!failed);
+      settleWaiters(!failed);
       return reply;
     } catch (e: any) {
+      stopTimer();
       phase.value = 'failed';
       error.value = e?.message || String(e);
       options.onFinish?.(false);
+      settleWaiters(false);
       return null;
     } finally {
-      current.value = '';
-      stopTimer();
+      // 注意：不在这里清 current / 停计时器 —— 后台任务还在跑，收尾统一由 finishWithQueue 做
     }
   }
 
-  /** 取消：把队列里未完成的标记取消（当前这一包会跑完） */
+  /** 取消：通知后端中止当前任务（会杀掉 sdkmanager 子进程），并立即收尾界面 */
   async function cancel() {
     const reply = await call('cwz_sdk_queue', { action: 'cancel' });
     if (reply && !reply.ok) {
       error.value = reply.error?.message || '取消失败';
+      return;
+    }
+    const queue = reply?.data as InstallQueueLike | null;
+    if (queue && Array.isArray(queue.items)) {
+      syncFromQueue(queue);
+      if (TERMINAL_QUEUE_STATUSES.has(String(queue.status ?? ''))) finishWithQueue(queue);
     }
   }
 
@@ -376,6 +571,9 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     failures,
     manualItems,
     elapsed,
+    downloadBytes,
+    downloadTotal,
+    downloadedText,
     running,
     hasWork,
     reset,
@@ -384,6 +582,7 @@ export function useInstall(call: CallFn, options: { onFinish?: (ok: boolean) => 
     start,
     startExtra,
     cancel,
+    waitDone,
     applyEvent,
   };
 }

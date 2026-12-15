@@ -24,7 +24,7 @@
 
 import { loadConfig } from './core/config.js';
 import { TestBayError, toErrorPayload } from './core/errors.js';
-import { cancelQueue, loadQueue, resetQueue, setLicenseConfirmed } from './core/sdk-queue.js';
+import { cancelQueue, loadQueue, reconcileStaleQueue, resetQueue, setLicenseConfirmed } from './core/sdk-queue.js';
 import { apkInstall, apkInspect } from './tools/apk.js';
 import { appLaunch } from './tools/app.js';
 import { createAvd, deleteAvd } from './tools/avd.js';
@@ -36,7 +36,7 @@ import { markDone, onboardingState, planFor, reset } from './tools/onboarding.js
 import { captureScreen } from './tools/screen.js';
 import { sdkDir } from './tools/sdk.js';
 import { systemImages } from './tools/sdk-images.js';
-import { installAdbKeyboard, installPackages } from './tools/sdk-install.js';
+import { cancelActiveInstall, installAdbKeyboard, isInstallActive, startInstall } from './tools/sdk-install.js';
 import { appendPackages, sdkPlan } from './tools/sdk-plan.js';
 import { inputText, keyevent, logcat, swipe, tap, uiDump } from './tools/ui.js';
 
@@ -459,9 +459,24 @@ register({
   },
   handler: async (args) => {
     const action = String(args?.action ?? 'get').toLowerCase();
-    if (action === 'get') return loadQueue();
+    if (action === 'get') {
+      let queue = loadQueue();
+      const sdkRoot = queue.sdk_root || loadConfig().sdkRoot;
+      // 上次的安装进程中途退出（MCP 断连 / 关程序）会留下孤儿 running：
+      // 没人改它、界面永远显示「正在安装」。确认本进程没在跑且持有进程已死 → 回收成 interrupted。
+      if (queue.status === 'running' && !isInstallActive(sdkRoot)) {
+        queue = reconcileStaleQueue(queue);
+      }
+      return queue;
+    }
     if (action === 'license') return setLicenseConfirmed(args?.confirmed !== false);
-    if (action === 'cancel') return cancelQueue();
+    if (action === 'cancel') {
+      const before = loadQueue();
+      const root = before.sdk_root || loadConfig().sdkRoot;
+      if (isInstallActive(root)) cancelActiveInstall(root);
+      // 立刻落盘成 cancelled，轮询方下一拍就能看到终态（不必等子进程慢慢退出）
+      return cancelQueue('用户取消');
+    }
     if (action === 'reset') return resetQueue();
     throw new TestBayError('E_SDK_QUEUE_ACTION', `不支持的队列操作: ${action}`, '可选 get / license / cancel / reset');
   },
@@ -469,7 +484,9 @@ register({
 
 register({
   name: 'cwz_sdk_install',
-  description: '按安装计划补齐 Android SDK 组件（下载/校验/解压/自动接受许可）；可额外指定 packages 装某个系统镜像；长任务，进度看 cwz_sdk_queue',
+  description: '按安装计划补齐 Android SDK 组件（下载/校验/解压/自动接受许可）；可额外指定 packages 装某个系统镜像。'
+    + '**立即返回** `{started, running, queue}`，安装任务在后台继续；用 `cwz_sdk_queue`（action=get）轮询进度直到 status 变为 done/failed/cancelled/blocked。'
+    + '不要连续重复调用启动第二个任务；要中止用 `cwz_sdk_queue` action=cancel。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -494,12 +511,19 @@ register({
     // packages 是「追加」不是「替换」：体检缺的组件仍要补齐，否则镜像装不进去
     const plan = appendPackages(basePlan, args?.packages);
     const licenseConfirmed = typeof args?.license_confirmed === 'boolean' ? args.license_confirmed : undefined;
-    return installPackages(plan, {
+    // 已有任务在跑（本进程或其他进程）：直接返回快照，调用方沿用轮询即可
+    if (isInstallActive(config.sdkRoot)) {
+      return { started: false, running: true, queue: loadQueue() };
+    }
+    const started = startInstall(plan, {
       config,
       licenseConfirmed,
       onEvent: hooks?.onEvent,
       signal: hooks?.signal,
     });
+    // 关键：不 await `started.promise` —— 1.36GB 镜像要下几分钟，阻塞在这里
+    // 会让 MCP 工具调用假死、客户端超时，任务变成孤儿。进度看 cwz_sdk_queue。
+    return { started: started.started, running: started.running, queue: started.queue };
   },
 });
 

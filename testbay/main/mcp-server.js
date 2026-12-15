@@ -13,6 +13,7 @@
 import { createInterface } from 'node:readline';
 
 import { callTool, listTools } from './registry.js';
+import { abortAllInstalls } from './tools/sdk-install.js';
 
 const SERVER_INFO = { name: 'cwz-testbay', version: '1.0.0' };
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -64,6 +65,24 @@ async function handleRequest(message) {
 }
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+
+/**
+ * 客户端断开 / 进程被要求退出：中止后台安装任务（会杀掉 sdkmanager 进程树）。
+ * 不处理的话，`cwz_sdk_install` 的后台任务会把 sdkmanager 留成孤儿继续下 1GB。
+ */
+let shuttingDown = false;
+function shutdown(reason) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const active = abortAllInstalls();
+  if (active > 0) process.stderr.write(`[cwz-testbay] ${reason}，正在中止 ${active} 个安装任务…\n`);
+  // 给子进程收尾一点时间；不能无限等，客户端可能已经走了
+  setTimeout(() => process.exit(0), 1500).unref();
+}
+
+rl.on('close', () => shutdown('stdin 已关闭'));
+process.on('SIGTERM', () => shutdown('收到 SIGTERM'));
+process.on('SIGINT', () => shutdown('收到 SIGINT'));
 
 rl.on('line', async (line) => {
   const text = line.trim();

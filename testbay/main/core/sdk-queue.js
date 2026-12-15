@@ -98,6 +98,46 @@ export function basePackage(pkg) {
   return pkg ?? null;
 }
 
+/** 文件存在且非空时返回字节数，否则 -1（空文件/目录都不算装好） */
+function fileSizeOf(target) {
+  try {
+    const stat = fs.statSync(target);
+    return stat.isFile() ? stat.size : -1;
+  } catch {
+    return -1;
+  }
+}
+
+/** 目录下是否存在指定名字的非空文件之一 */
+function dirHasAnyFile(dir, names) {
+  return names.some((name) => fileSizeOf(path.join(dir, name)) > 0);
+}
+
+/**
+ * 系统镜像目录是否**真的**装好了。
+ *
+ * 只看目录存在会误判：sdkmanager 失败/中断后常留下 `.installer/.installData` 之类的空壳，
+ * 旧检查（目录非空就算装好）会把它当「已装」，环境体检变绿、安装队列跳过，
+ * 实际没有 system.img，模拟器根本起不来。
+ * 判据：`source.properties` 存在且非空，并且至少有一个非空的 `.img` 文件。
+ *
+ * @param {string} dir
+ */
+export function looksLikeSystemImageDir(dir) {
+  if (fileSizeOf(path.join(dir, 'source.properties')) <= 0) return false;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || !/\.img$/i.test(entry.name)) continue;
+    if (fileSizeOf(path.join(dir, entry.name)) > 0) return true;
+  }
+  return false;
+}
+
 /**
  * 这个包在 SDK 目录里是否真的落地了。
  *
@@ -105,6 +145,8 @@ export function basePackage(pkg) {
  * 换盘、或上一轮 sdkmanager 明明退出 0 却没真装（Linux/Windows 都见过），
  * 队列里那条 `done` 就成了假记录 —— 后续每次都跳过它，界面永远显示「装完了但用不了」。
  * 校验不了的类型（输入法装在设备上）一律按「存在」处理，不去无端打回 pending。
+ *
+ * 判定要求**关键可执行文件真实存在且非空**，空目录不算（见 looksLikeSystemImageDir）。
  *
  * @param {string} sdkRoot
  * @param {string} pkg
@@ -115,33 +157,47 @@ export function packageExistsOnDisk(sdkRoot, pkg) {
   // 注意用「第一段」而不是 basePackage：basePackage 只把 build-tools 归一，
   // `system-images;...` 这种要自己切出根名，否则 switch 永远落到 default
   const base = String(pkg ?? '').split(';')[0];
-  const has = (rel) => {
+  const nonEmptyFile = (rel) => fileSizeOf(path.join(root, rel)) > 0;
+  const listDirs = (rel) => {
     try {
-      return fs.existsSync(path.join(root, rel));
+      return fs.readdirSync(path.join(root, rel), { withFileTypes: true }).filter((entry) => entry.isDirectory());
     } catch {
-      return false;
+      return [];
     }
   };
   switch (base) {
-    case 'cmdline-tools':
-      return has(path.join('cmdline-tools', 'latest')) || has('cmdline-tools');
+    case 'cmdline-tools': {
+      for (const dir of ['latest', ...listDirs('cmdline-tools').map((entry) => entry.name)]) {
+        if (nonEmptyFile(path.join('cmdline-tools', dir, 'bin', 'sdkmanager.bat'))) return true;
+      }
+      return false;
+    }
     case 'build-tools': {
-      // 带版本号就认那个版本目录，裸名只要 build-tools 下有任意版本
-      const version = String(pkg).slice('build-tools;'.length);
-      if (version && version !== String(pkg)) return has(path.join('build-tools', version));
-      return has('build-tools');
+      const hasTools = (dir) => dirHasAnyFile(dir, ['aapt2.exe', 'aapt.exe', 'aapt', 'apksigner.bat', 'apksigner']);
+      // 带版本号就认那个版本目录，裸名只要 build-tools 下有任意一个装好的版本
+      const version = String(pkg).includes(';') ? String(pkg).slice('build-tools;'.length) : '';
+      if (version) return hasTools(path.join(root, 'build-tools', version));
+      return listDirs('build-tools').some((entry) => hasTools(path.join(root, 'build-tools', entry.name)));
     }
     case 'system-images': {
       // `system-images;android-31;google_apis_playstore;x86_64`
       //   → `<sdk>/system-images/android-31/google_apis_playstore/x86_64`
       // 只看 `system-images` 目录在不在会误判：装了 A 镜像不代表 B 镜像也有
       const parts = String(pkg).split(';').filter(Boolean);
-      if (parts.length >= 2) return has(path.join(...parts));
-      return has('system-images');
+      if (parts.length >= 2) return looksLikeSystemImageDir(path.join(root, ...parts));
+      for (const api of listDirs('system-images')) {
+        for (const tag of listDirs(path.join('system-images', api.name))) {
+          for (const abi of listDirs(path.join('system-images', api.name, tag.name))) {
+            if (looksLikeSystemImageDir(path.join(root, 'system-images', api.name, tag.name, abi.name))) return true;
+          }
+        }
+      }
+      return false;
     }
     case 'platform-tools':
+      return dirHasAnyFile(path.join(root, 'platform-tools'), ['adb.exe', 'adb']);
     case 'emulator':
-      return has(base);
+      return dirHasAnyFile(path.join(root, 'emulator'), ['emulator.exe', 'emulator']);
     default:
       return true;
   }
@@ -276,6 +332,49 @@ export function cancelQueue(reason = '已取消') {
   state.cancelled_reason = reason;
   saveQueue(state);
   return state;
+}
+
+/** 进程是否还活着（Windows 下 kill(pid, 0) 也能用；EPERM 说明进程存在但无权限） */
+export function isProcessAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+/**
+ * 回收「孤儿 running」队列。
+ *
+ * 上一轮安装的调用方（MCP 进程 / 旧版 Electron）中途退出时，队列文件会永远停在
+ * `running`：没人再去改它，界面永远显示「正在安装」，新的安装又会被当成重复任务。
+ * 判据：队列记着 runner_pid 且该进程已不在（老队列没有 runner_pid，同样按中断处理）。
+ * 只在**确认本进程没有活跃安装**时调用（registry 查 isInstallActive 后决定）。
+ *
+ * @param {any} queue
+ * @param {{currentPid?: number}} [options]
+ */
+export function reconcileStaleQueue(queue, options = {}) {
+  if (!queue || queue.status !== 'running') return queue;
+  const pid = Number(queue.runner_pid);
+  const currentPid = Number(options.currentPid ?? process.pid);
+  if (pid > 0 && pid !== currentPid && isProcessAlive(pid)) return queue;
+
+  for (const item of queue.items || []) {
+    if (item?.status === 'running') {
+      item.status = 'pending';
+      item.error = '上次安装中断，等待续装';
+    }
+  }
+  queue.status = 'interrupted';
+  queue.current = null;
+  queue.runner_pid = null;
+  queue.interrupted_at = new Date().toISOString();
+  saveQueue(queue);
+  return queue;
 }
 
 /** 清空队列（换 SDK 目录或「重新开始」时用） */

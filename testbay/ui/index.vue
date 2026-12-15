@@ -818,7 +818,9 @@ async function onOnboardingFixAll() {
     (item) => installCtl.statuses.value[item.package] !== 'done',
   );
   if (pending.length) {
+    // 后台安装：先等它真正跑完，再补设备侧输入法（它要求设备在线且串行不抢带宽）
     await installCtl.start(report, true);
+    await installCtl.waitDone();
   }
   const keyboardReady = Boolean((envData.value as { adb_keyboard?: { ok?: boolean } } | null)?.adb_keyboard?.ok);
   if (!keyboardReady && onlineDevices.value.length) {

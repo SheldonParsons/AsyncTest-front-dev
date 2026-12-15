@@ -71,9 +71,9 @@
             type="button"
             @click="cancelInstall"
           >
-            <X :size="13" /> 取消（当前包会跑完）
+            <X :size="13" /> 取消安装
           </button>
-          <button v-else-if="phase === 'failed' || phase === 'blocked'" class="ep-btn" type="button" :disabled="loading" @click="beginPlan">
+          <button v-else-if="phase === 'failed' || phase === 'blocked' || phase === 'cancelled'" class="ep-btn" type="button" :disabled="loading" @click="beginPlan">
             <RefreshCw :size="13" /> 重试
           </button>
           <button v-else class="ep-btn ep-btn-ghost" type="button" :disabled="loading" @click="emit('refresh')">
@@ -89,12 +89,12 @@
         </label>
       </div>
 
-      <div v-if="phase === 'running' || phase === 'done' || phase === 'failed'" class="ep-progress">
+      <div v-if="phase === 'running' || phase === 'done' || phase === 'failed' || phase === 'cancelled'" class="ep-progress">
         <div class="ep-bar"><span :style="{ width: `${percent}%` }" /></div>
         <div class="ep-progress-meta">
           <span>{{ doneCount }} / {{ totalCount }} 项</span>
           <span v-if="phase === 'running'" class="ep-current">
-            {{ currentLabel }} · 已用 {{ elapsedText }}<template v-if="percent > 0"> · {{ percent }}%</template>
+            {{ currentLabel }}<template v-if="downloadedText"> · {{ downloadedText }}</template> · 已用 {{ elapsedText }}<template v-if="percent > 0"> · {{ percent }}%</template>
           </span>
         </div>
       </div>
@@ -187,7 +187,7 @@
           </button>
         </div>
         <p class="ep-images-note">
-          每个镜像约 2~3 GB，视网络 5~20 分钟。多版本可以共存，装好后在设备栏选镜像建实例。
+          每个镜像约 2~3 GB，走国内镜像通常 2~5 分钟。多版本可以共存，装好后在设备栏选镜像建实例。
         </p>
         <div class="ep-images-actions">
           <button
@@ -409,6 +409,7 @@ const phase = computed(() => props.install?.phase.value ?? 'idle');
 const packages = computed(() => props.install?.packages.value ?? []);
 const percent = computed(() => props.install?.percent.value ?? 0);
 const currentLabel = computed(() => props.install?.currentLabel.value ?? '');
+const downloadedText = computed(() => props.install?.downloadedText.value ?? '');
 const doneCount = computed(() => props.install?.doneCount.value ?? 0);
 const totalCount = computed(() => props.install?.totalCount.value ?? 0);
 const statuses = computed<Record<string, string>>(() => props.install?.statuses.value ?? {});
@@ -461,6 +462,8 @@ const installTitle = computed(() => {
       return packages.value.length ? '安装未完成' : '没能读取安装计划';
     case 'blocked':
       return '安装被阻断';
+    case 'cancelled':
+      return '安装已取消';
     default:
       return `缺少 ${missingRequired.value} 项必需`;
   }
@@ -477,12 +480,15 @@ const installSub = computed(() => {
       // 明确说明「在下载、别关」比空转的进度条有用
       return percent.value > 0
         ? `${doneCount.value} / ${totalCount.value} 项完成，可随时取消（关掉软件下次接着装）`
-        : `${doneCount.value} / ${totalCount.value} 项完成 · 正在下载安装（sdkmanager 不回显进度，大包要几分钟）`;    case 'done':
+        : `${doneCount.value} / ${totalCount.value} 项完成 · 正在下载安装（大包要几分钟，进度会自动更新）`;
+    case 'done':
       return '必需组件齐备后就能启动模拟器了';
     case 'failed':
       return installError.value || '展开下面看每个包的原因';
     case 'blocked':
       return installError.value || '有前置条件没满足';
+    case 'cancelled':
+      return '未完成的组件可以点「重试」继续装，已下载的部分会续传';
     default:
       return '可自动安装的直接装好，装不了的在下面列出处理方式';
   }

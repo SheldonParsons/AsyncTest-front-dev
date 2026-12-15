@@ -103,7 +103,7 @@
             {{ install.failures.value[item.package] }}
           </p>
         </template>
-        <div v-if="installError" class="ob-error">{{ installError }}</div>
+        <div v-if="installError && installPhase !== 'cancelled'" class="ob-error">{{ installError }}</div>
         <div v-if="installHint" class="ob-hint">{{ installHint }}</div>
       </div>
 
@@ -203,7 +203,10 @@
 
           <template v-if="step === 4">
             <button v-if="installPhase === 'running'" class="ob-btn ob-btn-ghost" type="button" @click="cancelInstall">
-              取消（当前包会跑完）
+              取消安装
+            </button>
+            <button v-else-if="installPhase === 'cancelled'" class="ob-btn" type="button" @click="beginInstall">
+              重新安装
             </button>
             <button v-else class="ob-btn" type="button" @click="step = 5">下一步</button>
           </template>

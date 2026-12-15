@@ -28,6 +28,7 @@ import {
   basePackage,
   buildQueue,
   isDiskTracked,
+  isProcessAlive,
   loadQueue,
   overall,
   packageExistsOnDisk,
@@ -36,7 +37,15 @@ import {
 } from '../core/sdk-queue.js';
 import { stateDir } from '../core/state.js';
 import { extractZip } from '../core/zip.js';
-import { fetchRepositoryXml, parseCmdlineToolsArchive } from './sdk-repository.js';
+import {
+  fetchRepositoryXml,
+  fetchSystemImageXml,
+  mirrorUrl,
+  parseCmdlineToolsArchive,
+  parseRepositoryArchive,
+  parseSystemImageArchive,
+} from './sdk-repository.js';
+import { buildSystemImagePackageXml, installPackageFromMirror } from './sdk-mirror.js';
 import { JRE_PACKAGE, installJre, jreHome } from './jre.js';
 import { FALLBACK_BUILD_TOOLS, localBuildToolsVersion, listedBuildToolsVersion } from './sdk-plan.js';
 
@@ -45,6 +54,13 @@ const OUTPUT_TAIL_LINES = 40;
 const MAX_INSTALL_ATTEMPTS = 2;
 /** 进度落盘节流：sdkmanager 一秒能吐几十行，全写盘会把磁盘打满 */
 const SAVE_THROTTLE_MS = 1000;
+/**
+ * 无进展看门狗：sdkmanager 装 1GB 包时几十分钟不吐一行输出是常态（实测 26% 卡 40 分钟），
+ * **不能**用总时长超时；但「既没输出、临时目录也不涨」超过这个时间，就说明真卡死了。
+ */
+const SDK_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+/** 主仓库 XML 缓存：同一轮里 emulator / platform-tools / build-tools 共用一份，别下 3 遍 4MB */
+const REPO_XML_TTL_MS = 10 * 60 * 1000;
 
 /** ADBKeyboard 内置件（可选）与备用下载源，SHA 各按来源区分 */
 const ADBKEYBOARD_SHA256 = '6560c411bbaa24f6184390cf1682192f78f7ae2e3f0d95cdca27c4bd281458c4';
@@ -117,7 +133,13 @@ function emitEvent(ctx, event) {
 function deps(overrides = {}) {
   return {
     fetchRepositoryXml,
+    fetchMainRepositoryXml: fetchMainRepositoryXmlCached,
+    fetchSystemImageXml,
     parseCmdlineToolsArchive,
+    parseRepositoryArchive,
+    parseSystemImageArchive,
+    buildSystemImagePackageXml,
+    mirrorUrl,
     downloadFile,
     verifyChecksum,
     extractZip,
@@ -130,6 +152,43 @@ function deps(overrides = {}) {
     resolveSerial,
     ...overrides,
   };
+}
+
+/** 主仓库 XML 缓存（10 分钟）：只缓存成功的正文，失败不缓存，下次好重试 */
+let repoXmlCache = { at: 0, text: '' };
+async function fetchMainRepositoryXmlCached() {
+  if (repoXmlCache.text && Date.now() - repoXmlCache.at < REPO_XML_TTL_MS) return repoXmlCache.text;
+  const text = await fetchRepositoryXml();
+  repoXmlCache = { at: Date.now(), text };
+  return text;
+}
+
+/** `<sdk>/.temp` 与 `.tmp` 的总字节数：用于判断 sdkmanager 是否还在下载（看门狗的活动探针） */
+function tempDirBytes(sdkRoot) {
+  let total = 0;
+  const stack = [path.join(sdkRoot, '.temp'), path.join(sdkRoot, '.tmp')];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(full);
+      } else {
+        try {
+          total += fs.statSync(full).size;
+        } catch {
+          /* 文件可能正被删/挪 */
+        }
+      }
+    }
+  }
+  return total;
 }
 
 /** 在解压目录里找 `bin/sdkmanager.bat` */
@@ -173,17 +232,39 @@ async function bootstrapCmdlineTools(config, ctx = {}, d = deps()) {
   const zipPath = path.join(tmpRoot, 'sdk-cmdline-tools.zip');
 
   try {
-    await d.downloadFile(archive.url, zipPath, {
-      signal: ctx.signal,
-      onProgress: (info) => emitEvent(ctx, {
-        type: 'download',
-        package: 'cmdline-tools',
-        percent: info.percent,
-        bytes: info.bytes,
-        total: info.total,
-      }),
-    });
-    await d.verifyChecksum(zipPath, archive.kind, archive.checksum, 'cmdline-tools');
+    // 镜像优先、官方兜底：两个源是同一份文件，校验值都按官方 XML 来
+    const mirror = d.mirrorUrl(archive.url);
+    const candidates = [mirror, archive.url].filter((url, index, all) => url && all.indexOf(url) === index);
+    let lastError = null;
+    for (const url of candidates) {
+      try {
+        fs.rmSync(zipPath, { force: true });
+        await d.downloadFile(url, zipPath, {
+          signal: ctx.signal,
+          onProgress: (info) => emitEvent(ctx, {
+            type: 'download',
+            package: 'cmdline-tools',
+            percent: info.percent,
+            bytes: info.bytes,
+            total: info.total,
+          }),
+        });
+        await d.verifyChecksum(zipPath, archive.kind, archive.checksum, 'cmdline-tools');
+        lastError = null;
+        break;
+      } catch (error) {
+        lastError = error;
+        if (error?.code === 'E_SDK_CANCELLED' || ctx.signal?.aborted) throw error;
+        fs.rmSync(zipPath, { force: true });
+        fs.rmSync(`${zipPath}.part`, { force: true });
+        emitEvent(ctx, {
+          type: 'output',
+          package: 'cmdline-tools',
+          line: `下载源不可用（${String(error?.message ?? error)}），换下一个源重试`,
+        });
+      }
+    }
+    if (lastError) throw lastError;
 
     const extractRoot = fs.mkdtempSync(path.join(tmpRoot, 'cmdline-tools-'));
     try {
@@ -387,6 +468,23 @@ async function installWithSdkmanager(config, pkg, ctx = {}, d = deps()) {
     return { ok: true, error: '', tail: [`${pkg} 已存在`], cancelled: false };
   }
 
+  // 国内镜像直下（系统镜像 1GB+ 的大头走这里）：失败一律回退 sdkmanager，不在此处判死
+  const mirrorResult = await installPackageFromMirror(config, pkg, ctx, d);
+  if (mirrorResult?.ok) {
+    return { ok: true, error: '', tail: [], cancelled: false, source: mirrorResult.source };
+  }
+  if (mirrorResult?.cancelled) {
+    return { ok: false, error: '已取消', tail: [], cancelled: true };
+  }
+  if (mirrorResult && !mirrorResult.skipped) {
+    appendLog(sdkLogPath(), `[mirror] ${pkg} 直下失败：${mirrorResult.error}\n`);
+    emitEvent(ctx, {
+      type: 'output',
+      package: pkg,
+      line: `镜像站直下失败（${mirrorResult.error}），回退官方 sdkmanager`,
+    });
+  }
+
   const sdkmanager = d.sdkmanager(config);
   if (!sdkmanager) {
     return { ok: false, error: '找不到 sdkmanager', tail: [], cancelled: false };
@@ -398,6 +496,8 @@ async function installWithSdkmanager(config, pkg, ctx = {}, d = deps()) {
   const result = await d.runStream(sdkmanager, [`--sdk_root=${config.sdkRoot}`, '--install', pkg], {
     env: config.sdkmanagerEnv(),
     signal: ctx.signal,
+    idleTimeoutMs: SDK_IDLE_TIMEOUT_MS,
+    activityProbe: () => tempDirBytes(config.sdkRoot),
     onLine: (line) => {
       appendLog(logFile, `${line}\n`);
       emitEvent(ctx, { type: 'output', package: pkg, line });
@@ -407,6 +507,15 @@ async function installWithSdkmanager(config, pkg, ctx = {}, d = deps()) {
   });
 
   if (result.cancelled) return { ok: false, error: '已取消', tail: result.tail, cancelled: true };
+  if (result.stalled) {
+    const minutes = Math.round(SDK_IDLE_TIMEOUT_MS / 60000);
+    return {
+      ok: false,
+      error: `下载长时间无进展（${minutes} 分钟无输出且临时目录未增长），已中止${tailDetail(result.tail)}`,
+      tail: result.tail,
+      cancelled: false,
+    };
+  }
   if (result.code !== 0) {
     const last = result.tail.length ? result.tail[result.tail.length - 1] : `sdkmanager 退出码 ${result.code}`;
     return { ok: false, error: last, tail: result.tail, cancelled: false };
@@ -506,6 +615,50 @@ function safeEmit(onEvent) {
   };
 }
 
+/** 正在跑的安装任务：sdkRoot → { controller, startedAt } */
+const activeJobs = new Map();
+
+/** 该 SDK 目录当前是否有本进程内的安装任务在跑 */
+export function isInstallActive(sdkRoot) {
+  return activeJobs.has(String(sdkRoot ?? ''));
+}
+
+/** 取消一个活跃任务：只发中止信号，收尾由队列循环统一做 */
+export function cancelActiveInstall(sdkRoot) {
+  const job = activeJobs.get(String(sdkRoot ?? ''));
+  if (!job) return false;
+  try {
+    job.controller.abort();
+  } catch {
+    /* ignore */
+  }
+  return true;
+}
+
+/**
+ * 进程退出前兜底中止所有任务（MCP 服务断开时调用）：
+ * 不发中止信号的话，子进程 sdkmanager 会变孤儿继续下 1GB。
+ */
+export function abortAllInstalls() {
+  for (const job of activeJobs.values()) {
+    try {
+      job.controller.abort();
+    } catch {
+      /* ignore */
+    }
+  }
+  return activeJobs.size;
+}
+
+/** 收尾时清掉 runner_pid：队列停在终态后不该再被当成「有人正在装」 */
+function markFinished(queue, status) {
+  queue.status = status;
+  queue.current = null;
+  queue.runner_pid = null;
+  queue.finished_at = new Date().toISOString();
+  return queue;
+}
+
 /**
  * 取消收尾：当前项标 cancelled、队列置 cancelled、落盘后广播。
  * 对齐 Python `_cancel_item`。
@@ -513,8 +666,7 @@ function safeEmit(onEvent) {
 function cancelItem(queue, item, emit) {
   item.status = 'cancelled';
   item.error = null;
-  queue.status = 'cancelled';
-  queue.current = null;
+  markFinished(queue, 'cancelled');
   saveQueue(queue);
   emit({ type: 'package_cancelled', package: item.package, error: '已取消' });
   emit(overall(queue));
@@ -524,6 +676,7 @@ function cancelItem(queue, item, emit) {
 /** 阻塞收尾：把导致无法继续安装的原因写进队列并广播 */
 function blockQueue(queue, blocked, emit) {
   queue.blocked = blocked;
+  queue.runner_pid = null;
   queue.status = 'blocked';
   queue.current = null;
   saveQueue(queue);
@@ -533,7 +686,14 @@ function blockQueue(queue, blocked, emit) {
 }
 
 /**
- * 按计划跑一遍安装队列。
+ * 按计划启动安装队列（**立即返回队列快照**，后台继续跑）。
+ *
+ * 为什么不等装完再返回：装 1.36GB 系统镜像要几分钟，MCP 客户端等几十秒就超时，
+ * 调用方断开后子进程还变孤儿。现在 `cwz_sdk_install` 立即回 `{started, queue}`，
+ * 调用方用 `cwz_sdk_queue` 轮询；MCP 进程断开时 `abortAllInstalls()` 杀掉子进程。
+ *
+ * 返回对象里的 `promise` 在队列进入终态（done / failed / cancelled / blocked）时 resolve，
+ * 完成前不会 reject（后台任务抛异常会记进队列，不能把宿主进程带崩）。
  *
  * @param {{packages?: Array<any>, blocked?: any}} plan `cwz_sdk_plan` 的输出
  * @param {{
@@ -544,32 +704,100 @@ function blockQueue(queue, blocked, emit) {
  *   onEvent?: (event: any) => void,
  *   signal?: AbortSignal,
  * }} options
+ * @returns {{started: boolean, running: boolean, queue: any, promise: Promise<any>}}
  */
-export async function installPackages(plan, options) {
-  const { config, signal } = options;
+export function startInstall(plan, options) {
+  const { config } = options;
   const emit = safeEmit(options.onEvent);
-  const runner = options.runner ?? createInstallRunner(config);
+  const key = String(config.sdkRoot ?? '');
+
+  if (activeJobs.has(key)) {
+    const queue = loadQueue();
+    return { started: false, running: true, queue, promise: Promise.resolve(queue) };
+  }
 
   const previous = options.state ?? loadQueue();
+  // 别的进程正在装同一 SDK 目录：不起第二个 sdkmanager（会撞同一个 .temp 锁）
+  if (
+    previous.status === 'running'
+    && Number(previous.runner_pid) > 0
+    && Number(previous.runner_pid) !== process.pid
+    && isProcessAlive(previous.runner_pid)
+  ) {
+    return { started: false, running: true, queue: previous, promise: Promise.resolve(previous) };
+  }
+
   const queue = buildQueue(plan, previous, options.licenseConfirmed, config.sdkRoot);
   saveQueue(queue);
 
   if (queue.blocked) {
     emit({ type: 'blocked', blocked: queue.blocked });
     emit(overall(queue));
-    return queue;
+    return { started: false, running: false, queue, promise: Promise.resolve(queue) };
   }
   // 许可门禁按批判断，不是无条件拦：只有 ADBKeyboard 这类设备侧包时不该要求确认
   if (planNeedsLicense(queue.items) && !queue.license_confirmed) {
-    return blockQueue(queue, {
+    const blockedQueue = blockQueue(queue, {
       code: 'E_SDK_LICENSE_NOT_CONFIRMED',
       message: '尚未确认自动接受 Android SDK 许可',
       hint: '在掌测舱环境卡片里确认许可后重试',
     }, emit);
+    return { started: false, running: false, queue: blockedQueue, promise: Promise.resolve(blockedQueue) };
   }
 
   queue.status = 'running';
+  queue.runner_pid = process.pid;
+  queue.started_at = new Date().toISOString();
   saveQueue(queue);
+
+  const controller = new AbortController();
+  const external = options.signal;
+  const onExternalAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener?.('abort', onExternalAbort, { once: true });
+  }
+
+  activeJobs.set(key, { controller, startedAt: Date.now(), sdkRoot: config.sdkRoot });
+  const runner = options.runner ?? createInstallRunner(config);
+  const promise = runQueue(queue, {
+    ...options,
+    runner,
+    emit,
+    signal: controller.signal,
+  })
+    .catch((error) => {
+      // 后台任务不能把宿主进程带崩：异常记进队列终态就够
+      queue.items.forEach((item) => {
+        if (item.status === 'running') {
+          item.status = 'failed';
+          item.error = String(error?.message ?? error);
+        }
+      });
+      markFinished(queue, 'failed');
+      try {
+        saveQueue(queue);
+      } catch {
+        /* ignore */
+      }
+      emit({ type: 'package_failed', error: String(error?.message ?? error) });
+      emit(overall(queue));
+      return queue;
+    })
+    .finally(() => {
+      activeJobs.delete(key);
+      external?.removeEventListener?.('abort', onExternalAbort);
+    });
+
+  return { started: true, running: true, queue, promise };
+}
+
+/**
+ * 队列主循环：逐包调度、重试、取消、落盘。
+ * 入参 queue 已由 startInstall 建好并置为 running。
+ */
+async function runQueue(queue, options) {
+  const { config, signal, emit, runner } = options;
 
   /** @type {any} */
   let current = null;
@@ -705,16 +933,32 @@ export async function installPackages(plan, options) {
 
     item.status = 'failed';
     item.error = error || '安装失败';
-    queue.current = null;
-    queue.status = 'failed';
+    markFinished(queue, 'failed');
     saveQueue(queue);
     emit({ type: 'package_failed', package: item.package, error: item.error, tail });
     emit(overall(queue));
     return queue;
   }
 
-  queue.status = 'done';
-  queue.current = null;
+  markFinished(queue, 'done');
   saveQueue(queue);
   return queue;
+}
+
+/**
+ * 按计划跑一遍安装队列（等装完才 resolve；单测与内部调用用）。
+ * 需要「立即返回、后台继续」的入口请用 {@link startInstall}。
+ *
+ * @param {{packages?: Array<any>, blocked?: any}} plan `cwz_sdk_plan` 的输出
+ * @param {{
+ *   config: import('../core/config.js').Config,
+ *   runner?: any,
+ *   state?: any,
+ *   licenseConfirmed?: boolean|null,
+ *   onEvent?: (event: any) => void,
+ *   signal?: AbortSignal,
+ * }} options
+ */
+export async function installPackages(plan, options) {
+  return startInstall(plan, options).promise;
 }

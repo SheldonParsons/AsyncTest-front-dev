@@ -67,7 +67,6 @@ function requestOnce(url, ctx) {
 
     const req = lib.request(parsed, { method: 'GET', headers }, (res) => {
       const status = Number(res.statusCode) || 0;
-
       if (REDIRECT_CODES.has(status)) {
         const location = res.headers.location;
         res.resume();
@@ -139,6 +138,17 @@ function requestOnce(url, ctx) {
       if (error instanceof TestBayError) reject(error);
       else reject(new TestBayError('E_SDK_DOWNLOAD', `下载失败: ${url}`, String(error?.message ?? error)));
     });
+    // 取消要能立刻打断连接：只在 data 回调里查 signal 的话，无数据的挂起连接会拖到超时
+    const onAbort = () => req.destroy(new TestBayError('E_SDK_CANCELLED', '下载已取消'));
+    if (ctx.signal) {
+      if (ctx.signal.aborted) {
+        req.destroy();
+        reject(new TestBayError('E_SDK_CANCELLED', '下载已取消'));
+        return;
+      }
+      ctx.signal.addEventListener?.('abort', onAbort, { once: true });
+      req.on('close', () => ctx.signal?.removeEventListener?.('abort', onAbort));
+    }
     req.end();
   });
 }

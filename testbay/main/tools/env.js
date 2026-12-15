@@ -12,6 +12,7 @@ import path from 'node:path';
 import { listDevices, resolveSerial, runTool, adbRead, tailText } from '../core/adb.js';
 import { Config } from '../core/config.js';
 import { TestBayError } from '../core/errors.js';
+import { looksLikeSystemImageDir } from '../core/sdk-queue.js';
 
 const MIN_FREE_BYTES = 20 * 1024 ** 3;
 
@@ -119,13 +120,8 @@ export function installedSystemImages(sdkRoot) {
       }
       for (const arch of archDirs) {
         const archPath = path.join(kindPath, arch.name);
-        let hasContent = false;
-        try {
-          hasContent = fs.readdirSync(archPath).length > 0;
-        } catch {
-          hasContent = false;
-        }
-        if (hasContent) found.push([api.name, kind.name, arch.name].join('/'));
+        // 必须看到真实的 system.img / source.properties：中断留下的空壳目录不算装好
+        if (looksLikeSystemImageDir(archPath)) found.push([api.name, kind.name, arch.name].join('/'));
       }
     }
   }

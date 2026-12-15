@@ -197,7 +197,15 @@ export async function runTool(executable, args = [], options = {}) {
  * @returns {Promise<{code: number, tail: string[], cancelled: boolean}>}
  */
 export async function runStream(executable, args = [], options = {}) {
-  const { env = undefined, onLine = null, signal = null, timeout = 0, tailLines = 40 } = options;
+  const {
+    env = undefined,
+    onLine = null,
+    signal = null,
+    timeout = 0,
+    tailLines = 40,
+    idleTimeoutMs = 0,
+    activityProbe = null,
+  } = options;
 
   let exists = false;
   try {
@@ -265,19 +273,33 @@ export async function runStream(executable, args = [], options = {}) {
   const splitErr = makeSplitter();
   const decoderOut = new StringDecoder('utf8');
   const decoderErr = new StringDecoder('utf8');
+  /** 最近一次「有进展」的时间：任何输出，或 activityProbe 读数变化（如临时目录在变大） */
+  let lastActivity = Date.now();
+  const touch = () => {
+    lastActivity = Date.now();
+  };
 
-  child.stdout?.on('data', (chunk) => splitOut(decoderOut.write(chunk)));
-  child.stderr?.on('data', (chunk) => splitErr(decoderErr.write(chunk)));
+  child.stdout?.on('data', (chunk) => {
+    touch();
+    splitOut(decoderOut.write(chunk));
+  });
+  child.stderr?.on('data', (chunk) => {
+    touch();
+    splitErr(decoderErr.write(chunk));
+  });
 
   return new Promise((resolve, reject) => {
     let settled = false;
     let cancelled = false;
+    let stalled = false;
     let timer = null;
+    let watchdog = null;
 
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (watchdog) clearInterval(watchdog);
       signal?.removeEventListener?.('abort', onAbort);
       fn(value);
     };
@@ -301,6 +323,7 @@ export async function runStream(executable, args = [], options = {}) {
         code: cancelled ? 130 : (typeof code === 'number' ? code : -1),
         tail,
         cancelled,
+        stalled,
       });
     });
 
@@ -309,6 +332,35 @@ export async function runStream(executable, args = [], options = {}) {
         killTree(child.pid);
         finish(reject, new TestBayError('E_ADB_TIMEOUT', `命令超时（${Math.round(timeout)} 秒）: ${path.basename(executable)}`));
       }, timeout * 1000);
+    }
+
+    // 无进展看门狗：只在「既没输出、探针读数也没变」持续超时时才动手，
+    // 大包下载慢但仍在增长时不会误杀；真的卡死（sdkmanager 挂住、网络半开）才中止。
+    if (idleTimeoutMs && idleTimeoutMs > 0) {
+      let lastProbe = null;
+      const tickMs = Math.max(200, Math.min(15000, Math.floor(idleTimeoutMs / 4)));
+      watchdog = setInterval(() => {
+        if (settled) return;
+        if (typeof activityProbe === 'function') {
+          let probe = null;
+          try {
+            probe = activityProbe();
+          } catch {
+            probe = null;
+          }
+          if (probe !== null && probe !== undefined && probe !== lastProbe) {
+            lastProbe = probe;
+            lastActivity = Date.now();
+          }
+        }
+        if (Date.now() - lastActivity >= idleTimeoutMs) {
+          stalled = true;
+          tail.push(`超过 ${Math.round(idleTimeoutMs / 60000)} 分钟无输出且无文件增长，已中止`);
+          killTree(child.pid);
+          finish(resolve, { code: -1, tail, cancelled: false, stalled: true });
+        }
+      }, tickMs);
+      watchdog.unref?.();
     }
   });
 }
