@@ -729,6 +729,7 @@ let removeUpdateListener: (() => void) | null = null;
 let removeProgressListener: (() => void) | null = null;
 let removeNotAvailableListener: (() => void) | null = null;
 let removeDownloadedListener: (() => void) | null = null;
+let removeErrorListener: (() => void) | null = null;
 let readyTimer: ReturnType<typeof setInterval> | null = null;
 let readyTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -808,6 +809,20 @@ onMounted(() => {
       visible.value = true;
     });
 
+    // 5. 下载或校验异常，退出卡死态并提示重试
+    removeErrorListener = window.electronAPI.on('updater-error', (_event: unknown, message: unknown) => {
+      console.error('自动更新异常:', message);
+      if (downloading.value) {
+        downloading.value = false;
+        downloadComplete.value = false;
+        percentage.value = 0;
+        window.$toast?.({
+          title: '更新包下载或校验失败，请稍后重试',
+          type: 'error',
+        });
+      }
+    });
+
     // 启动握手轮询
     readyTimer = setInterval(() => {
       window.electronAPI.send('renderer-ready-for-update');
@@ -829,6 +844,7 @@ onUnmounted(() => {
   removeProgressListener?.();
   removeNotAvailableListener?.();
   removeDownloadedListener?.();
+  removeErrorListener?.();
   stopPinging();
 });
 

@@ -297,7 +297,7 @@ jobs:
           OSS_PREFIX="oss://${OSS_BUCKET}/core/updates/${APP_ENV}/mac/${{ matrix.arch }}/"
 
           # electron-builder 的可发布产物都在 DIST_DIR 顶层。
-          # 仅上传顶层文件，避免把 mac/mac-arm64 未压缩应用目录递归上传到 OSS。
+          # 第一阶段先上传安装包与 blockmap，排除 latest*.yml，确保所有二进制完全就绪后再更新清单。
           echo "Uploading top-level release files from ${DIST_DIR} -> ${OSS_PREFIX}"
           uploaded=0
           while IFS= read -r -d '' f; do
@@ -313,7 +313,7 @@ jobs:
               --parallel 8 \
               --retry-times 10
             uploaded=$((uploaded + 1))
-          done < <(find "${DIST_DIR}" -maxdepth 1 -type f -print0)
+          done < <(find "${DIST_DIR}" -maxdepth 1 -type f ! -name "latest*.yml" -print0)
 
           if [ "$uploaded" -eq 0 ]; then
             echo "No release files found in ${DIST_DIR}"
@@ -537,11 +537,12 @@ jobs:
           $ossPrefix = "oss://$env:OSS_BUCKET/core/updates/$env:APP_ENV/win/x64/"
 
           # 瘦身后 win 安装包（~90.8 MiB）低于 ossutil 默认 100 MiB 分片阈值；
-          # 显式调低至 10 MiB 并开启 8 并发分片上传，避免跨境单连接被丢包拖慢。
+          # 显式调低至 10 MiB 并开启 8 并发分片上传，并排除 latest*.yml，待 exe 与 blockmap 全部传完再发布清单。
           & $ossutil cp -rf "$distDir/" "$ossPrefix" `
             -e "$env:OSS_ENDPOINT" `
             -i "$env:OSS_ACCESS_KEY_ID" `
             -k "$env:OSS_ACCESS_KEY_SECRET" `
+            --exclude "latest*.yml" `
             --bigfile-threshold 10485760 `
             --part-size 5242880 `
             --parallel 8 `
