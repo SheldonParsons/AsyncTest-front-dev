@@ -3,7 +3,7 @@
   "description": "AsyncTest Platform",
   "author": "Sheldon <leesheldonparsons@gmail.com>",
   "private": true,
-  "version": "3.8.2",
+  "version": "3.8.3",
   "type": "module",
   "packageManager": "yarn@1.22.22",
   "engines": {
@@ -27,7 +27,7 @@
       }
     ],
     "releaseInfo": {
-      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 修复：修复 macOS 与 Windows 自动更新在阿里云 OSS 上因多段 Range 请求失败而回退全量下载的问题，升级至本版本后，后续版本将真正启用几 MB 级别的快速增量更新。\",\"publishDate\":\"2026-12-16\"}"
+      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 优化：优化千级大导图编辑重排、大纲虚拟滚动、草稿加载与切页流畅度，并新增 4 套浅色主题、画布底纹、评审专注模式与文档体检清理。\\n#### 修复：修复自动更新下载或校验异常时弹窗停留在 100% 无提示的问题，补充异常恢复与重试提示。\\n#### 优化：调整更新清单发布顺序与并发策略，确保安装包就绪后再推送更新清单，并持续支持快速增量更新。\",\"publishDate\":\"2026-12-16\"}"
     },
     "publish": [
       {
