@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-oss
   cancel-in-progress: false
 
 env:
