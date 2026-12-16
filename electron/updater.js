@@ -96,6 +96,9 @@ export function initUpdater(mainWindow, options = {}) {
     autoUpdater.setFeedURL({
       provider: "generic",
       url: feed,
+      // 阿里云 OSS 不支持 HTTP 多段 Range（multipart/byteranges），
+      // 关闭后 electron-updater 会改用单段 Range 分块拉取，避免增量下载失败回退全量。
+      useMultipleRangeRequest: false,
     });
   } else {
     log.warn("autoUpdater feedURL not set (missing update-config.json base?)");

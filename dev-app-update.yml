@@ -1,4 +1,5 @@
 owner: SheldonParsons
 provider: generic
 url: https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/mac/arm64
+useMultipleRangeRequest: false
 updaterCacheDirName: asynctest-updater-dev

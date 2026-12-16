@@ -32,7 +32,8 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "${env.UPDATE_PUBLISH_URL}"
+        "url": "${env.UPDATE_PUBLISH_URL}",
+        "useMultipleRangeRequest": false
       }
     ],
     "win": {
