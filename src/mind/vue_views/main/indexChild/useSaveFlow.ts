@@ -1,5 +1,5 @@
 import type { Ref } from 'vue';
-import { ensureMindRoots, toPlainDoc } from '../actions/useDocUtils';
+import { ensureMindRoots, toIpcDoc, toPlainDoc } from '../actions/useDocUtils';
 import { exportMindPreviewPng } from '../exportPreview';
 import type { MindRemoteBinding } from '@/mind/vue_views/remoteBinding';
 
@@ -73,7 +73,7 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
     doc.manifest = doc.manifest || {};
     doc.manifest.title = options.getDocumentTitleForSave();
     options.writeViewportToDoc();
-    const plain = toPlainDoc(doc);
+    const plain = toIpcDoc(doc);
     await window.electronAPI.amind.docUpdate({ docId, doc: plain });
     return plain;
   }
@@ -167,18 +167,25 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
     });
   }
 
+  let recentPreviewTimerId: number | null = null;
+  let recentPreviewToken = 0;
+
   function scheduleRecentPreviewPersist(
     docSnapshot: any,
     previewOptions: { filePath?: string | null; savedAt?: string | null; title?: string | null }
   ) {
-    console.info('[mind-preview-debug] scheduleRecentPreviewPersist', {
-      filePath: previewOptions.filePath ?? null,
-      title: previewOptions.title ?? docSnapshot?.manifest?.title ?? null,
-      updatedAt: previewOptions.savedAt ?? docSnapshot?.manifest?.updatedAt ?? null,
-    });
-    void persistRecentPreview(docSnapshot, previewOptions).catch((error) => {
-      console.error('[mind-preview-save]', error);
-    });
+    const token = ++recentPreviewToken;
+    if (recentPreviewTimerId != null) {
+      window.clearTimeout(recentPreviewTimerId);
+      recentPreviewTimerId = null;
+    }
+    recentPreviewTimerId = window.setTimeout(() => {
+      recentPreviewTimerId = null;
+      if (token !== recentPreviewToken) return;
+      void persistRecentPreview(docSnapshot, previewOptions).catch((error) => {
+        console.error('[mind-preview-save]', error);
+      });
+    }, 350);
   }
 
   function notifySaveFailure(error: unknown, suppressAlert = false) {
@@ -231,7 +238,6 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
       const result = await window.electronAPI.amind.saveAsDialog({
         docId,
         defaultPath,
-        doc: preparedDoc,
       });
       if (!result) return false;
       nextFilePath = applySaveResult(result, preparedRevision);
@@ -274,7 +280,6 @@ export function useSaveFlow(options: UseSaveFlowOptions) {
     const preferCurrentContentOnSave = saveOptions?.suppressAlert !== true;
     let result = await window.electronAPI.amind.save({
       docId,
-      doc: preparedDoc,
       forceOverwrite: preferCurrentContentOnSave,
     });
     if (result?.externalConflict) {

@@ -200,7 +200,7 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     return true;
   }
 
-  function getWorkspaceSnapshot() {
+  function getWorkspaceSnapshot({ includeDocs = true } = {}) {
     return {
       windowKey: MIND_WORKSPACE_WINDOW_KEY,
       activeDocId: activeWorkspaceDocId,
@@ -211,7 +211,7 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
           return {
             docId,
             filePath: entry.filePath ?? null,
-            doc: entry.doc,
+            ...(includeDocs ? { doc: entry.doc } : {}),
             recovered: !!entry.recoveredFromId,
           };
         })
@@ -238,10 +238,10 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     win.setTitle(title || 'AsyncTest Mind');
   }
 
-  function notifyWorkspaceChanged(reason, docId = activeWorkspaceDocId) {
+  function notifyWorkspaceChanged(reason, docId = activeWorkspaceDocId, { includeDocs = true } = {}) {
     if (!windowManager?.get(MIND_WORKSPACE_WINDOW_KEY)) return;
     windowManager.sendTo(MIND_WORKSPACE_WINDOW_KEY, 'amind:workspace-changed', {
-      ...getWorkspaceSnapshot(),
+      ...getWorkspaceSnapshot({ includeDocs }),
       reason,
       docId: docId ?? null,
     });
@@ -259,7 +259,7 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     if (!workspaceDocumentIds.includes(docId) || !docStore.get(docId)) return false;
     activeWorkspaceDocId = docId;
     refreshWorkspaceWindowTitle();
-    if (notify) notifyWorkspaceChanged('activate-document', docId);
+    if (notify) notifyWorkspaceChanged('activate-document', docId, { includeDocs: false });
     return true;
   }
 
@@ -283,15 +283,15 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
 
   function closeWorkspaceDocument(docId, { notify = true } = {}) {
     const index = workspaceDocumentIds.indexOf(docId);
-    if (index < 0) return { closed: false, ...getWorkspaceSnapshot() };
+    if (index < 0) return { closed: false, ...getWorkspaceSnapshot({ includeDocs: false }) };
     workspaceDocumentIds.splice(index, 1);
     removeDocumentFromIndexes(docId);
     if (activeWorkspaceDocId === docId) {
       activeWorkspaceDocId = workspaceDocumentIds[index] ?? workspaceDocumentIds[index - 1] ?? null;
     }
     refreshWorkspaceWindowTitle();
-    if (notify) notifyWorkspaceChanged('close-document', docId);
-    return { closed: true, ...getWorkspaceSnapshot() };
+    if (notify) notifyWorkspaceChanged('close-document', docId, { includeDocs: false });
+    return { closed: true, ...getWorkspaceSnapshot({ includeDocs: false }) };
   }
 
   function clearMindWorkspaceDocuments() {
@@ -958,17 +958,17 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
   ipcMain.handle('amind:workspaceActivateDocument', async (event, { docId } = {}) => {
     const activated = activateWorkspaceDocument(docId);
     if (activated) showMindWindow();
-    return { activated, ...getWorkspaceSnapshot() };
+    return { activated, ...getWorkspaceSnapshot({ includeDocs: false }) };
   });
 
   ipcMain.handle('amind:workspaceCloseDocument', async (event, { docId } = {}) => {
-    if (!docId) return { closed: false, ...getWorkspaceSnapshot() };
+    if (!docId) return { closed: false, ...getWorkspaceSnapshot({ includeDocs: false }) };
     return closeWorkspaceDocument(docId);
   });
 
   ipcMain.handle('amind:workspaceReorderDocuments', async (event, { docIds } = {}) => {
     if (!Array.isArray(docIds) || !docIds.length) {
-      return { reordered: false, ...getWorkspaceSnapshot() };
+      return { reordered: false, ...getWorkspaceSnapshot({ includeDocs: false }) };
     }
     const currentSet = new Set(workspaceDocumentIds);
     const nextOrder = [];
@@ -982,7 +982,7 @@ export function initAmindMain({ userDataPath, recentFallbackUserDataPaths = [], 
     }
     workspaceDocumentIds.length = 0;
     workspaceDocumentIds.push(...nextOrder);
-    return { reordered: true, ...getWorkspaceSnapshot() };
+    return { reordered: true, ...getWorkspaceSnapshot({ includeDocs: false }) };
   });
 
   ipcMain.handle('amind:prepareMindFonts', async () => {

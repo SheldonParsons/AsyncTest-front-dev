@@ -1,11 +1,11 @@
 import { ref } from 'vue';
-import { getNodeSecrecy } from '@/mind/core/nodeContent';
+import { getNodeSecrecy, getNodeSecrecyDisplayParts } from '@/mind/core/nodeContent';
 import { getNodeSummaries } from '@/mind/core/summaryMeta';
 import { ensureMindRoots, getActiveMind, toPlainDoc } from './actions/useDocUtils';
 import { useEdges } from './actions/useEdges';
 import { useLayout, type Box } from './actions/useLayout';
 import { useRelations } from './actions/useRelations';
-import { getMindCanvasTheme } from './colorSchemes';
+import { getMindCanvasTheme, resolveMindCanvasPattern } from './colorSchemes';
 import { buildBranchSubtreeDoc } from './exportPreview';
 import { boxToRect, type WorldRect } from './geom/rect';
 import { getNodeImageWorldRect } from './imageInteraction';
@@ -21,7 +21,7 @@ import {
   NODE_MARKER_STEP_PX,
   resolveNodeMarkers,
 } from './nodeMarkers';
-import { getMindNodeDefaultVisualStyle } from './nodeStyles';
+import { getMindNodeDefaultVisualStyle, resolveMindSummaryVisualColors } from './nodeStyles';
 import { resolveSummaryBracketGeometryForSummaryNode } from './summaryHandles';
 import {
   getNodeTextStyle,
@@ -156,6 +156,7 @@ export async function exportMindSvg(
   const tx = padding - minX;
   const ty = padding - minY;
   const theme = getMindCanvasTheme(targetDoc);
+  const canvasPattern = resolveMindCanvasPattern(targetDoc);
   const background = options.background ?? theme.canvasBg;
 
   // Pre-inline marker SVG/PNG icons as data URLs so exported SVG is 100% self-contained
@@ -177,7 +178,19 @@ export async function exportMindSvg(
   parts.push(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`
   );
+  if (canvasPattern === 'dots') {
+    parts.push(
+      `<defs><pattern id="mind-bg-pattern" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="12" cy="12" r="1.15" fill="${escapeXml(theme.canvasPatternColor)}" /></pattern></defs>`
+    );
+  } else if (canvasPattern === 'grid') {
+    parts.push(
+      `<defs><pattern id="mind-bg-pattern" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M 28 0 L 0 0 0 28" fill="none" stroke="${escapeXml(theme.canvasPatternColor)}" stroke-width="0.85" /></pattern></defs>`
+    );
+  }
   parts.push(`<rect x="0" y="0" width="${width}" height="${height}" fill="${escapeXml(background)}" />`);
+  if (canvasPattern !== 'none') {
+    parts.push(`<rect x="0" y="0" width="${width}" height="${height}" fill="url(#mind-bg-pattern)" />`);
+  }
   parts.push(`<g transform="translate(${fmt(tx)}, ${fmt(ty)})">`);
 
   // 0. Boundaries (behind edges & nodes)
@@ -238,7 +251,7 @@ export async function exportMindSvg(
   parts.push(`</g>`);
 
   // 2. Summary brackets
-  parts.push(`<g class="mind-summaries" fill="none" stroke="${escapeXml(theme.summaryBracketColor)}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">`);
+  parts.push(`<g class="mind-summaries" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">`);
   for (const parentNode of Object.values(activeNodes) as any[]) {
     if (!parentNode || parentNode.collapsed) continue;
     for (const summary of getNodeSummaries(parentNode)) {
@@ -246,19 +259,23 @@ export async function exportMindSvg(
       const summaryRect = worldBoxes.get(summary.summaryNodeId);
       if (!sGeom || !summaryRect) continue;
       const summaryBodyRect = getNodeBodyWorldRect(activeNodes[summary.summaryNodeId], summaryRect);
-      const targetX = summaryBodyRect.x1 - 10;
+      const tipX = summaryBodyRect.x1 - 4;
       const baseSpan = sGeom.bottomY - sGeom.topY;
-      const curveDepthY = Math.max(baseSpan * 0.16, 10);
-      const curveJoinTopY = sGeom.topY + curveDepthY;
-      const curveJoinBottomY = sGeom.bottomY - curveDepthY;
-      const midY = (curveJoinTopY + curveJoinBottomY) / 2;
+      const halfSpan = Math.max(12, baseSpan / 2);
+      const capR = Math.min(11, halfSpan * 0.42);
+      const tipR = Math.min(11, halfSpan * 0.42);
+      const midY = (sGeom.topY + sGeom.bottomY) / 2;
+      const tipPullX = sGeom.braceStemX + (tipX - sGeom.braceStemX) * 0.48;
+      const summaryColors = resolveMindSummaryVisualColors(targetDoc, summary.summaryNodeId);
       const braceD =
         `M ${fmt(sGeom.braceNearX)} ${fmt(sGeom.topY)} ` +
-        `C ${fmt(sGeom.braceStemX)} ${fmt(sGeom.topY)} ${fmt(sGeom.braceStemX)} ${fmt(curveJoinTopY)} ${fmt(sGeom.braceStemX)} ${fmt(curveJoinTopY)} ` +
-        `L ${fmt(sGeom.braceStemX)} ${fmt(curveJoinBottomY)} ` +
-        `C ${fmt(sGeom.braceStemX)} ${fmt(curveJoinBottomY)} ${fmt(sGeom.braceStemX)} ${fmt(sGeom.bottomY)} ${fmt(sGeom.braceNearX)} ${fmt(sGeom.bottomY)} ` +
-        `M ${fmt(sGeom.braceStemX)} ${fmt(midY)} L ${fmt(targetX)} ${fmt(midY)}`;
-      parts.push(`<path d="${braceD}" />`);
+        `C ${fmt(sGeom.braceStemX)} ${fmt(sGeom.topY)} ${fmt(sGeom.braceStemX)} ${fmt(sGeom.topY + capR * 0.35)} ${fmt(sGeom.braceStemX)} ${fmt(sGeom.topY + capR)} ` +
+        `L ${fmt(sGeom.braceStemX)} ${fmt(midY - tipR)} ` +
+        `C ${fmt(sGeom.braceStemX)} ${fmt(midY - tipR * 0.25)} ${fmt(tipPullX)} ${fmt(midY)} ${fmt(tipX)} ${fmt(midY)} ` +
+        `C ${fmt(tipPullX)} ${fmt(midY)} ${fmt(sGeom.braceStemX)} ${fmt(midY + tipR * 0.25)} ${fmt(sGeom.braceStemX)} ${fmt(midY + tipR)} ` +
+        `L ${fmt(sGeom.braceStemX)} ${fmt(sGeom.bottomY - capR)} ` +
+        `C ${fmt(sGeom.braceStemX)} ${fmt(sGeom.bottomY - capR * 0.35)} ${fmt(sGeom.braceStemX)} ${fmt(sGeom.bottomY)} ${fmt(sGeom.braceNearX)} ${fmt(sGeom.bottomY)}`;
+      parts.push(`<path d="${braceD}" stroke="${escapeXml(summaryColors.bracketColor)}" />`);
     }
   }
   parts.push(`</g>`);
@@ -437,13 +454,29 @@ export async function exportMindSvg(
 
     // Secrecy pill on root if set
     const secrecy = getNodeSecrecy(node);
-    if (secrecy && bodyRect.x2 > bodyRect.x1) {
-      const label = secrecy.level || '';
-      if (label) {
-        parts.push(
-          `<text x="${fmt(bodyRect.x1)}" y="${fmt(bodyRect.y1 - 8)}" font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif' font-size="11" font-weight="600" fill="${theme.isDark ? '#cbd5e1' : '#475569'}">${escapeXml(label)}</text>`
-        );
-      }
+    const secrecyParts = secrecy ? getNodeSecrecyDisplayParts(secrecy) : null;
+    if (secrecyParts && bodyRect.x2 > bodyRect.x1) {
+      const displayLabel = secrecyParts.metaText
+        ? `${secrecyParts.levelText} · ${secrecyParts.metaText}`
+        : secrecyParts.levelText;
+      measureCtx.font = '600 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      const tw = Math.ceil(measureCtx.measureText(displayLabel).width);
+      const badgeW = tw + 22;
+      const badgeH = 24;
+      const bx = badgeW <= bodyRect.x2 - bodyRect.x1 ? bodyRect.x1 : bodyRect.x1 + (bodyRect.x2 - bodyRect.x1 - badgeW) / 2;
+      const by = bodyRect.y1 - badgeH - 6;
+      const badgeBg =
+        secrecyParts.level === 'top-secret'
+          ? '#881337'
+          : secrecyParts.level === 'confidential'
+            ? '#DC2626'
+            : '#D97706';
+      parts.push(
+        `<rect x="${fmt(bx)}" y="${fmt(by)}" width="${fmt(badgeW)}" height="${badgeH}" rx="7" fill="${badgeBg}" />`
+      );
+      parts.push(
+        `<text x="${fmt(bx + badgeW / 2)}" y="${fmt(by + badgeH / 2 + 4)}" text-anchor="middle" font-family='-apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif' font-size="12" font-weight="600" fill="#ffffff">${escapeXml(displayLabel)}</text>`
+      );
     }
   }
   parts.push(`</g>`);

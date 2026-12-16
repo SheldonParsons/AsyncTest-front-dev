@@ -25,8 +25,13 @@ import {
   NODE_MARKER_ICON_SIZE_PX,
   NODE_MARKER_STEP_PX,
 } from './nodeMarkers';
-import { getMindNodeDefaultVisualStyle } from './nodeStyles';
-import { getMindCanvasTheme } from './colorSchemes';
+import { getMindNodeDefaultVisualStyle, resolveMindSummaryVisualColors } from './nodeStyles';
+import { resolveSummaryBracketGeometryForSummaryNode } from './summaryHandles';
+import {
+  drawCanvasBackgroundPattern,
+  getMindCanvasTheme,
+  resolveMindCanvasPattern,
+} from './colorSchemes';
 import { drawRootSecrecyBadge, getRootSecrecyBadgeWorldRect } from './rootSecrecyBadge';
 import { drawNodeAccessories } from './nodeAccessories';
 import { collectMindBoundaryRects, drawMindBoundaries } from './nodeBoundaries';
@@ -39,6 +44,47 @@ import {
   NODE_TEXT_INSET_X,
 } from './textLayout';
 import { boxToRect, type WorldRect } from './geom/rect';
+
+function drawSummaryBracketsForExport(
+  ctx: CanvasRenderingContext2D,
+  doc: any,
+  nodes: Record<string, any>,
+  worldBoxes: Map<string, WorldRect>,
+  lineWidth: number
+) {
+  ctx.save();
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const parentNode of Object.values(nodes)) {
+    if (!parentNode || parentNode.collapsed) continue;
+    for (const summary of getNodeSummaries(parentNode)) {
+      const sGeom = resolveSummaryBracketGeometryForSummaryNode(nodes, worldBoxes, summary.summaryNodeId);
+      const summaryRect = worldBoxes.get(summary.summaryNodeId);
+      if (!sGeom || !summaryRect) continue;
+      const summaryBodyRect = getNodeBodyWorldRect(nodes[summary.summaryNodeId], summaryRect);
+      const tipX = summaryBodyRect.x1 - 4;
+      const baseSpan = sGeom.bottomY - sGeom.topY;
+      const halfSpan = Math.max(12, baseSpan / 2);
+      const capR = Math.min(11, halfSpan * 0.42);
+      const tipR = Math.min(11, halfSpan * 0.42);
+      const midY = (sGeom.topY + sGeom.bottomY) / 2;
+      const tipPullX = sGeom.braceStemX + (tipX - sGeom.braceStemX) * 0.48;
+      const summaryColors = resolveMindSummaryVisualColors(doc, summary.summaryNodeId);
+      ctx.strokeStyle = summaryColors.bracketColor;
+      ctx.beginPath();
+      ctx.moveTo(sGeom.braceNearX, sGeom.topY);
+      ctx.bezierCurveTo(sGeom.braceStemX, sGeom.topY, sGeom.braceStemX, sGeom.topY + capR * 0.35, sGeom.braceStemX, sGeom.topY + capR);
+      ctx.lineTo(sGeom.braceStemX, midY - tipR);
+      ctx.bezierCurveTo(sGeom.braceStemX, midY - tipR * 0.25, tipPullX, midY, tipX, midY);
+      ctx.bezierCurveTo(tipPullX, midY, sGeom.braceStemX, midY + tipR * 0.25, sGeom.braceStemX, midY + tipR);
+      ctx.lineTo(sGeom.braceStemX, sGeom.bottomY - capR);
+      ctx.bezierCurveTo(sGeom.braceStemX, sGeom.bottomY - capR * 0.35, sGeom.braceStemX, sGeom.bottomY, sGeom.braceNearX, sGeom.bottomY);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
 
 const PREVIEW_WIDTH = 360;
 const PREVIEW_HEIGHT = 202;
@@ -277,6 +323,7 @@ export async function exportMindPreviewPng(doc: any) {
   }
 
   const nodes = getActiveMind(doc)?.nodes ?? {};
+  drawSummaryBracketsForExport(ctx, doc, nodes, worldBoxes, 1.7 / Math.max(scale, 0.0001));
   const textCache = new Map();
   for (const [nodeId, rect] of worldBoxes.entries()) {
     const node = nodes[nodeId];
@@ -738,6 +785,7 @@ export async function exportMindHighResPng(
   const imageMap = await loadPreviewImages(targetDoc);
 
   const hdTheme = getMindCanvasTheme(targetDoc);
+  const hdPattern = resolveMindCanvasPattern(targetDoc);
   ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
   ctx.clearRect(0, 0, cssWidth, cssHeight);
   ctx.fillStyle = options.background ?? hdTheme.canvasBg;
@@ -748,6 +796,15 @@ export async function exportMindHighResPng(
 
   ctx.save();
   ctx.translate(tx, ty);
+  if (hdPattern !== 'none') {
+    drawCanvasBackgroundPattern(
+      ctx,
+      { x1: -tx, y1: -ty, x2: cssWidth - tx, y2: cssHeight - ty },
+      1,
+      hdPattern,
+      hdTheme.canvasPatternColor
+    );
+  }
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
@@ -780,6 +837,8 @@ export async function exportMindHighResPng(
       }
     }
   }
+
+  drawSummaryBracketsForExport(ctx, targetDoc, activeNodes, worldBoxes, 1.7);
 
   const textCache = new Map();
   for (const [nodeId, rect] of worldBoxes.entries()) {

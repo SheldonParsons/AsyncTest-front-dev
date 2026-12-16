@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { ref, shallowRef } from 'vue';
 import { rectIntersects, screenToWorld, type WorldRect } from '../geom/rect';
 import type { WorldBoxes } from '../geom/worldBoxes';
 import { getCollapsedNodeRightExtensionPx } from '../collapseTags';
@@ -528,13 +528,21 @@ export function buildRelationDraftPreview(
 }
 
 export function useRelations() {
-  const relationGeoms = ref<Map<string, MindRelationGeom>>(new Map());
+  const relationGeoms = shallowRef<Map<string, MindRelationGeom>>(new Map());
   const relationCacheVersion = ref(0);
   let lastRelationGeomSignature = '';
 
   function rebuildRelationCache(doc: any, worldBoxes: WorldBoxes) {
     const activeMind = getActiveMind(doc);
     const relations = Array.isArray(activeMind?.relations) ? activeMind.relations : [];
+    if (!relations.length) {
+      if (relationGeoms.value.size > 0 || lastRelationGeomSignature !== '') {
+        relationGeoms.value = new Map();
+        lastRelationGeomSignature = '';
+        relationCacheVersion.value += 1;
+      }
+      return;
+    }
     const nodes = activeMind?.nodes || {};
     const nextGeoms = new Map<string, MindRelationGeom>();
     const signatureParts: string[] = [];

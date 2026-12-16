@@ -465,9 +465,14 @@ export async function buildAmindBuffer(filePath, doc, { assetsToWrite = [], pres
         }
     }
 
-    // 2) 覆盖写入新的 manifest/mind（DEFLATE）
+    // 2) 覆盖写入新的 manifest/mind（DEFLATE；大文档自动紧凑序列化以减小体积并加速保存/打开）
+    const totalMindNodes = Object.values(doc?.mind?.minds || {}).reduce(
+        (sum, board) => sum + (board?.nodes && typeof board.nodes === 'object' ? Object.keys(board.nodes).length : 0),
+        0
+    );
+    const mindJsonString = totalMindNodes > 400 ? JSON.stringify(doc.mind) : JSON.stringify(doc.mind, null, 2);
     zip.file('manifest.json', JSON.stringify(manifest, null, 2), { compression: 'DEFLATE' });
-    zip.file('mind.json', JSON.stringify(doc.mind, null, 2), { compression: 'DEFLATE' });
+    zip.file('mind.json', mindJsonString, { compression: 'DEFLATE' });
 
     // 3) 覆盖写入 dirty assets（STORE）
     for (const a of assetsToWrite) {

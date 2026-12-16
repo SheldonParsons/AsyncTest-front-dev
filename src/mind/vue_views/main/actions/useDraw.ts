@@ -15,8 +15,13 @@ import type { Camera } from './useCamera';
 import type { BranchMeta, ParentEdgeCacheStats, ParentEdgeGeom } from './useEdges';
 import { DEBUG_CANVAS_OVERLAY, DEBUG_SPATIAL, DEBUG_SPATIAL_LOG, DEBUG_SPATIAL_SHOW_CELL_COUNTS, ROUGH_STYLE } from '../constants';
 import { formatCamera, formatWorldRect } from '../diagnostics';
-import { getMindNodeDefaultVisualStyle } from '../nodeStyles';
-import { getMindCanvasTheme, resolveMindEdgeStyle } from '../colorSchemes';
+import { getMindNodeDefaultVisualStyle, resolveMindSummaryVisualColors } from '../nodeStyles';
+import {
+  drawCanvasBackgroundPattern,
+  getMindCanvasTheme,
+  resolveMindCanvasPattern,
+  resolveMindEdgeStyle,
+} from '../colorSchemes';
 import { drawRootSecrecyBadge } from '../rootSecrecyBadge';
 import { drawNodeAccessories, type NodeAccessoryKind } from '../nodeAccessories';
 import { collectMindBoundaryRects, drawMindBoundaries } from '../nodeBoundaries';
@@ -838,6 +843,10 @@ function getOrCreateNodeDrawable(
     ...optionOverrides,
     seed: stableHash(`node:${nodeId}`),
   });
+  const MAX_ROUGH_DRAWABLE_CACHE = 6000;
+  if (runtime.nodeDrawables.size >= MAX_ROUGH_DRAWABLE_CACHE) {
+    runtime.nodeDrawables.clear();
+  }
   runtime.nodeDrawables.set(cacheKey, drawable);
   return drawable;
 }
@@ -860,6 +869,10 @@ function getOrCreateEdgeDrawable(
     ...style.branchOptions,
     seed: stableHash(`edge:${edgeKey}`),
   });
+  const MAX_ROUGH_EDGE_CACHE = 6000;
+  if (runtime.edgeDrawables.size >= MAX_ROUGH_EDGE_CACHE) {
+    runtime.edgeDrawables.clear();
+  }
   runtime.edgeDrawables.set(cacheKey, drawable);
   return drawable;
 }
@@ -1284,12 +1297,25 @@ export function useDraw(
     applyScreenTransform(ctx, dpr);
     ctx.clearRect(0, 0, viewportW, viewportH);
     const canvasTheme = getMindCanvasTheme(props.doc);
+    const canvasPattern = resolveMindCanvasPattern(props.doc);
     ctx.fillStyle = canvasTheme.canvasBg;
     ctx.fillRect(0, 0, viewportW, viewportH);
 
     const cam = camera.value;
     const nodeWorldBoxes = worldBoxes.value;
     if (!nodeWorldBoxes.size) {
+      if (canvasPattern !== 'none') {
+        ctx.save();
+        applyWorldTransform(ctx, cam, dpr);
+        drawCanvasBackgroundPattern(
+          ctx,
+          getWorldViewportRect(cam, viewportW, viewportH),
+          cam.scale,
+          canvasPattern,
+          canvasTheme.canvasPatternColor
+        );
+        ctx.restore();
+      }
       drawStats.value = {
         worldViewportRect: null,
         cellRange: null,
@@ -1503,78 +1529,80 @@ export function useDraw(
     }
     const roughEnabled = roughRequested && roughFallbackReason == null;
 
-    drawStats.value = {
-      worldViewportRect,
-      cellRange,
-      totalNodes: nodeWorldBoxes.size,
-      candidateCount: candidateIds.length,
-      visibleCount: visibleIds.length,
-      falsePositiveCount: falsePositiveIds.length,
-      parentsWithEdges: edgeStats.value.parentsWithEdges,
-      totalChildrenEdges: edgeStats.value.totalChildrenEdges,
-      edgesDrawnParents: 0,
-      branchesDrawn: 0,
-      roundedBranchesCount: 0,
-      straightBranchesCount: 0,
-      degeneratedBranchesCount: 0,
-      minBranchLen: edgeStats.value.minBranchLen,
-      maxBranchLen: edgeStats.value.maxBranchLen,
-      edgeCacheSize: edgeStats.value.edgeCacheSize,
-      edgeCacheBuildMs: edgeStats.value.edgeCacheBuildMs,
-      trunkStubLabel: `${edgeStats.value.trunkStubMin}..${edgeStats.value.trunkStubMax}`,
-      roundRadiusLabel: `${edgeStats.value.roundRadiusMin}..${edgeStats.value.roundRadiusMax}`,
-      childInset: edgeStats.value.childInset,
-      alignedStraightCount: edgeStats.value.alignedStraightCount,
-      upRoundedCount: edgeStats.value.upRoundedCount,
-      downRoundedCount: edgeStats.value.downRoundedCount,
-      alignedMultiCount: edgeStats.value.alignedMultiCount,
-      nonAlignedRoundedCount: edgeStats.value.nonAlignedRoundedCount,
-      nonAlignedDegeneratedCount: edgeStats.value.nonAlignedDegeneratedCount,
-      trunkShrinkAppliedCount: edgeStats.value.trunkShrinkAppliedCount,
-      trunkOverhangDetectedCount: edgeStats.value.trunkOverhangDetectedCount,
-      roughPresetName: roughStyle.presetName,
-      roughness: roughStyle.roughness,
-      bowing: roughStyle.bowing,
-      strokeWidthPx: roughStyle.strokeWidthPx,
-      overlapPx: roughStyle.overlapPx,
-      disableMultiStroke: roughStyle.disableMultiStroke,
-      roughRequested,
-      roughEnabled,
-      roughFallbackReason,
-      roughNodeCacheSize: roughRuntime.nodeDrawables.size,
-      roughEdgeCacheSize: roughRuntime.edgeDrawables.size,
-      roughNodeCacheHits: roughRuntime.sampledNodeHits,
-      roughNodeCacheMisses: roughRuntime.sampledNodeMisses,
-      roughEdgeCacheHits: roughRuntime.sampledEdgeHits,
-      roughEdgeCacheMisses: roughRuntime.sampledEdgeMisses,
-      selectedCount: selectedIds.value.size,
-      primarySelectedNodeId: primarySelectedNodeId?.value ?? null,
-      clipboardHasData: clipboardDebug.hasData,
-      clipboardType: clipboardDebug.type,
-      clipboardItemCount: clipboardDebug.itemCount,
-      clipboardNodeCount: clipboardDebug.nodeCount,
-      lastDeletedNodeId: clipboardDebug.lastDeletedNodeId,
-      lastPastedRootId: clipboardDebug.lastPastedRootId,
-      filteredOutDescendantsCount: clipboardDebug.filteredOutDescendantsCount,
-      rebuildCountInLastCommand: clipboardDebug.rebuildCountInLastCommand,
-      isDragging: currentDragState?.isDragging ?? false,
-      dragRootsCount: currentDragState?.dragRoots.length ?? 0,
-      dragRootId: currentDragState?.primaryDragRootId ?? null,
-      dragRootTreeId: currentDragState?.rootId ?? null,
-      dropTargetType: currentDragState?.dropTarget?.type ?? null,
-      dropToParentId: currentDragState?.dropTarget?.toParentId ?? null,
-      dropToIndex: currentDragState?.dropTarget?.toIndex ?? null,
-      dragInvalidReason: currentDragState?.invalidReason ?? null,
-      autoPanActive: currentDragState?.autoPanActive ?? false,
-      autoPanVelocityLabel: `${Math.round(currentDragState?.autoPanVelocityX ?? 0)},${Math.round(currentDragState?.autoPanVelocityY ?? 0)}`,
-      historyCanUndo: historySnapshot.canUndo,
-      historyCanRedo: historySnapshot.canRedo,
-      historyUndoDepth: historySnapshot.undoDepth,
-      historyRedoDepth: historySnapshot.redoDepth,
-      historyLastCommandName: historySnapshot.lastCommandName,
-      drawDurationMs: 0,
-      fps: currentFps,
-    };
+    if (DEBUG_CANVAS_OVERLAY) {
+      drawStats.value = {
+        worldViewportRect,
+        cellRange,
+        totalNodes: nodeWorldBoxes.size,
+        candidateCount: candidateIds.length,
+        visibleCount: visibleIds.length,
+        falsePositiveCount: falsePositiveIds.length,
+        parentsWithEdges: edgeStats.value.parentsWithEdges,
+        totalChildrenEdges: edgeStats.value.totalChildrenEdges,
+        edgesDrawnParents: 0,
+        branchesDrawn: 0,
+        roundedBranchesCount: 0,
+        straightBranchesCount: 0,
+        degeneratedBranchesCount: 0,
+        minBranchLen: edgeStats.value.minBranchLen,
+        maxBranchLen: edgeStats.value.maxBranchLen,
+        edgeCacheSize: edgeStats.value.edgeCacheSize,
+        edgeCacheBuildMs: edgeStats.value.edgeCacheBuildMs,
+        trunkStubLabel: `${edgeStats.value.trunkStubMin}..${edgeStats.value.trunkStubMax}`,
+        roundRadiusLabel: `${edgeStats.value.roundRadiusMin}..${edgeStats.value.roundRadiusMax}`,
+        childInset: edgeStats.value.childInset,
+        alignedStraightCount: edgeStats.value.alignedStraightCount,
+        upRoundedCount: edgeStats.value.upRoundedCount,
+        downRoundedCount: edgeStats.value.downRoundedCount,
+        alignedMultiCount: edgeStats.value.alignedMultiCount,
+        nonAlignedRoundedCount: edgeStats.value.nonAlignedRoundedCount,
+        nonAlignedDegeneratedCount: edgeStats.value.nonAlignedDegeneratedCount,
+        trunkShrinkAppliedCount: edgeStats.value.trunkShrinkAppliedCount,
+        trunkOverhangDetectedCount: edgeStats.value.trunkOverhangDetectedCount,
+        roughPresetName: roughStyle.presetName,
+        roughness: roughStyle.roughness,
+        bowing: roughStyle.bowing,
+        strokeWidthPx: roughStyle.strokeWidthPx,
+        overlapPx: roughStyle.overlapPx,
+        disableMultiStroke: roughStyle.disableMultiStroke,
+        roughRequested,
+        roughEnabled,
+        roughFallbackReason,
+        roughNodeCacheSize: roughRuntime.nodeDrawables.size,
+        roughEdgeCacheSize: roughRuntime.edgeDrawables.size,
+        roughNodeCacheHits: roughRuntime.sampledNodeHits,
+        roughNodeCacheMisses: roughRuntime.sampledNodeMisses,
+        roughEdgeCacheHits: roughRuntime.sampledEdgeHits,
+        roughEdgeCacheMisses: roughRuntime.sampledEdgeMisses,
+        selectedCount: selectedIds.value.size,
+        primarySelectedNodeId: primarySelectedNodeId?.value ?? null,
+        clipboardHasData: clipboardDebug.hasData,
+        clipboardType: clipboardDebug.type,
+        clipboardItemCount: clipboardDebug.itemCount,
+        clipboardNodeCount: clipboardDebug.nodeCount,
+        lastDeletedNodeId: clipboardDebug.lastDeletedNodeId,
+        lastPastedRootId: clipboardDebug.lastPastedRootId,
+        filteredOutDescendantsCount: clipboardDebug.filteredOutDescendantsCount,
+        rebuildCountInLastCommand: clipboardDebug.rebuildCountInLastCommand,
+        isDragging: currentDragState?.isDragging ?? false,
+        dragRootsCount: currentDragState?.dragRoots.length ?? 0,
+        dragRootId: currentDragState?.primaryDragRootId ?? null,
+        dragRootTreeId: currentDragState?.rootId ?? null,
+        dropTargetType: currentDragState?.dropTarget?.type ?? null,
+        dropToParentId: currentDragState?.dropTarget?.toParentId ?? null,
+        dropToIndex: currentDragState?.dropTarget?.toIndex ?? null,
+        dragInvalidReason: currentDragState?.invalidReason ?? null,
+        autoPanActive: currentDragState?.autoPanActive ?? false,
+        autoPanVelocityLabel: `${Math.round(currentDragState?.autoPanVelocityX ?? 0)},${Math.round(currentDragState?.autoPanVelocityY ?? 0)}`,
+        historyCanUndo: historySnapshot.canUndo,
+        historyCanRedo: historySnapshot.canRedo,
+        historyUndoDepth: historySnapshot.undoDepth,
+        historyRedoDepth: historySnapshot.redoDepth,
+        historyLastCommandName: historySnapshot.lastCommandName,
+        drawDurationMs: 0,
+        fps: currentFps,
+      };
+    }
 
     if (DEBUG_SPATIAL_LOG) {
       const nextSignature = [
@@ -1936,6 +1964,25 @@ export function useDraw(
           rectWidth(options.clearRect),
           rectHeight(options.clearRect)
         );
+        if (canvasPattern !== 'none') {
+          targetCtx.save();
+          targetCtx.beginPath();
+          targetCtx.rect(
+            options.clearRect.x1,
+            options.clearRect.y1,
+            rectWidth(options.clearRect),
+            rectHeight(options.clearRect)
+          );
+          targetCtx.clip();
+          drawCanvasBackgroundPattern(
+            targetCtx,
+            options.clearRect,
+            cam.scale,
+            canvasPattern,
+            canvasTheme.canvasPatternColor
+          );
+          targetCtx.restore();
+        }
       }
 
       const nodeDefaults = getMindNodeDefaultVisualStyle(props.doc, id);
@@ -2014,6 +2061,9 @@ export function useDraw(
       }
 
       const currentFontEpoch = getMindFontLayoutEpoch();
+      if (drawTextCache.size > 10000) {
+        drawTextCache.clear();
+      }
       if (currentFontEpoch !== drawTextCacheFontEpoch) {
         drawTextCacheFontEpoch = currentFontEpoch;
         drawTextCache.clear();
@@ -2180,12 +2230,7 @@ export function useDraw(
 
     function drawVisibleSummaries(targetCtx: CanvasRenderingContext2D, viewRect: WorldRect) {
       targetCtx.save();
-      const braceStroke = multiplyColorAlpha(
-        canvasTheme.isDark ? canvasTheme.summaryBracketColor : SUMMARY_BRACE_STROKE,
-        strokeAlphaFactor
-      );
-      const braceLineWidth = getStrokeScreenWidthPx(cam.scale, 2) / Math.max(cam.scale, 0.0001);
-      targetCtx.strokeStyle = braceStroke;
+      const braceLineWidth = getStrokeScreenWidthPx(cam.scale, 1.7) / Math.max(cam.scale, 0.0001);
       targetCtx.fillStyle = multiplyColorAlpha(SUMMARY_BRACE_TEXT, strokeAlphaFactor);
       targetCtx.lineWidth = braceLineWidth;
       targetCtx.lineCap = 'round';
@@ -2208,7 +2253,7 @@ export function useDraw(
           const summaryBodyRect = getNodeBodyWorldRect(nodes[summary.summaryNodeId], summaryRect);
           const braceStemX = summaryBodyRect.x1 - 16;
           const braceNearX = braceStemX - 14;
-          const targetX = summaryBodyRect.x1 - 10;
+          const tipX = summaryBodyRect.x1 - 4;
           const decorationRect: WorldRect = {
             x1: Math.min(rangeRight, braceNearX),
             y1: rangeTop,
@@ -2223,37 +2268,24 @@ export function useDraw(
           );
           const topY = rangeCenterY - baseSpan / 2;
           const bottomY = rangeCenterY + baseSpan / 2;
-          const curveDepthY = Math.max(baseSpan * 0.16, 10);
-          const curveJoinTopY = topY + curveDepthY;
-          const curveJoinBottomY = bottomY - curveDepthY;
-          const midY = (curveJoinTopY + curveJoinBottomY) / 2;
+          const midY = rangeCenterY;
+          const halfSpan = Math.max(12, baseSpan / 2);
+          const capR = Math.min(11, halfSpan * 0.42);
+          const tipR = Math.min(11, halfSpan * 0.42);
+          const tipPullX = braceStemX + (tipX - braceStemX) * 0.48;
+          const summaryColors = resolveMindSummaryVisualColors(props.doc, summary.summaryNodeId);
 
           targetCtx.save();
           targetCtx.globalAlpha *= summaryGhostAlpha;
+          targetCtx.strokeStyle = multiplyColorAlpha(summaryColors.bracketColor, strokeAlphaFactor);
           targetCtx.beginPath();
           targetCtx.moveTo(braceNearX, topY);
-          targetCtx.bezierCurveTo(
-            braceStemX,
-            topY,
-            braceStemX,
-            curveJoinTopY,
-            braceStemX,
-            curveJoinTopY
-          );
-          targetCtx.lineTo(braceStemX, curveJoinBottomY);
-          targetCtx.bezierCurveTo(
-            braceStemX,
-            curveJoinBottomY,
-            braceStemX,
-            bottomY,
-            braceNearX,
-            bottomY
-          );
-          targetCtx.stroke();
-
-          targetCtx.beginPath();
-          targetCtx.moveTo(braceStemX, midY);
-          targetCtx.lineTo(targetX, midY);
+          targetCtx.bezierCurveTo(braceStemX, topY, braceStemX, topY + capR * 0.35, braceStemX, topY + capR);
+          targetCtx.lineTo(braceStemX, midY - tipR);
+          targetCtx.bezierCurveTo(braceStemX, midY - tipR * 0.25, tipPullX, midY, tipX, midY);
+          targetCtx.bezierCurveTo(tipPullX, midY, braceStemX, midY + tipR * 0.25, braceStemX, midY + tipR);
+          targetCtx.lineTo(braceStemX, bottomY - capR);
+          targetCtx.bezierCurveTo(braceStemX, bottomY - capR * 0.35, braceStemX, bottomY, braceNearX, bottomY);
           targetCtx.stroke();
 
           if (selectedIds.value.size === 1 && selectedIds.value.has(summary.summaryNodeId)) {
@@ -2331,6 +2363,15 @@ export function useDraw(
 
       targetCtx.save();
       targetCtx.setTransform(cam.scale * dpr, 0, 0, cam.scale * dpr, (cam.tx + offsetX) * dpr, (cam.ty + offsetY) * dpr);
+      if (canvasPattern !== 'none') {
+        drawCanvasBackgroundPattern(
+          targetCtx,
+          baseWorldViewportRect,
+          cam.scale,
+          canvasPattern,
+          canvasTheme.canvasPatternColor
+        );
+      }
       if (boundaryCache.worldBoxesRef !== nodeWorldBoxes) {
         boundaryCache.worldBoxesRef = nodeWorldBoxes;
         boundaryCache.items = collectMindBoundaryRects(nodes, nodeWorldBoxes);
@@ -2412,6 +2453,7 @@ export function useDraw(
         String(relationCacheVersion?.value ?? 0),
         String(spatialIndex.version),
         canvasTheme.canvasBg,
+        canvasPattern,
         resolveMindEdgeStyle(props.doc),
         drillRootId?.value ?? '',
         selectedBoundaryId?.value ?? '',
@@ -2524,6 +2566,20 @@ export function useDraw(
         const clearRect = expandRect(mergeRects(edgeGroup.geom.bbox, translatedBBox), previewPadding);
         ctx.fillStyle = canvasTheme.canvasBg;
         ctx.fillRect(clearRect.x1, clearRect.y1, rectWidth(clearRect), rectHeight(clearRect));
+        if (canvasPattern !== 'none') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(clearRect.x1, clearRect.y1, rectWidth(clearRect), rectHeight(clearRect));
+          ctx.clip();
+          drawCanvasBackgroundPattern(
+            ctx,
+            clearRect,
+            cam.scale,
+            canvasPattern,
+            canvasTheme.canvasPatternColor
+          );
+          ctx.restore();
+        }
         drawVisibleEdgeGroup(ctx, edgeGroup, { translateX: activePreviewDeltaX, collectStats: false });
       }
     }
@@ -2793,27 +2849,29 @@ export function useDraw(
       fpsFrameCount = 0;
       fpsWindowStart = drawEnd;
     }
-    drawStats.value = {
-      ...drawStats.value,
-      edgesDrawnParents,
-      branchesDrawn,
-      roundedBranchesCount,
-      straightBranchesCount,
-      degeneratedBranchesCount,
-      minBranchLen: Number.isFinite(minBranchLen) ? minBranchLen : 0,
-      maxBranchLen: Number.isFinite(maxBranchLen) ? maxBranchLen : 0,
-      roughRequested,
-      roughEnabled,
-      roughFallbackReason,
-      roughNodeCacheSize: roughRuntime.nodeDrawables.size,
-      roughEdgeCacheSize: roughRuntime.edgeDrawables.size,
-      roughNodeCacheHits: roughRuntime.sampledNodeHits,
-      roughNodeCacheMisses: roughRuntime.sampledNodeMisses,
-      roughEdgeCacheHits: roughRuntime.sampledEdgeHits,
-      roughEdgeCacheMisses: roughRuntime.sampledEdgeMisses,
-      drawDurationMs: drawEnd - drawStart,
-      fps: currentFps,
-    };
+    if (DEBUG_CANVAS_OVERLAY) {
+      drawStats.value = {
+        ...drawStats.value,
+        edgesDrawnParents,
+        branchesDrawn,
+        roundedBranchesCount,
+        straightBranchesCount,
+        degeneratedBranchesCount,
+        minBranchLen: Number.isFinite(minBranchLen) ? minBranchLen : 0,
+        maxBranchLen: Number.isFinite(maxBranchLen) ? maxBranchLen : 0,
+        roughRequested,
+        roughEnabled,
+        roughFallbackReason,
+        roughNodeCacheSize: roughRuntime.nodeDrawables.size,
+        roughEdgeCacheSize: roughRuntime.edgeDrawables.size,
+        roughNodeCacheHits: roughRuntime.sampledNodeHits,
+        roughNodeCacheMisses: roughRuntime.sampledNodeMisses,
+        roughEdgeCacheHits: roughRuntime.sampledEdgeHits,
+        roughEdgeCacheMisses: roughRuntime.sampledEdgeMisses,
+        drawDurationMs: drawEnd - drawStart,
+        fps: currentFps,
+      };
+    }
 
     if (DEBUG_CANVAS_OVERLAY) {
       const nextEdgeSignature = [
@@ -2876,7 +2934,21 @@ export function useDraw(
     drawDebugHud(ctx, cam, spatialIndex, drawStats.value, dpr);
   }
 
-  return { draw, drawStats };
+  function disposeDrawCaches() {
+    drawTextCache.clear();
+    imageRuntime.loadedImages.clear();
+    imageRuntime.pendingSources.clear();
+    roughRuntime.nodeDrawables.clear();
+    roughRuntime.edgeDrawables.clear();
+    baseCache.canvas = null;
+    baseCache.dirty = true;
+    baseCache.signature = '';
+    baseCache.worldBoxesRef = null;
+    baseCache.cameraSnapshot = null;
+    baseCache.coverageWorldRect = null;
+  }
+
+  return { draw, drawStats, disposeDrawCaches };
 }
 function drawDragOverlay(
   ctx: CanvasRenderingContext2D,

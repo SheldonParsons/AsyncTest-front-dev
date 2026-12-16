@@ -13,9 +13,21 @@ export type HistorySnapshot = {
   lastCommandName: string | null;
 };
 
-export function createHistory(onChange?: (snapshot: HistorySnapshot) => void) {
+const DEFAULT_MAX_UNDO_DEPTH = 120;
+
+export function createHistory(
+  onChange?: (snapshot: HistorySnapshot) => void,
+  options?: { maxDepth?: number }
+) {
+  const maxDepth = Math.max(20, options?.maxDepth ?? DEFAULT_MAX_UNDO_DEPTH);
   const undoStack: Command[] = [];
   const redoStack: Command[] = [];
+
+  function trimUndoStack() {
+    if (undoStack.length > maxDepth) {
+      undoStack.splice(0, undoStack.length - maxDepth);
+    }
+  }
 
   function snapshot(): HistorySnapshot {
     return {
@@ -34,12 +46,14 @@ export function createHistory(onChange?: (snapshot: HistorySnapshot) => void) {
   function execute(command: Command) {
     command.do();
     undoStack.push(command);
+    trimUndoStack();
     redoStack.length = 0;
     emit();
   }
 
   function recordExecuted(command: Command) {
     undoStack.push(command);
+    trimUndoStack();
     redoStack.length = 0;
     emit();
   }

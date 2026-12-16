@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { ref, shallowRef } from 'vue';
 import { DEBUG_CANVAS_OVERLAY } from '../constants';
 import { rectIntersects, type WorldRect } from '../geom/rect';
 import type { WorldBoxes } from '../geom/worldBoxes';
@@ -663,7 +663,7 @@ export function buildParentGeom(
 }
 
 export function useEdges() {
-  const parentEdgeGeoms = ref<ParentEdgeGeom[]>([]);
+  const parentEdgeGeoms = shallowRef<ParentEdgeGeom[]>([]);
   const parentEdgeGeomByKey = new Map<ParentEdgeKey, ParentEdgeGeom>();
   const edgeSpatialIndex = new UniformGridSpatialIndex(512);
   const edgeStats = ref<ParentEdgeCacheStats>({
@@ -914,6 +914,32 @@ export function useEdges() {
       if (previousGeom) previousAffectedGeoms.set(key, previousGeom);
       parentEdgeGeomByKey.delete(key);
     });
+    const taperedDepthByRoot = edgeStyle === 'tapered' ? new Map<string, Map<string, number>>() : null;
+    const resolveDepthForTapered = (targetId: string, rootIdForTarget: string) => {
+      if (!taperedDepthByRoot) return 0;
+      if (targetId === rootIdForTarget) return 0;
+      let depthMap = taperedDepthByRoot.get(rootIdForTarget);
+      if (!depthMap) {
+        depthMap = new Map<string, number>();
+        const queue: Array<{ id: string; depth: number }> = [{ id: rootIdForTarget, depth: 0 }];
+        let qCursor = 0;
+        while (qCursor < queue.length) {
+          const cur = queue[qCursor];
+          qCursor += 1;
+          if (depthMap.has(cur.id)) continue;
+          depthMap.set(cur.id, cur.depth);
+          const ch: string[] = Array.isArray(nodes[cur.id]?.children) ? nodes[cur.id].children : [];
+          for (const cid of ch) {
+            if (!depthMap.has(cid)) queue.push({ id: cid, depth: cur.depth + 1 });
+          }
+          for (const sid of getStructuralChildIds(nodes[cur.id])) {
+            if (!depthMap.has(sid)) queue.push({ id: sid, depth: cur.depth + 1 });
+          }
+        }
+        taperedDepthByRoot.set(rootIdForTarget, depthMap);
+      }
+      return depthMap.get(targetId) ?? 0;
+    };
     nextAffectedParents.forEach((rootId, parentId) => {
       const parentNode = nodes[parentId];
       if (!parentNode) return;
@@ -945,22 +971,6 @@ export function useEdges() {
           return;
         }
       }
-      const resolveDepthFromRoot = (targetId: string, rootIdForTarget: string) => {
-        if (targetId === rootIdForTarget) return 0;
-        let d = 0;
-        const seen = new Set<string>();
-        const stack: Array<{ id: string; depth: number }> = [{ id: rootIdForTarget, depth: 0 }];
-        while (stack.length) {
-          const cur = stack.pop()!;
-          if (cur.id === targetId) return cur.depth;
-          if (seen.has(cur.id)) continue;
-          seen.add(cur.id);
-          const ch: string[] = Array.isArray(nodes[cur.id]?.children) ? nodes[cur.id].children : [];
-          for (const cid of ch) stack.push({ id: cid, depth: cur.depth + 1 });
-          d = cur.depth;
-        }
-        return d;
-      };
       const geom = buildParentGeom(
         rootId,
         parentId,
@@ -969,7 +979,7 @@ export function useEdges() {
         worldBoxes,
         hGapByRootId.get(rootId) ?? DEFAULT_ROOT_H_GAP,
         edgeStyle,
-        resolveDepthFromRoot(parentId, rootId)
+        resolveDepthForTapered(parentId, rootId)
       );
       if (geom) parentEdgeGeomByKey.set(geom.key, geom);
     });

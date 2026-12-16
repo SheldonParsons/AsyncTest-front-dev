@@ -130,6 +130,16 @@
                 <button
                     class="footer-tool-btn"
                     type="button"
+                    aria-label="进入专注评审模式"
+                    :title="`专注评审模式 (${zenShortcutHint})`"
+                    @click="emit('toggleZenMode')"
+                >
+                    <Maximize2 :size="14" :stroke-width="1.9" />
+                </button>
+
+                <button
+                    class="footer-tool-btn"
+                    type="button"
                     aria-label="快捷键速查"
                     title="快捷键速查 (?)"
                     @click="emit('toggleShortcuts')"
@@ -280,6 +290,7 @@ const emit = defineEmits<{
     (event: 'centerOnRoot'): void;
     (event: 'expandToLevel', level: number | 'all'): void;
     (event: 'toggleMinimap'): void;
+    (event: 'toggleZenMode'): void;
     (event: 'toggleShortcuts'): void;
     (event: 'setViewMode', mode: 'canvas' | 'outliner'): void;
 }>();
@@ -287,6 +298,7 @@ const emit = defineEmits<{
 const isMac = computed(() => (window as any)?.electronAPI?.platform === 'darwin');
 const centerShortcutHint = computed(() => (isMac.value ? '⌘0' : 'Ctrl+0'));
 const fitShortcutHint = computed(() => (isMac.value ? '⇧⌘0' : 'Ctrl+Shift+0'));
+const zenShortcutHint = computed(() => (isMac.value ? '⇧⌘\\' : 'Ctrl+Shift+\\'));
 const canAddBoard = computed(() => props.boards.length < props.maxBoards);
 const scalePercent = computed(() => Math.round(props.scale * 100));
 

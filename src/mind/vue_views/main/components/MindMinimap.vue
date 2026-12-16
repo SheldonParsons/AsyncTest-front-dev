@@ -52,6 +52,8 @@ const emit = defineEmits<{
 }>();
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
+let staticLayerCanvas: HTMLCanvasElement | null = null;
+let staticLayerSignature = '';
 let rafId: number | null = null;
 let draggingPointerId: number | null = null;
 let dragOffsetWorldX = 0;
@@ -101,6 +103,60 @@ function computeTransform() {
   };
 }
 
+function ensureStaticNodesLayer(transform: NonNullable<ReturnType<typeof computeTransform>>) {
+  const bounds = props.layoutBounds;
+  const activeMind = getActiveMind(props.doc);
+  const nextSignature = [
+    props.revision,
+    props.worldBoxes.size,
+    activeMind?.id ?? '',
+    props.doc?.manifest?.colorSchemeKey ?? '',
+    bounds ? `${bounds.minX.toFixed(1)},${bounds.minY.toFixed(1)},${bounds.maxX.toFixed(1)},${bounds.maxY.toFixed(1)}` : 'none',
+  ].join('|');
+
+  if (staticLayerCanvas && staticLayerSignature === nextSignature) {
+    return staticLayerCanvas;
+  }
+
+  if (!staticLayerCanvas) {
+    staticLayerCanvas = document.createElement('canvas');
+    staticLayerCanvas.width = CANVAS_WIDTH * DPR;
+    staticLayerCanvas.height = CANVAS_HEIGHT * DPR;
+  }
+  const sCtx = staticLayerCanvas.getContext('2d');
+  if (!sCtx) return null;
+
+  sCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  sCtx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+  const { mapScale, offsetX, offsetY } = transform;
+  const rootIds = new Set<string>(
+    Array.isArray(activeMind?.roots)
+      ? activeMind.roots.map((root: any) => root?.rootId).filter(Boolean)
+      : []
+  );
+
+  for (const [nodeId, rect] of props.worldBoxes.entries()) {
+    const x = rect.x1 * mapScale + offsetX;
+    const y = rect.y1 * mapScale + offsetY;
+    const w = Math.max(2, (rect.x2 - rect.x1) * mapScale);
+    const h = Math.max(1.5, (rect.y2 - rect.y1) * mapScale);
+    if (rootIds.has(nodeId)) {
+      sCtx.fillStyle = '#111827';
+    } else {
+      const visual = getMindNodeDefaultVisualStyle(props.doc, nodeId);
+      sCtx.fillStyle = visual?.stroke && visual.stroke !== 'rgba(0, 0, 0, 0)'
+        ? visual.stroke
+        : '#94a3b8';
+    }
+    sCtx.globalAlpha = rootIds.has(nodeId) ? 0.92 : 0.68;
+    sCtx.fillRect(x, y, w, h);
+  }
+  sCtx.globalAlpha = 1;
+  staticLayerSignature = nextSignature;
+  return staticLayerCanvas;
+}
+
 function renderNow() {
   rafId = null;
   if (!props.visible) return;
@@ -116,31 +172,10 @@ function renderNow() {
   if (!transform) return;
   const { mapScale, offsetX, offsetY, viewMinX, viewMinY, viewMaxX, viewMaxY } = transform;
 
-  const activeMind = getActiveMind(props.doc);
-  const rootIds = new Set<string>(
-    Array.isArray(activeMind?.roots)
-      ? activeMind.roots.map((root: any) => root?.rootId).filter(Boolean)
-      : []
-  );
-
-  // Draw simplified node boxes
-  for (const [nodeId, rect] of props.worldBoxes.entries()) {
-    const x = rect.x1 * mapScale + offsetX;
-    const y = rect.y1 * mapScale + offsetY;
-    const w = Math.max(2, (rect.x2 - rect.x1) * mapScale);
-    const h = Math.max(1.5, (rect.y2 - rect.y1) * mapScale);
-    if (rootIds.has(nodeId)) {
-      ctx.fillStyle = '#111827';
-    } else {
-      const visual = getMindNodeDefaultVisualStyle(props.doc, nodeId);
-      ctx.fillStyle = visual?.stroke && visual.stroke !== 'rgba(0, 0, 0, 0)'
-        ? visual.stroke
-        : '#94a3b8';
-    }
-    ctx.globalAlpha = rootIds.has(nodeId) ? 0.92 : 0.68;
-    ctx.fillRect(x, y, w, h);
+  const staticLayer = ensureStaticNodesLayer(transform);
+  if (staticLayer) {
+    ctx.drawImage(staticLayer, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
   }
-  ctx.globalAlpha = 1;
 
   // Draw current viewport rectangle (clamped softly so border stays visible at edges)
   const rawVx = viewMinX * mapScale + offsetX;
@@ -258,6 +293,8 @@ onBeforeUnmount(() => {
     window.cancelAnimationFrame(rafId);
     rafId = null;
   }
+  staticLayerCanvas = null;
+  staticLayerSignature = '';
 });
 </script>
 

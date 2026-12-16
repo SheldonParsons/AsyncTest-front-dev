@@ -1,4 +1,4 @@
-import { getNodeImage, getNodeRichText, type MindNodeImage, type MindNodeLike } from '@/mind/core/nodeContent';
+import { getNodeImage, peekNodeRichText, type MindNodeImage, type MindNodeLike } from '@/mind/core/nodeContent';
 import { getInlineFont, type RichTextAlign, type RichTextDocument, type RichTextInline, type RichTextMarks } from '@/mind/core/richText';
 import { buildCanvasFont } from '@/mind/core/text/font';
 import { getDomTextBaselineMetrics } from '@/mind/core/text/domTextCalibration';
@@ -199,6 +199,7 @@ export type NodeWidthStyleContext = {
   doc?: any;
   nodeId?: string | null;
   markerInlineWidth?: number;
+  baseStyle?: NodeTextStyle;
 };
 
 export function getNodeMinimumWidth(
@@ -207,9 +208,10 @@ export function getNodeMinimumWidth(
   image?: MindNodeImage | null,
   styleContext?: NodeWidthStyleContext
 ) {
-  const activeRichText = richText ?? getNodeRichText(node);
+  const activeRichText = richText ?? peekNodeRichText(node);
   const activeImage = image ?? getNodeImage(node);
-  const oneCharMinWidth = Math.max(NODE_MIN_W, getNodeTextStyle(node, styleContext).fontSizePx + NODE_PADDING_X);
+  const resolvedStyle = styleContext?.baseStyle ?? getNodeTextStyle(node, styleContext);
+  const oneCharMinWidth = Math.max(NODE_MIN_W, resolvedStyle.fontSizePx + NODE_PADDING_X);
   return Math.max(
     isRichTextFullyEmpty(activeRichText) && !activeImage ? EMPTY_NODE_MIN_W : NODE_MIN_W,
     oneCharMinWidth
@@ -422,9 +424,9 @@ export function measureDomTextTopOffset(options: {
 
 export function getNodeTextStyle(
   node: MindNodeLike | null | undefined,
-  options?: { doc?: any; nodeId?: string | null }
+  options?: { doc?: any; nodeId?: string | null; richText?: RichTextDocument }
 ): NodeTextStyle {
-  const richText = getNodeRichText(node);
+  const richText = options?.richText ?? peekNodeRichText(node);
   const firstBlock = richText.blocks[0];
   const uniformFontFamily = getUniformExplicitInlineMark(richText, 'fontFamily');
   const uniformFontSize = getUniformExplicitInlineMark(richText, 'fontSize');
@@ -603,8 +605,8 @@ export function measureNodeVisualLayout(
   cache?: Map<string, NodeTextLayout>,
   options?: { richText?: RichTextDocument; maxTextWidth?: number; doc?: any; nodeId?: string | null; collapseEmptyText?: boolean }
 ): NodeVisualLayout {
-  const richText = options?.richText ?? getNodeRichText(node);
-  const baseStyle = getNodeTextStyle(node, options);
+  const richText = options?.richText ?? peekNodeRichText(node);
+  const baseStyle = getNodeTextStyle(node, { doc: options?.doc, nodeId: options?.nodeId, richText });
   const image = getNodeImage(node);
   const markerRow = measureNodeMarkerRow(node);
   const markerIW = markerRow.inlineWidth;
@@ -613,6 +615,7 @@ export function measureNodeVisualLayout(
     doc: options?.doc,
     nodeId: options?.nodeId,
     markerInlineWidth: markerIW + accessoryIW,
+    baseStyle,
   };
   const widthConstraint = resolveNodeContentWidthConstraint(node, richText, image, styleContext);
   const textLayout = measureNodeTextLayout(ctx, richText, cache, {
@@ -720,12 +723,25 @@ function createMeasuredSegment(
   };
 }
 
+function areRichTextMarksEqual(a: RichTextMarks | undefined, b: RichTextMarks | undefined) {
+  if (a === b) return true;
+  return (
+    !!a?.bold === !!b?.bold &&
+    !!a?.italic === !!b?.italic &&
+    !!a?.underline === !!b?.underline &&
+    !!a?.strike === !!b?.strike &&
+    (a?.color ?? undefined) === (b?.color ?? undefined) &&
+    (a?.fontFamily ?? undefined) === (b?.fontFamily ?? undefined) &&
+    (a?.fontSize ?? undefined) === (b?.fontSize ?? undefined)
+  );
+}
+
 function areRichLineSegmentStylesEqual(a: RichTextLineSegment | undefined, b: RichTextLineSegment) {
   if (!a) return false;
   return (
     a.font === b.font &&
     a.color === b.color &&
-    JSON.stringify(a.marks ?? {}) === JSON.stringify(b.marks ?? {})
+    areRichTextMarksEqual(a.marks, b.marks)
   );
 }
 
@@ -815,7 +831,7 @@ function finalizeRichLine(line: RichTextLine, lines: RichTextLine[], fallbackHei
       previous &&
       previous.font === segment.font &&
       previous.color === segment.color &&
-      JSON.stringify(previous.marks ?? {}) === JSON.stringify(segment.marks ?? {})
+      areRichTextMarksEqual(previous.marks, segment.marks)
     ) {
       previous.text += segment.text;
       previous.width += segment.width;

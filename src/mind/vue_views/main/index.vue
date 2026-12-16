@@ -756,116 +756,20 @@
               </section>
             </div>
 
-            <div v-if="formatPanelTab === 'theme'" class="theme-panel" @pointerdown.prevent @mousedown.prevent>
-              <section class="inspector-section inspector-section--theme">
-                <div class="inspector-section-header">
-                  <h3 class="inspector-section-title">画板配色方案</h3>
-                </div>
-                <div class="theme-card-grid">
-                  <button
-                    v-for="scheme in allColorSchemes"
-                    :key="scheme.key"
-                    class="theme-card"
-                    :class="{ 'is-active': activeColorSchemeKey === scheme.key }"
-                    type="button"
-                    :title="scheme.name"
-                    @click="onColorSchemeSelect(scheme.key)"
-                  >
-                    <span
-                      class="theme-mini-canvas"
-                      :style="{ backgroundColor: scheme.canvasBg || '#ffffff' }"
-                      aria-hidden="true"
-                    >
-                      <span class="theme-mini-root" :style="{
-                        backgroundColor: scheme.root.fill,
-                        color: scheme.root.textColor,
-                      }">
-                        主题
-                      </span>
-                      <span class="theme-mini-connector" />
-                      <span class="theme-mini-branches">
-                        <span
-                          v-for="(branchColor, branchIndex) in getThemeMiniBranches(scheme)"
-                          :key="`${scheme.key}-b-${branchIndex}`"
-                          class="theme-mini-branch-row"
-                        >
-                          <span class="theme-mini-pill" :style="{ backgroundColor: branchColor.secondary }" />
-                          <span class="theme-mini-leaf" :style="{ backgroundColor: branchColor.leaf }" />
-                        </span>
-                      </span>
-                    </span>
-                    <span class="theme-card-footer">
-                      <span class="theme-card-copy">
-                        <span class="theme-card-title">{{ scheme.name }}</span>
-                        <span class="theme-card-description">{{ scheme.description }}</span>
-                      </span>
-                      <span v-if="scheme.custom" class="theme-card-actions">
-                        <span
-                          class="theme-card-icon-btn"
-                          role="button"
-                          tabindex="0"
-                          title="编辑自定义方案"
-                          aria-label="编辑自定义方案"
-                          @click.stop="showCustomColorSchemeComingSoon"
-                          @keydown.enter.stop.prevent="showCustomColorSchemeComingSoon"
-                          @keydown.space.stop.prevent="showCustomColorSchemeComingSoon"
-                        >
-                          <Pencil :size="12" :stroke-width="2" />
-                        </span>
-                        <span
-                          class="theme-card-icon-btn is-danger"
-                          role="button"
-                          tabindex="0"
-                          title="删除自定义方案"
-                          aria-label="删除自定义方案"
-                          @click.stop="deleteCustomColorScheme(scheme.key)"
-                          @keydown.enter.stop.prevent="deleteCustomColorScheme(scheme.key)"
-                          @keydown.space.stop.prevent="deleteCustomColorScheme(scheme.key)"
-                        >
-                          <Trash2 :size="12" :stroke-width="2" />
-                        </span>
-                      </span>
-                    </span>
-                  </button>
-                </div>
-                <button class="theme-custom-button" type="button" @click="showCustomColorSchemeComingSoon">
-                  <Plus :size="14" :stroke-width="2" />
-                  <span>自定义配色方案</span>
-                </button>
-              </section>
-
-              <section class="inspector-section inspector-section--edge-style">
-                <div class="inspector-section-header">
-                  <h3 class="inspector-section-title">分支连线形态</h3>
-                </div>
-                <div class="edge-style-grid" role="radiogroup" aria-label="分支连线形态">
-                  <button
-                    v-for="opt in edgeStyleOptions"
-                    :key="opt.key"
-                    type="button"
-                    class="edge-style-card"
-                    :class="{ 'is-active': activeEdgeStyle === opt.key }"
-                    :aria-checked="activeEdgeStyle === opt.key"
-                    role="radio"
-                    @click="onEdgeStyleSelect(opt.key)"
-                  >
-                    <svg class="edge-style-preview" viewBox="0 0 64 30" aria-hidden="true">
-                      <template v-if="opt.key === 'polyline'">
-                        <path d="M 8 15 L 26 15 M 26 6 L 26 24 M 26 10 Q 26 6 30 6 L 56 6 M 26 20 Q 26 24 30 24 L 56 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-                      </template>
-                      <template v-else-if="opt.key === 'bezier'">
-                        <path d="M 8 15 C 28 15 30 6 56 6 M 8 15 C 28 15 30 24 56 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-                      </template>
-                      <template v-else>
-                        <path d="M 8 12 C 26 12 30 5 56 5 L 56 7 C 30 7 26 16 8 16 Z" fill="currentColor" opacity="0.92" />
-                        <path d="M 8 14 C 26 14 30 23 56 23 L 56 25 C 30 25 26 18 8 18 Z" fill="currentColor" opacity="0.6" />
-                      </template>
-                    </svg>
-                    <span class="edge-style-label">{{ opt.label }}</span>
-                  </button>
-                </div>
-              </section>
-            </div>
+            <MindFormatThemeTab
+              v-if="formatPanelTab === 'theme'"
+              :color-schemes="allColorSchemes"
+              :active-color-scheme-key="activeColorSchemeKey"
+              :edge-style-options="edgeStyleOptions"
+              :active-edge-style="activeEdgeStyle"
+              :canvas-pattern-options="canvasPatternOptions"
+              :active-canvas-pattern="activeCanvasPattern"
+              @select-color-scheme="onColorSchemeSelect"
+              @open-custom-scheme="showCustomColorSchemeComingSoon"
+              @delete-custom-scheme="deleteCustomColorScheme"
+              @select-edge-style="onEdgeStyleSelect"
+              @select-canvas-pattern="onCanvasPatternSelect"
+            />
 
             <div v-if="(formatPanelTab === 'mark' || formatPanelTab === 'style') && !hasSelectedNodes"
               class="format-panel-body-mask" aria-hidden="true" />
@@ -1034,88 +938,26 @@
       </transition>
     </Teleport>
 
-    <Teleport to="body">
-      <transition name="mind-close-dialog-fade">
-        <div
-          v-if="closeDialogState.visible"
-          class="mind-close-dialog-overlay"
-          @click="onCloseDialogCancel"
-        >
-          <div class="mind-close-dialog" @click.stop>
-            <div class="mind-close-dialog-ornament" aria-hidden="true"></div>
-            <div class="mind-close-dialog-brand">
-              <div class="mind-close-dialog-logo-shell">
-                <img class="mind-close-dialog-logo" :src="mindLogo" alt="" />
-              </div>
-              <div class="mind-close-dialog-copy">
-                <p class="mind-close-dialog-title">你需要保存当前修改吗？</p>
-                <p class="mind-close-dialog-subtitle">如果不保存，你当前所有做的修改将会丢失</p>
-              </div>
-            </div>
-            <div class="mind-close-dialog-actions">
-              <button
-                class="mind-close-dialog-button mind-close-dialog-button--save"
-                type="button"
-                :disabled="closeDialogState.submitting || isSaving"
-                @click="onCloseDialogSave"
-              >
-                {{ closeDialogState.submitting || isSaving ? '保存中...' : '保存' }}
-              </button>
-              <button
-                class="mind-close-dialog-button mind-close-dialog-button--ghost"
-                type="button"
-                :disabled="closeDialogState.submitting || isSaving"
-                @click="onCloseDialogDiscard"
-              >
-                不保存
-              </button>
-              <button
-                class="mind-close-dialog-button mind-close-dialog-button--neutral"
-                type="button"
-                :disabled="closeDialogState.submitting || isSaving"
-                @click="onCloseDialogCancel"
-              >
-                取消
-              </button>
-            </div>
-          </div>
-        </div>
-      </transition>
-    </Teleport>
+    <MindCloseConfirmDialog
+      :visible="closeDialogState.visible"
+      :submitting="closeDialogState.submitting || isSaving"
+      :logo-src="mindLogo"
+      @save="onCloseDialogSave"
+      @discard="onCloseDialogDiscard"
+      @cancel="onCloseDialogCancel"
+    />
 
-    <Teleport to="body">
-      <transition name="mind-image-preview-fade">
-        <div
-          v-if="imagePreviewState.visible"
-          class="mind-image-preview-overlay"
-          @click="closeImagePreview"
-        >
-          <div class="mind-image-preview-shell" @click.stop>
-            <button
-              class="mind-image-preview-close"
-              type="button"
-              aria-label="关闭图片预览"
-              @click="closeImagePreview"
-            >
-              ×
-            </button>
-            <img
-              class="mind-image-preview-image"
-              :src="imagePreviewState.src"
-              :alt="imagePreviewState.title || '图片预览'"
-            />
-            <div v-if="imagePreviewState.title" class="mind-image-preview-caption">
-              {{ imagePreviewState.title }}
-            </div>
-          </div>
-        </div>
-      </transition>
-    </Teleport>
+    <MindImagePreviewModal
+      :visible="imagePreviewState.visible"
+      :src="imagePreviewState.src"
+      :title="imagePreviewState.title"
+      @close="closeImagePreview"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type CSSProperties } from 'vue';
 import {
   type AcceptableValue,
   ColorSliderRoot,
@@ -1251,11 +1093,17 @@ import {
   ensureMindRoots,
   ensureMultiMindDoc,
   getActiveMind,
+  inspectMindDocumentHealth,
+  pruneUnreachableMindNodes,
   setActiveMindId,
+  toIpcDoc,
   toPlainDoc,
 } from './actions/useDocUtils';
 import { exportMindHighResPng } from './exportPreview';
 import MindMinimap from './components/MindMinimap.vue';
+import MindCloseConfirmDialog from './components/MindCloseConfirmDialog.vue';
+import MindImagePreviewModal from './components/MindImagePreviewModal.vue';
+import MindFormatThemeTab from './components/MindFormatThemeTab.vue';
 import { useLayout } from './actions/useLayout';
 import { MAX_CAMERA_SCALE, getAxisConstraint, useCamera } from './actions/useCamera';
 import { useDraw } from './actions/useDraw';
@@ -1395,6 +1243,9 @@ import {
   X,
 } from '@/components/icons/lucide';
 import { useSaveFlow } from './indexChild/useSaveFlow';
+import { useMindExport } from './indexChild/useMindExport';
+import { useMindFontCatalog, type MindFontCatalogPayload } from './indexChild/useMindFontCatalog';
+import { useMindBoards } from './indexChild/useMindBoards';
 import { buildBranchSubtreeDoc, buildFilteredSearchExportDoc, exportMindPreviewPng } from './exportPreview';
 import { exportMindSvg } from './exportSvg';
 import mindLogo from '@/mind/core/action_icon/mind.svg';
@@ -1406,11 +1257,14 @@ import {
   getMindColorSchemeStyleForRole,
   getAllMindColorSchemes,
   loadCustomMindColorSchemes,
+  resolveMindCanvasPattern,
   resolveMindDocumentColorSchemeKey,
   resolveMindEdgeStyle,
   saveCustomMindColorSchemes,
+  setMindCanvasPattern,
   setMindEdgeStyle,
   type MindBranchEdgeStyle,
+  type MindCanvasPattern,
   type MindColorScheme,
   type MindColorSchemeKey,
   type MindColorSchemeLayerStyle,
@@ -1509,7 +1363,7 @@ const labelPopover = ref<{
 const searchResultScrollRef = ref<HTMLDivElement | null>(null);
 const searchResultHorizontalScrollbarRef = ref<HTMLDivElement | null>(null);
 const searchResultVerticalScrollbarRef = ref<HTMLDivElement | null>(null);
-const searchNodeEntries = ref<SearchPanelNodeEntry[]>([]);
+const searchNodeEntries = shallowRef<SearchPanelNodeEntry[]>([]);
 const searchNodeEntriesRevisionKey = ref('');
 const selectedSearchResultNodeId = ref<string | null>(null);
 const SEARCH_RESULT_SCROLLBAR_MIN_THUMB = 32;
@@ -1530,6 +1384,7 @@ const searchResultScrollbarDrag = ref<null | {
 }>(null);
 const boardLabelSuggestions = computed<MindBoardLabelSuggestion[]>(() => {
   contentRevision.value;
+  if (!labelPopover.value.visible && !props.showFormatPanel && !props.showSearchPanel) return [];
   const nodes = getMindNodes();
   if (!nodes) return [];
   const counts = new Map<string, number>();
@@ -1681,6 +1536,11 @@ const edgeStyleOptions: ReadonlyArray<{ key: MindBranchEdgeStyle; label: string 
   { key: 'bezier', label: '柔和曲线' },
   { key: 'tapered', label: '渐细彩虹' },
 ];
+const canvasPatternOptions: ReadonlyArray<{ key: MindCanvasPattern; label: string }> = [
+  { key: 'none', label: '纯色' },
+  { key: 'dots', label: '点阵' },
+  { key: 'grid', label: '网格' },
+];
 const activeColorSchemeKey = computed(() => {
   contentRevision.value;
   return resolveMindDocumentColorSchemeKey(props.doc);
@@ -1692,6 +1552,10 @@ const activeCanvasTheme = computed(() => {
 const activeEdgeStyle = computed<MindBranchEdgeStyle>(() => {
   contentRevision.value;
   return resolveMindEdgeStyle(props.doc);
+});
+const activeCanvasPattern = computed<MindCanvasPattern>(() => {
+  contentRevision.value;
+  return resolveMindCanvasPattern(props.doc);
 });
 const customSchemeDialogOpen = ref(false);
 const customSchemeName = ref('我的配色');
@@ -1707,43 +1571,6 @@ const customSchemeActiveColorTarget = ref<Record<CustomThemeRoleKey, CustomTheme
   default: 'fill',
 });
 
-type MindFontFaceEntry = {
-  variant: 'regular' | 'bold';
-  weight: number;
-  style: 'normal' | 'italic';
-  format: string;
-  filePath: string;
-  exists: boolean;
-};
-
-type MindFontCatalogEntry = {
-  key: StyleFontKey;
-  label: string;
-  sample: string;
-  fontFamily: string;
-  familyName: string;
-  downloadable: boolean;
-  status: 'ready' | 'downloading' | 'failed' | 'unavailable';
-  error?: string | null;
-  faces: MindFontFaceEntry[];
-};
-
-type MindFontCatalogPayload = {
-  version?: number;
-  platform?: string;
-  fonts?: MindFontCatalogEntry[];
-};
-
-type MindFontPanelOption = (typeof styleFontDefinitions)[number] & {
-  status: 'ready' | 'downloading' | 'failed' | 'unavailable';
-  disabled: boolean;
-  helperText: string;
-  statusLabel: string;
-};
-
-const mindFontCatalogEntries = ref<Record<string, MindFontCatalogEntry>>({});
-const mindFontRegistrationState = ref<Record<string, 'ready' | 'failed'>>({});
-const registeredMindFontFaceKeys = new Set<string>();
 let removeMindFontUpdateListener: (() => void) | null = null;
 const selectedTextColor = ref<string>('#111111');
 const selectedTextAlign = ref<(typeof styleTextAlignOptions)[number]['key']>('left');
@@ -1767,133 +1594,18 @@ function resetTextToggleState() {
   };
 }
 
-function getMindFontCatalogEntry(key: StyleFontKey) {
-  return mindFontCatalogEntries.value[key] ?? null;
-}
-
-function getMindFontOptionStatus(key: StyleFontKey): MindFontPanelOption['status'] {
-  if (key === 'platform-default') return 'ready';
-  const entry = getMindFontCatalogEntry(key);
-  if (!entry) return 'unavailable';
-  if (entry.status === 'failed') return 'failed';
-  if (entry.status === 'downloading') return 'downloading';
-  if (entry.status === 'ready') {
-    if (mindFontRegistrationState.value[key] === 'failed') return 'failed';
-    return mindFontRegistrationState.value[key] === 'ready' ? 'ready' : 'downloading';
-  }
-  return 'unavailable';
-}
-
-function buildMindFontHelperText(option: (typeof styleFontDefinitions)[number], status: MindFontPanelOption['status'], entry: MindFontCatalogEntry | null) {
-  if (status === 'failed') return entry?.error?.trim() || '下载失败';
-  if (status === 'downloading') return option.downloadable ? '下载中，完成后可选' : option.sample;
-  if (status === 'unavailable') return option.downloadable ? '等待检查字体缓存' : option.sample;
-  return option.sample;
-}
-
-function buildMindFontStatusLabel(status: MindFontPanelOption['status']) {
-  if (status === 'downloading') return '下载中';
-  if (status === 'failed') return '失败';
-  if (status === 'unavailable') return '未就绪';
-  return '';
-}
-
-const styleFontOptions = computed<MindFontPanelOption[]>(() =>
-  styleFontDefinitions.map((option) => {
-    const entry = getMindFontCatalogEntry(option.key as StyleFontKey);
-    const status = getMindFontOptionStatus(option.key as StyleFontKey);
-    return {
-      ...option,
-      status,
-      disabled: !!editingSession.value || status === 'downloading' || status === 'unavailable',
-      helperText: buildMindFontHelperText(option, status, entry),
-      statusLabel: buildMindFontStatusLabel(status),
-    };
-  })
-);
-
-async function registerMindFontFace(entry: MindFontCatalogEntry, face: MindFontFaceEntry) {
-  if (typeof document === 'undefined' || !document.fonts) return false;
-  const faceKey = `${entry.key}:${face.weight}:${face.filePath}`;
-  if (registeredMindFontFaceKeys.has(faceKey)) return true;
-  const payload = await window.electronAPI.amind.readMindFontFace({
-    key: entry.key,
-    variant: face.variant,
-  });
-  const bytes =
-    payload?.bytes instanceof Uint8Array
-      ? payload.bytes
-      : Array.isArray(payload?.bytes)
-        ? Uint8Array.from(payload.bytes)
-        : new Uint8Array(payload?.bytes ?? []);
-  const fontFace = new FontFace(entry.familyName, bytes, {
-    style: face.style,
-    weight: `${face.weight}`,
-  });
-  await fontFace.load();
-  document.fonts.add(fontFace);
-  registeredMindFontFaceKeys.add(faceKey);
-  return true;
-}
-
-async function registerMindFontEntry(entry: MindFontCatalogEntry) {
-  if (!entry.downloadable || entry.status !== 'ready') return;
-  try {
-    for (const face of entry.faces) {
-      if (!face.exists) continue;
-      await registerMindFontFace(entry, face);
-    }
-    mindFontRegistrationState.value = {
-      ...mindFontRegistrationState.value,
-      [entry.key]: 'ready',
-    };
-  } catch (error) {
-    console.error('[mind-font] failed to register font', { key: entry.key, error });
-    mindFontRegistrationState.value = {
-      ...mindFontRegistrationState.value,
-      [entry.key]: 'failed',
-    };
-  }
-}
-
-async function applyMindFontCatalog(payload: MindFontCatalogPayload | null | undefined) {
-  const entries = Array.isArray(payload?.fonts) ? payload.fonts : [];
-  const nextEntries: Record<string, MindFontCatalogEntry> = {};
-  let registeredAny = false;
-  for (const entry of entries) {
-    if (!entry?.key) continue;
-    nextEntries[entry.key] = entry;
-    const prevState = mindFontRegistrationState.value[entry.key];
-    await registerMindFontEntry(entry);
-    if (mindFontRegistrationState.value[entry.key] === 'ready' && prevState !== 'ready') {
-      registeredAny = true;
-    }
-  }
-  mindFontCatalogEntries.value = nextEntries;
-  if (registeredAny) {
-    bumpMindFontLayoutEpoch();
-  }
-}
-
-async function bootstrapMindFonts() {
-  if (!window.electronAPI?.amind?.prepareMindFonts) return;
-  try {
-    const payload = await window.electronAPI.amind.prepareMindFonts();
-    await applyMindFontCatalog(payload);
-  } catch (error) {
-    console.error('[mind-font] failed to prepare fonts', error);
-  }
-}
-
-async function retryMindFontDownload(key: StyleFontKey) {
-  if (!window.electronAPI?.amind?.retryMindFontDownload || key === 'platform-default') return;
-  try {
-    const payload = await window.electronAPI.amind.retryMindFontDownload({ key });
-    await applyMindFontCatalog(payload);
-  } catch (error) {
-    console.error('[mind-font] failed to retry font download', { key, error });
-  }
-}
+const {
+  mindFontCatalogEntries,
+  mindFontRegistrationState,
+  styleFontOptions,
+  getMindFontCatalogEntry,
+  getMindFontOptionStatus,
+  applyMindFontCatalog,
+  bootstrapMindFonts,
+  retryMindFontDownload,
+} = useMindFontCatalog({
+  hasEditingSession: () => !!editingSession.value,
+});
 
 function schedulePendingDirectTypeFocusRetry(nodeId: string, attempt = 0) {
   clearPendingDirectTypeFocusRetry();
@@ -2391,13 +2103,12 @@ function buildSearchNodeOrder(nodes: Record<string, any>) {
     if (typeof nodeId !== 'string' || !nodeId || visited.has(nodeId) || !nodes[nodeId]) return;
     visited.add(nodeId);
     orderedNodeIds.push(nodeId);
-    const children = Array.isArray(nodes[nodeId]?.children) ? nodes[nodeId].children : [];
-    children.forEach((childId: string) => visit(childId));
+    const structuralChildren = getStructuralChildIds(nodes[nodeId]);
+    structuralChildren.forEach((childId: string) => visit(childId));
   }
 
   const roots = Array.isArray(activeMind?.roots) ? activeMind.roots : [];
   roots.forEach((root: any) => visit(root?.rootId));
-  Object.keys(nodes).forEach((nodeId) => visit(nodeId));
 
   return orderedNodeIds;
 }
@@ -2555,9 +2266,9 @@ const viewportH = ref(800);
 const canvasDpr = ref(1);
 const canvasPixelW = ref(1200);
 const canvasPixelH = ref(800);
-const worldBoxes = ref<WorldBoxes>(new Map());
-const descendantCounts = ref<Map<string, number>>(new Map());
-const parentIndexByNodeId = ref<Map<string, { parentId: string; index: number }>>(new Map());
+const worldBoxes = shallowRef<WorldBoxes>(new Map());
+const descendantCounts = shallowRef<Map<string, number>>(new Map());
+const parentIndexByNodeId = shallowRef<Map<string, { parentId: string; index: number }>>(new Map());
 const hoverNodeId = ref<string | null>(null);
 const hoveredMarker = ref<{ nodeId: string; index: number } | null>(null);
 const hoverRelationId = ref<string | null>(null);
@@ -2765,6 +2476,7 @@ const {
   layoutBounds,
   rebuildLayout,
   invalidateSubtreeHeightCache,
+  invalidateNodeMeasureCache,
   getLastLayoutPerfMetrics,
   getLastLayoutTranslationOps,
   getLastLayoutChangedNodeIds,
@@ -2861,7 +2573,7 @@ const {
   hitTestRelation,
   hitTestRelationControlHandle,
 } = useRelations();
-const { draw } = useDraw(
+const { draw, disposeDrawCaches } = useDraw(
   props,
   canvasRef,
   camera,
@@ -3092,7 +2804,28 @@ function getMindPerfNodeCount() {
   return getCurrentMindNodeStatistics().nodeCount;
 }
 
+let cachedNodeStatsKey: { mind: any; revision: number; boxes: WorldBoxes } | null = null;
+let cachedNodeStatsValue: {
+  nodeCount: number;
+  reachableNodeCount: number;
+  visibleNodeCount: number;
+  totalNodeCount: number;
+  detachedNodeCount: number;
+} | null = null;
+
 function getCurrentMindNodeStatistics() {
+  const activeMind = getActiveMind(props.doc);
+  const currentRev = contentRevision.value;
+  const currentBoxes = worldBoxes.value;
+  if (
+    cachedNodeStatsKey &&
+    cachedNodeStatsValue &&
+    cachedNodeStatsKey.mind === activeMind &&
+    cachedNodeStatsKey.revision === currentRev &&
+    cachedNodeStatsKey.boxes === currentBoxes
+  ) {
+    return cachedNodeStatsValue;
+  }
   const nodes = getMindNodes() ?? {};
   const roots = getMindRoots();
   const reachable = new Set<string>();
@@ -3109,13 +2842,16 @@ function getCurrentMindNodeStatistics() {
     visit(root?.rootId, visible, true);
   });
   const totalNodeCount = Object.keys(nodes).length;
-  return {
+  const stats = {
     nodeCount: reachable.size,
     reachableNodeCount: reachable.size,
     visibleNodeCount: visible.size,
     totalNodeCount,
     detachedNodeCount: Math.max(0, totalNodeCount - reachable.size),
   };
+  cachedNodeStatsKey = { mind: activeMind, revision: currentRev, boxes: currentBoxes };
+  cachedNodeStatsValue = stats;
+  return stats;
 }
 
 function getActiveMindPerfProbe() {
@@ -3975,7 +3711,10 @@ const imagePreviewState = ref({
 });
 
 const isDirty = computed(() => contentRevision.value !== lastSavedContentRevision.value);
-const shouldConfirmClose = computed(() => isDirty.value || (!props.filePath && !getRemoteBinding(props.doc)));
+const shouldConfirmClose = computed(() => {
+  contentRevision.value;
+  return isDirty.value || (!props.filePath && !getRemoteBinding(props.doc));
+});
 
 function getFileDisplayName(filePath: string | null | undefined = props.filePath ?? null) {
   if (!filePath) {
@@ -5939,6 +5678,33 @@ function onEdgeStyleSelect(style: MindBranchEdgeStyle) {
   focusViewportElementWithoutScroll();
 }
 
+function createCanvasPatternCommand(nextPattern: MindCanvasPattern): Command | null {
+  if (!props.doc) return null;
+  const previousPattern = resolveMindCanvasPattern(props.doc);
+  if (previousPattern === nextPattern) return null;
+  const applyPattern = (pattern: MindCanvasPattern, reason: string) => {
+    setMindCanvasPattern(props.doc, pattern);
+    void applyDocumentMutation(reason, {
+      reuseParentIndex: true,
+      reuseDescendantCounts: true,
+      trustExistingNodeMeasureCache: true,
+      useLayoutChangedNodeIds: true,
+    });
+  };
+  return {
+    name: 'ChangeCanvasPatternCommand',
+    do: () => applyPattern(nextPattern, 'history:canvas-pattern'),
+    undo: () => applyPattern(previousPattern, 'history:undo-canvas-pattern'),
+    redo: () => applyPattern(nextPattern, 'history:redo-canvas-pattern'),
+  };
+}
+
+function onCanvasPatternSelect(pattern: MindCanvasPattern) {
+  const command = createCanvasPatternCommand(pattern);
+  if (command) executeCommand(command);
+  focusViewportElementWithoutScroll();
+}
+
 function normalizeInlineMarks(marks: RichTextMarks | undefined) {
   if (!marks) return undefined;
   const nextMarks = { ...marks };
@@ -7206,6 +6972,26 @@ function createOutlinerReparentCommand(
     return null;
   }
 
+  const affectedSummaryParents = oldParentId === targetParentId ? [oldParentId] : [oldParentId, targetParentId];
+  const beforeSummariesByParent = snapshotSummariesByParent(affectedSummaryParents);
+  const afterSummariesByParent = new Map<string, MindSummaryMeta[]>();
+  if (oldParentId === targetParentId) {
+    afterSummariesByParent.set(
+      oldParentId,
+      remapSummariesByChildren(beforeSummariesByParent.get(oldParentId) ?? [], beforeOldChildren, afterNewChildren)
+    );
+  } else {
+    afterSummariesByParent.set(
+      oldParentId,
+      remapSummariesByChildren(beforeSummariesByParent.get(oldParentId) ?? [], beforeOldChildren, afterOldChildren)
+    );
+    afterSummariesByParent.set(
+      targetParentId,
+      remapSummariesByChildren(beforeSummariesByParent.get(targetParentId) ?? [], beforeNewChildren, afterNewChildren)
+    );
+  }
+  const summaryChange = createSummaryChangeForCommand(beforeSummariesByParent, afterSummariesByParent);
+
   const apply = (isUndo: boolean, reason: string) => {
     const currentNodes = getMindNodes();
     if (!currentNodes) return;
@@ -7218,6 +7004,7 @@ function createOutlinerReparentCommand(
         newP.children = [...beforeNewChildren];
         newP.collapsed = beforeNewCollapsed;
       }
+      summaryChange.undo();
     } else {
       if (oldParentId === targetParentId) {
         oldP.children = [...afterNewChildren];
@@ -7226,9 +7013,10 @@ function createOutlinerReparentCommand(
         newP.children = [...afterNewChildren];
         newP.collapsed = false;
       }
+      summaryChange.apply();
     }
     setSingleSelected(sourceNodeId, { suppressRender: true, suppressFocus: true });
-    void applyDocumentMutation(reason, { forceFullEdgeRebuild: true });
+    void summaryChange.applyMutation(reason, { forceFullEdgeRebuild: true });
     requestOutlinerFocus(sourceNodeId);
   };
 
@@ -8945,8 +8733,14 @@ function scheduleEditingLayoutSync() {
     const nodeId = editingSession.value?.nodeId;
     if (!nodeId) return;
     const previousWorldBoxes = worldBoxes.value;
-    invalidateSubtreeHeightCache([nodeId, ...collectAncestorNodeIds(nodeId)]);
-    rebuildLayout({ preserveSubtreeHeightCache: true });
+    const affectedChain = [nodeId, ...collectAncestorNodeIds(nodeId)];
+    invalidateNodeMeasureCache(getNodeById(nodeId));
+    invalidateSubtreeHeightCache(affectedChain);
+    rebuildLayout({
+      preserveSubtreeHeightCache: true,
+      trustExistingNodeMeasureCache: true,
+      translationBlockedNodeIds: affectedChain,
+    });
     const nextWorldBoxes = buildWorldBoxes(props.doc, layoutLocal);
     worldBoxes.value = nextWorldBoxes;
     const changedNodeIds: string[] = [];
@@ -9345,6 +9139,8 @@ function commitEditingSession() {
       {
         getNodes: getMindNodes,
         setSelection,
+        getAncestorIds: collectAncestorNodeIds,
+        invalidateNodeMeasure: invalidateNodeMeasureCache,
         applyMutation: applyDocumentMutation,
       },
       {
@@ -9763,22 +9559,7 @@ function createNodeRecord(
 function createSummaryNodeRecord(nodeId: string, parentId: string, insertIndex: number) {
   const node = createNodeRecord(nodeId, SUMMARY_DEFAULT_TEXT, 'default', { parentId, insertIndex });
   node.nodeKind = 'summary';
-  node.style = {
-    shape: {
-      ...(node.style?.shape ?? {}),
-      fill: '#F49D00',
-      stroke: '#111111',
-      fillPreset: 'solid',
-      borderPreset: 'clean',
-      strokeWidthPx: 2,
-    },
-    text: {
-      ...(node.style?.text ?? {}),
-      color: '#111111',
-      fontWeight: 400,
-      fontStyle: 'normal',
-    },
-  };
+  node.style = {};
   return node;
 }
 
@@ -10333,8 +10114,14 @@ async function saveRemoteDocument(
 }
 
 const AUTO_DRAFT_DEBOUNCE_MS = 2000;
+const AUTO_DRAFT_LARGE_DOC_DEBOUNCE_MS = 5000;
 let autoDraftTimerId: number | null = null;
 let lastDraftSavedRevision = -1;
+
+function resolveAutoDraftDebounceMs() {
+  const nodeCount = Object.keys(getMindNodes() ?? {}).length;
+  return nodeCount > 600 ? AUTO_DRAFT_LARGE_DOC_DEBOUNCE_MS : AUTO_DRAFT_DEBOUNCE_MS;
+}
 
 function clearAutoDraftTimer() {
   if (autoDraftTimerId != null) {
@@ -10353,10 +10140,10 @@ async function flushRecoveryDraftNow() {
   try {
     ensureMindRoots(doc);
     writeViewportToDoc();
-    const plain = toPlainDoc(doc);
+    const ipcDoc = toIpcDoc(doc);
     await window.electronAPI.amind.recoverySaveDraft?.({
       docId,
-      doc: plain,
+      doc: ipcDoc,
       title: getDocumentTitleForSave(doc),
     });
     lastDraftSavedRevision = rev;
@@ -10496,410 +10283,36 @@ const { saveDocument, saveDocumentAs } = useSaveFlow({
   },
 });
 
-function getDocumentTitleForExport(docSnapshot: any = props.doc) {
-  return getDocumentTitleForSave(docSnapshot) || '思维导图';
-}
-
-function sanitizeExportBaseName(raw: string) {
-  return raw
-    .replace(/\s+/g, '')
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
-    .trim() || '思维导图';
-}
-
-function getLocalFileBaseName(filePath: string | null | undefined = props.filePath ?? null) {
-  const fileName = getFileDisplayName(filePath);
-  return fileName.replace(/\.[^.]+$/u, '').trim();
-}
-
-function getExportXmindBaseName(docSnapshot: any = props.doc, filePath: string | null | undefined = props.filePath ?? null) {
-  const localFileBaseName = getLocalFileBaseName(filePath);
-  if (localFileBaseName) return sanitizeExportBaseName(localFileBaseName);
-  return sanitizeExportBaseName(getDocumentTitleForSave(docSnapshot) || getDocumentTitleForExport(docSnapshot));
-}
-
-function getSearchResultsExportBaseName() {
-  const suffix = searchPanelTab.value === 'text' ? '搜索结果' : '标记结果';
-  return sanitizeExportBaseName(`${getDocumentTitleForExport()}-${suffix}`);
-}
-
-function buildSearchResultsExportDoc(resultNodeIds: string[]) {
-  if (!props.doc) return null;
-  const exportTitle = `${getDocumentTitleForExport()} - ${searchPanelTab.value === 'text' ? '搜索结果' : '标记结果'}`;
-  return buildFilteredSearchExportDoc(props.doc, resultNodeIds, exportTitle);
-}
-
-async function exportPlainDocAsXmind(doc: any, defaultPath: string) {
-  const thumbnailBytes = await exportMindPreviewPng(doc).catch(() => null);
-  const result = await window.electronAPI.amind.exportXmindDocDialog({
-    doc,
-    defaultPath,
-    thumbnailBytes: thumbnailBytes ?? undefined,
-  });
-  return !!result?.filePath;
-}
-
-async function exportPlainDocAsAmind(doc: any, defaultPath: string) {
-  const result = await window.electronAPI.amind.exportAmindDialog({
-    doc,
-    defaultPath,
-  });
-  return !!result?.filePath;
-}
-
-async function exportCurrentSearchResults() {
-  if (!props.doc || isSaving.value || !canExportCurrentSearchResults.value) return false;
-  closeSearchExportDropdown();
-  const resultNodeIds = Array.from(
-    new Set(
-      currentSearchResults.value
-        .map((entry) => entry.nodeId)
-        .filter((nodeId) => typeof nodeId === 'string' && !!getNodeById(nodeId))
-    )
-  );
-  if (!resultNodeIds.length) {
-    window.$toast?.({ title: '当前搜索结果没有可导出的节点', type: 'error' });
-    return false;
-  }
-  isExportingSearchResults.value = true;
-  try {
-    clearPersistTimer();
-    if (editingSession.value) commitEditingSession();
-    await flushPendingDocumentMutation();
-    const exportDoc = buildSearchResultsExportDoc(resultNodeIds);
-    if (!exportDoc) {
-      window.$toast?.({ title: '构建导出文档失败', type: 'error' });
-      return false;
-    }
-    const defaultPath = `${getSearchResultsExportBaseName()}.${searchExportFormat.value === 'xmind' ? 'xmind' : 'amind'}`;
-    const exported = searchExportFormat.value === 'xmind'
-      ? await exportPlainDocAsXmind(exportDoc, defaultPath)
-      : await exportPlainDocAsAmind(exportDoc, defaultPath);
-    if (!exported) return false;
-    window.$toast?.({ title: '导出完成' });
-    return true;
-  } catch (error) {
-    console.error('[mind-export-search-results]', error);
-    window.$toast?.({
-      title: error instanceof Error ? error.message : '导出搜索结果失败',
-      type: 'error',
-    });
-    return false;
-  } finally {
-    isExportingSearchResults.value = false;
-  }
-}
-
-async function exportXmind() {
-  if (!props.doc || !props.docId || isSaving.value) return false;
-  try {
-    clearPersistTimer();
-    if (editingSession.value) commitEditingSession();
-    await flushPendingDocumentMutation();
-    ensureMultiMindDoc(props.doc);
-    writeViewportToDoc();
-    const plain = toPlainDoc(props.doc);
-    await window.electronAPI.amind.docUpdate({ docId: props.docId, doc: plain });
-    const defaultPath = `${getExportXmindBaseName(plain, props.filePath)}.xmind`;
-    const thumbnailBytes = await exportMindPreviewPng(plain).catch(() => null);
-    const result = await window.electronAPI.amind.exportXmindDialog({
-      docId: props.docId,
-      defaultPath,
-      thumbnailBytes: thumbnailBytes ?? undefined,
-    });
-    if (result?.filePath && result?.skippedUnreachableNodes > 0) {
-      window.$toast?.({
-        title: `已跳过 ${result.skippedUnreachableNodes} 个历史残留节点并导出 XMind`,
-        type: 'success',
-      });
-    }
-    return !!result?.filePath;
-  } catch (error) {
-    console.error('[mind-export-xmind]', error);
-    const title = error instanceof Error ? error.message : '导出 XMind 失败';
-    window.$toast({ title, type: 'error' });
-    return false;
-  }
-}
-
-async function exportMarkdown() {
-  if (!props.doc || !props.docId || isSaving.value) return false;
-  try {
-    clearPersistTimer();
-    if (editingSession.value) commitEditingSession();
-    await flushPendingDocumentMutation();
-    ensureMultiMindDoc(props.doc);
-    writeViewportToDoc();
-    const plain = toPlainDoc(props.doc);
-    await window.electronAPI.amind.docUpdate({ docId: props.docId, doc: plain });
-    const defaultPath = `${getExportXmindBaseName(plain, props.filePath)}.md`;
-    const result = await window.electronAPI.amind.exportMarkdownDialog({
-      docId: props.docId,
-      defaultPath,
-    });
-    return !!result?.filePath;
-  } catch (error) {
-    console.error('[mind-export-markdown]', error);
-    const title = error instanceof Error ? error.message : '导出 Markdown 失败';
-    window.$toast({ title, type: 'error' });
-    return false;
-  }
-}
-
-async function exportJson() {
-  if (!props.doc || !props.docId || isSaving.value) return false;
-  try {
-    clearPersistTimer();
-    if (editingSession.value) commitEditingSession();
-    await flushPendingDocumentMutation();
-    ensureMultiMindDoc(props.doc);
-    writeViewportToDoc();
-    const plain = toPlainDoc(props.doc);
-    await window.electronAPI.amind.docUpdate({ docId: props.docId, doc: plain });
-    const defaultPath = `${getExportXmindBaseName(plain, props.filePath)}.json`;
-    const result = await window.electronAPI.amind.exportJsonDialog({
-      docId: props.docId,
-      defaultPath,
-    });
-    return !!result?.filePath;
-  } catch (error) {
-    console.error('[mind-export-json]', error);
-    const title = error instanceof Error ? error.message : '导出 JSON 失败';
-    window.$toast({ title, type: 'error' });
-    return false;
-  }
-}
-
-async function exportPng() {
-  if (!props.doc || !props.docId) return false;
-  try {
-    clearPersistTimer();
-    if (editingSession.value) commitEditingSession();
-    await flushPendingDocumentMutation();
-    ensureMindRoots(props.doc);
-    const rendered = await exportMindHighResPng(props.doc, { dpr: 2 });
-    if (!rendered?.bytes?.length) {
-      window.$toast?.({ title: '生成高清图片失败', type: 'error' });
-      return false;
-    }
-    const defaultPath = `${getExportXmindBaseName(props.doc, props.filePath)}.png`;
-    const result = await window.electronAPI.amind.exportPngDialog({
-      defaultPath,
-      bytes: rendered.bytes,
-    });
-    if (result?.filePath) {
-      window.$toast?.({ title: '已导出高清 PNG 图片', type: 'success' });
-      return true;
-    }
-    return false;
-  } catch (error) {
-    console.error('[mind-export-png]', error);
-    const title = error instanceof Error ? error.message : '导出 PNG 失败';
-    window.$toast?.({ title, type: 'error' });
-    return false;
-  }
-}
-
-async function exportSvg(rootNodeId?: string | null) {
-  if (!props.doc) return false;
-  try {
-    clearPersistTimer();
-    if (editingSession.value) commitEditingSession();
-    await flushPendingDocumentMutation();
-    ensureMindRoots(props.doc);
-    const rendered = await exportMindSvg(props.doc, { rootNodeId: rootNodeId ?? undefined });
-    if (!rendered?.svg) {
-      window.$toast?.({ title: '生成 SVG 矢量图失败', type: 'error' });
-      return false;
-    }
-    const branchTitle = rootNodeId ? (getNodePlainText(getNodeById(rootNodeId)) || '分支').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) : null;
-    const defaultPath = `${branchTitle || getExportXmindBaseName(props.doc, props.filePath)}.svg`;
-    if (typeof window.electronAPI?.amind?.exportSvgDialog === 'function') {
-      try {
-        const result = await window.electronAPI.amind.exportSvgDialog({
-          defaultPath,
-          svg: rendered.svg,
-        });
-        if (result?.filePath) {
-          window.$toast?.({ title: '已导出 SVG 矢量图', type: 'success' });
-          return true;
-        }
-        return false;
-      } catch (ipcErr) {
-        const msg = ipcErr instanceof Error ? ipcErr.message : String(ipcErr);
-        if (!msg.includes('No handler registered')) throw ipcErr;
-      }
-    }
-    const blob = new Blob([rendered.svg], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = defaultPath;
-    a.click();
-    URL.revokeObjectURL(url);
-    window.$toast?.({ title: '已导出 SVG 矢量图', type: 'success' });
-    return true;
-  } catch (error) {
-    console.error('[mind-export-svg]', error);
-    window.$toast?.({ title: error instanceof Error ? error.message : '导出 SVG 失败', type: 'error' });
-    return false;
-  }
-}
-
-async function exportPdf(rootNodeId?: string | null) {
-  if (!props.doc) return false;
-  try {
-    clearPersistTimer();
-    if (editingSession.value) commitEditingSession();
-    await flushPendingDocumentMutation();
-    ensureMindRoots(props.doc);
-    const rendered = await exportMindSvg(props.doc, { rootNodeId: rootNodeId ?? undefined });
-    if (!rendered?.svg) {
-      window.$toast?.({ title: '生成 PDF 文档失败', type: 'error' });
-      return false;
-    }
-    const branchTitle = rootNodeId ? (getNodePlainText(getNodeById(rootNodeId)) || '分支').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) : null;
-    const defaultPath = `${branchTitle || getExportXmindBaseName(props.doc, props.filePath)}.pdf`;
-    if (typeof window.electronAPI?.amind?.exportPdfDialog === 'function') {
-      try {
-        const result = await window.electronAPI.amind.exportPdfDialog({
-          defaultPath,
-          svg: rendered.svg,
-          width: rendered.width,
-          height: rendered.height,
-        });
-        if (result?.filePath) {
-          window.$toast?.({ title: '已导出 PDF 文档', type: 'success' });
-          return true;
-        }
-        return false;
-      } catch (ipcErr) {
-        const msg = ipcErr instanceof Error ? ipcErr.message : String(ipcErr);
-        if (msg.includes('No handler registered')) {
-          window.$toast?.({ title: '请先重启桌面端应用以启用 PDF 矢量打印能力', type: 'error' });
-          return false;
-        }
-        throw ipcErr;
-      }
-    }
-    window.$toast?.({ title: '当前环境不支持直接导出 PDF', type: 'error' });
-    return false;
-  } catch (error) {
-    console.error('[mind-export-pdf]', error);
-    window.$toast?.({ title: error instanceof Error ? error.message : '导出 PDF 失败', type: 'error' });
-    return false;
-  }
-}
-
-async function exportBranchAs(nodeId: string, format: 'png' | 'svg' | 'pdf' | 'xmind' | 'markdown') {
-  if (!props.doc || !nodeId) return false;
-  const safeBase = (getNodePlainText(getNodeById(nodeId)) || '分支')
-    .replace(/[\\/:*?"<>|\s]+/g, '_')
-    .slice(0, 40) || '分支';
-  if (format === 'svg') return exportSvg(nodeId);
-  if (format === 'pdf') return exportPdf(nodeId);
-  try {
-    if (editingSession.value) commitEditingSession();
-    await flushPendingDocumentMutation();
-    if (format === 'png') {
-      const rendered = await exportMindHighResPng(props.doc, { rootNodeId: nodeId, dpr: 2 });
-      if (!rendered?.bytes?.length) {
-        window.$toast?.({ title: '生成分支 PNG 失败', type: 'error' });
-        return false;
-      }
-      const result = await window.electronAPI.amind.exportPngDialog({
-        defaultPath: `${safeBase}.png`,
-        bytes: rendered.bytes,
-      });
-      if (result?.filePath) {
-        window.$toast?.({ title: '已导出分支 PNG 图片', type: 'success' });
-        return true;
-      }
-      return false;
-    }
-    const branchDoc = buildBranchSubtreeDoc(props.doc, nodeId);
-    if (!branchDoc) return false;
-    if (format === 'xmind') {
-      const exported = await exportPlainDocAsXmind(branchDoc, `${safeBase}.xmind`);
-      if (exported) window.$toast?.({ title: '已导出分支 XMind', type: 'success' });
-      return exported;
-    }
-    if (format === 'markdown') {
-      const result = await window.electronAPI.amind.exportMarkdownDocDialog({
-        doc: branchDoc,
-        defaultPath: `${safeBase}.md`,
-      });
-      if (result?.filePath) {
-        window.$toast?.({ title: '已导出分支 Markdown', type: 'success' });
-        return true;
-      }
-      return false;
-    }
-    return false;
-  } catch (error) {
-    console.error('[mind-export-branch]', error);
-    window.$toast?.({ title: error instanceof Error ? error.message : '导出分支失败', type: 'error' });
-    return false;
-  }
-}
-
-async function writePngViaWebClipboard(bytes: Uint8Array) {
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-    return false;
-  }
-  const pngBlob = new Blob([Uint8Array.from(bytes)], { type: 'image/png' });
-  const writeOnce = () => navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
-  try {
-    if (!document.hasFocus()) {
-      window.focus();
-      await new Promise((resolve) => window.setTimeout(resolve, 60));
-    }
-    await writeOnce();
-    return true;
-  } catch (error) {
-    // Native context menu dismissal can momentarily blur the window; refocus and retry once.
-    if (error instanceof DOMException && error.name === 'NotAllowedError') {
-      window.focus();
-      await new Promise((resolve) => window.setTimeout(resolve, 100));
-      await writeOnce();
-      return true;
-    }
-    throw error;
-  }
-}
-
-async function copyBranchAsImage(nodeId: string) {
-  if (!props.doc || !nodeId) return false;
-  try {
-    if (editingSession.value) commitEditingSession();
-    await flushPendingDocumentMutation();
-    const rendered = await exportMindHighResPng(props.doc, { rootNodeId: nodeId, dpr: 2 });
-    if (!rendered?.bytes?.length) {
-      window.$toast?.({ title: '生成分支图片失败', type: 'error' });
-      return false;
-    }
-    let copied = false;
-    if (typeof window.electronAPI?.mindClipboard?.writePngImage === 'function') {
-      copied = await window.electronAPI.mindClipboard.writePngImage({
-        bytes: rendered.bytes,
-      });
-    }
-    if (!copied) {
-      copied = await writePngViaWebClipboard(rendered.bytes);
-    }
-    if (copied) {
-      window.$toast?.({ title: '已复制分支图片到剪贴板', type: 'success' });
-      return true;
-    }
-    window.$toast?.({ title: '写入剪贴板失败', type: 'error' });
-    return false;
-  } catch (error) {
-    console.error('[mind-copy-branch-image]', error);
-    const title = error instanceof Error ? error.message : '复制分支图片失败';
-    window.$toast?.({ title, type: 'error' });
-    return false;
-  }
-}
+const {
+  exportCurrentSearchResults,
+  exportXmind,
+  exportMarkdown,
+  exportJson,
+  exportPng,
+  exportSvg,
+  exportPdf,
+  exportBranchAs,
+  copyBranchAsImage,
+} = useMindExport({
+  getDoc: () => props.doc,
+  getDocId: () => props.docId,
+  getFilePath: () => props.filePath,
+  getNodeById,
+  getDocumentTitleForSave,
+  getFileDisplayName,
+  isSaving,
+  searchPanelTab,
+  searchExportFormat,
+  isExportingSearchResults,
+  canExportCurrentSearchResults,
+  currentSearchResults,
+  closeSearchExportDropdown,
+  clearPersistTimer,
+  hasEditingSession: () => !!editingSession.value,
+  commitEditingSession,
+  flushPendingDocumentMutation,
+  writeViewportToDoc,
+});
 
 function resetTransientBeforeBoardChange(reason: string) {
   if (editingSession.value) commitEditingSession();
@@ -10920,143 +10333,41 @@ function resetTransientBeforeBoardChange(reason: string) {
   setSelectedRelation(null, { suppressRender: true });
 }
 
-async function addMindBoard(title?: string) {
-  if (!props.doc) return false;
-  resetTransientBeforeBoardChange('add-mind-board');
-  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
-  const result = addMindBoardToDoc(props.doc, { title, maxBoards: MAX_MIND_BOARDS });
-  if (!result.ok) {
-    releaseDocWatchSuppression();
-    if (result.reason === 'limit') {
-      window.$toast?.({ title: `最多支持 ${MAX_MIND_BOARDS} 个画板（兼容 XMind 导出）`, type: 'warning' });
-    }
-    return false;
-  }
-  history.clear();
-  try {
-    await applyDocumentMutation('mind-board-add');
-    await redrawAllInternal('mind-board-add', { restoreViewport: true });
-  } finally {
-    releaseDocWatchSuppression();
-  }
-  emitSaveState();
-  emitNodeCountState();
-  syncStylePanelFromSelection();
-  requestRender();
-  return true;
-}
-
-async function duplicateMindBoard(boardId: string) {
-  if (!props.doc || !boardId) return false;
-  resetTransientBeforeBoardChange('duplicate-mind-board');
-  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
-  const result = duplicateMindBoardInDoc(props.doc, boardId, { maxBoards: MAX_MIND_BOARDS });
-  if (!result.ok) {
-    releaseDocWatchSuppression();
-    if (result.reason === 'limit') {
-      window.$toast?.({ title: `最多支持 ${MAX_MIND_BOARDS} 个画板（兼容 XMind 导出）`, type: 'warning' });
-    }
-    return false;
-  }
-  history.clear();
-  try {
-    await applyDocumentMutation('mind-board-duplicate');
-    await redrawAllInternal('mind-board-duplicate', { restoreViewport: true });
-  } finally {
-    releaseDocWatchSuppression();
-  }
-  emitSaveState();
-  emitNodeCountState();
-  syncStylePanelFromSelection();
-  requestRender();
-  return true;
-}
-
-async function deleteMindBoard(boardId: string, options: { skipConfirm?: boolean } = {}) {
-  if (!props.doc || !boardId) return false;
-  ensureMultiMindDoc(props.doc);
-  if ((props.doc?.mind?.order?.length ?? 0) <= 1) {
-    window.$toast?.({ title: '至少保留 1 个画板', type: 'warning' });
-    return false;
-  }
-  const board = props.doc?.mind?.minds?.[boardId];
-  if (!board) return false;
-  const nodeCount = board?.nodes && typeof board.nodes === 'object' ? Object.keys(board.nodes).length : 0;
-  if (!options.skipConfirm && nodeCount > 1) {
-    const confirmed = window.confirm(`确定要删除画板「${board.title || '未命名画板'}」（含 ${nodeCount} 个主题）吗？删除后无法撤销。`);
-    if (!confirmed) return false;
-  }
-  resetTransientBeforeBoardChange('delete-mind-board');
-  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
-  const result = deleteMindBoardFromDoc(props.doc, boardId);
-  if (!result.ok) {
-    releaseDocWatchSuppression();
-    return false;
-  }
-  history.clear();
-  try {
-    await applyDocumentMutation('mind-board-delete');
-    await redrawAllInternal('mind-board-delete', { restoreViewport: true });
-  } finally {
-    releaseDocWatchSuppression();
-  }
-  emitSaveState();
-  emitNodeCountState();
-  syncStylePanelFromSelection();
-  requestRender();
-  return true;
-}
-
-async function switchMindBoard(boardId: string) {
-  if (!props.doc) return false;
-  const activeBoardId = getActiveMind(props.doc)?.id ?? null;
-  if (!boardId || boardId === activeBoardId) return true;
-
-  if (editingSession.value) commitEditingSession();
-  drillDownRootId.value = null;
-  closeAccessoryPopover();
-  hoveredAccessory.value = null;
-  clearPersistTimer();
-  writeViewportToDoc();
-  clearImageInteraction('switch-mind-board');
-  clearDragTransient('switch-mind-board');
-  clearMarqueeTransient('switch-mind-board');
-  resetInteractionToIdle('switch-mind-board');
-  hoverNodeId.value = null;
-  collapseTagHoverNodeId.value = null;
-  collapseTagStickyNodeId.value = null;
-  setSelection([], null);
-
-  const releaseDocWatchSuppression = holdLocalDocWatchSuppression();
-  const switched = setActiveMindId(props.doc, boardId);
-  if (!switched) {
-    releaseDocWatchSuppression();
-    return false;
-  }
-
-  emitSaveState();
-  try {
-    await redrawAllInternal('switch-mind-board', { restoreViewport: true });
-  } finally {
-    releaseDocWatchSuppression();
-  }
-  emitNodeCountState();
-  syncStylePanelFromSelection();
-  requestRender();
-  return true;
-}
-
-async function renameMindBoard(boardId: string, title: string) {
-  if (!props.doc) return false;
-  ensureMultiMindDoc(props.doc);
-  const board = props.doc?.mind?.minds?.[boardId];
-  const normalizedTitle = title.trim();
-  if (!board || !normalizedTitle) return false;
-  if (board.title === normalizedTitle) return true;
-  board.title = normalizedTitle;
-  await applyDocumentMutation('mind-board-rename');
-  return await saveDocument();
-}
+const {
+  addMindBoard,
+  duplicateMindBoard,
+  deleteMindBoard,
+  switchMindBoard,
+  renameMindBoard,
+} = useMindBoards({
+  getDoc: () => props.doc,
+  resetTransientBeforeBoardChange,
+  resetTransientForSwitchBoard: () => {
+    if (editingSession.value) commitEditingSession();
+    drillDownRootId.value = null;
+    closeAccessoryPopover();
+    hoveredAccessory.value = null;
+    clearPersistTimer();
+    writeViewportToDoc();
+    clearImageInteraction('switch-mind-board');
+    clearDragTransient('switch-mind-board');
+    clearMarqueeTransient('switch-mind-board');
+    resetInteractionToIdle('switch-mind-board');
+    hoverNodeId.value = null;
+    collapseTagHoverNodeId.value = null;
+    collapseTagStickyNodeId.value = null;
+    setSelection([], null);
+  },
+  holdLocalDocWatchSuppression,
+  clearHistory: () => history.clear(),
+  applyDocumentMutation,
+  redrawAllInternal,
+  emitSaveState,
+  emitNodeCountState,
+  syncStylePanelFromSelection,
+  requestRender,
+  saveDocument,
+});
 
 async function updateRemoteBindingState(binding: MindRemoteBinding | null) {
   if (!props.doc) return false;
@@ -11364,6 +10675,51 @@ function expandToLevel(level: number | 'all') {
 
 watch(() => camera.value.scale, (s) => { emit('scaleChange', s); });
 
+async function runDocumentHealthCheck() {
+  if (!props.doc) return false;
+  if (editingSession.value) commitEditingSession();
+  await flushPendingDocumentMutation();
+  const report = inspectMindDocumentHealth(props.doc);
+  const totalIssues =
+    report.totalUnreachableNodeCount +
+    report.totalDanglingRelationCount +
+    report.totalInvalidSummaryCount;
+  if (totalIssues === 0) {
+    window.$toast?.({ title: '文档结构健康，未发现不可见残留数据', type: 'success' });
+    return true;
+  }
+  const summaryParts: string[] = [];
+  if (report.totalUnreachableNodeCount > 0) summaryParts.push(`${report.totalUnreachableNodeCount} 个不可见残留节点`);
+  if (report.totalDanglingRelationCount > 0) summaryParts.push(`${report.totalDanglingRelationCount} 条失效联系线`);
+  if (report.totalInvalidSummaryCount > 0) summaryParts.push(`${report.totalInvalidSummaryCount} 条越界概要引用`);
+  const confirmed = window.confirm(
+    `检测到 ${summaryParts.join('、')}。\n\n清理仅删除画布上不可见的历史残留数据，不会修改任何可见主题内容。是否立即清理？`
+  );
+  if (!confirmed) return false;
+  const pruned = pruneUnreachableMindNodes(props.doc);
+  history.clear();
+  await applyDocumentMutation('document-health-prune', {
+    markDirty: true,
+    forceFullEdgeRebuild: true,
+    flushImmediately: true,
+  });
+  window.$toast?.({
+    title: `已清理 ${pruned.removedNodeCount} 个残留节点、${pruned.removedRelationCount} 条失效联系线（保存后生效）`,
+    type: 'success',
+  });
+  return true;
+}
+
+function adjustCameraOffsetForChromeDelta(deltaX: number, deltaY: number) {
+  if (!Number.isFinite(deltaX) && !Number.isFinite(deltaY)) return;
+  camera.value = {
+    ...camera.value,
+    tx: camera.value.tx + (Number.isFinite(deltaX) ? deltaX : 0),
+    ty: camera.value.ty + (Number.isFinite(deltaY) ? deltaY : 0),
+  };
+  requestRender();
+}
+
 defineExpose({
   saveDocument,
   saveDocumentAs,
@@ -11376,6 +10732,7 @@ defineExpose({
   exportPng,
   exportSvg,
   exportPdf,
+  runDocumentHealthCheck,
   copyBranchAsImage,
   switchMindBoard,
   renameMindBoard,
@@ -11391,6 +10748,7 @@ defineExpose({
   triggerHeaderSummaryAction,
   triggerHeaderBoundaryAction,
   zoomTo,
+  adjustCameraOffsetForChromeDelta,
   fitToCanvas,
   centerOnRoot,
   expandToLevel,
@@ -13974,12 +13332,24 @@ function createBatchAddParentSelectionCommand(targetInfosInput: SelectionTargetI
       invalidateCount: invalidateSubtreeHeightNodeIds.length,
     });
   }
+  const summaryParentIds = Array.from(new Set(groups.map((group) => group.parentId)));
+  const beforeSummariesByParent = snapshotSummariesByParent(summaryParentIds);
+  const afterSummariesByParent = new Map<string, MindSummaryMeta[]>();
+  groups.forEach((group) => {
+    const beforeSummaries = beforeSummariesByParent.get(group.parentId) ?? [];
+    afterSummariesByParent.set(
+      group.parentId,
+      remapSummariesByChildren(beforeSummaries, group.beforeChildren, group.afterChildren)
+    );
+  });
+  const summaryChange = createSummaryChangeForCommand(beforeSummariesByParent, afterSummariesByParent);
+
   const createCommandStartedAt = shouldProfileAddParent ? performance.now() : 0;
   const command = createBatchAddParentCommand(
     {
       getNodes: getMindNodes,
       setSelection,
-      applyMutation: applyDocumentMutation,
+      applyMutation: summaryChange.applyMutation,
       createNodeRecord: (nodeId: string) =>
         createNodeRecord(
           nodeId,
@@ -14005,6 +13375,8 @@ function createBatchAddParentSelectionCommand(targetInfosInput: SelectionTargetI
         ids: newParentIds,
         primaryId: newParentIds[newParentIds.length - 1] ?? null,
       },
+      applyDoState: () => summaryChange.apply(),
+      applyUndoState: () => summaryChange.undo(),
     }
   );
   if (shouldProfileAddParent) {
@@ -15280,6 +14652,26 @@ async function toggleNodeCollapsed(nodeId: string) {
   executeCommand(command);
 }
 
+let cachedHoverBoundaryKey: { mind: any; revision: number; boxes: WorldBoxes } | null = null;
+let cachedHoverBoundaryItems: ReturnType<typeof collectMindBoundaryRects> = [];
+
+function getCachedHoverBoundaryItems() {
+  const activeMind = getActiveMind(props.doc);
+  const currentRev = contentRevision.value;
+  const currentBoxes = worldBoxes.value;
+  if (
+    cachedHoverBoundaryKey &&
+    cachedHoverBoundaryKey.mind === activeMind &&
+    cachedHoverBoundaryKey.revision === currentRev &&
+    cachedHoverBoundaryKey.boxes === currentBoxes
+  ) {
+    return cachedHoverBoundaryItems;
+  }
+  cachedHoverBoundaryItems = collectMindBoundaryRects(getMindNodes() ?? {}, currentBoxes);
+  cachedHoverBoundaryKey = { mind: activeMind, revision: currentRev, boxes: currentBoxes };
+  return cachedHoverBoundaryItems;
+}
+
 function updateHoverFromScreenPoint(screenX: number, screenY: number) {
   if (isMarquee.value || interactionState.value.mode === 'draggingNodes') return;
   const nextCollapseTagHoverId = hitTestCollapseTag(
@@ -15295,7 +14687,7 @@ function updateHoverFromScreenPoint(screenX: number, screenY: number) {
   const nextHoverRelationId = nextHoverId ? null : hitTestRelation(screenX, screenY, camera.value);
   let nextHoverBoundaryId: string | null = null;
   if (!nextHoverId && !nextHoverRelationId) {
-    const boundaryItems = collectMindBoundaryRects(getMindNodes() ?? {}, worldBoxes.value);
+    const boundaryItems = getCachedHoverBoundaryItems();
     if (boundaryItems.length) {
       const tolWorld = 8 / Math.max(camera.value.scale, 0.0001);
       const bHit = hitTestMindBoundary(boundaryItems, worldPoint.x, worldPoint.y, tolWorld);
@@ -19034,7 +18426,7 @@ watch(
     clearAutoDraftTimer();
     autoDraftTimerId = window.setTimeout(() => {
       void flushRecoveryDraftNow();
-    }, AUTO_DRAFT_DEBOUNCE_MS);
+    }, resolveAutoDraftDebounceMs());
   }
 );
 
@@ -19249,6 +18641,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointermove', trackGlobalPointerPosition, true);
   window.removeEventListener('pointerdown', trackGlobalPointerPosition, true);
   window.removeEventListener('pointerdown', onSearchExportDropdownPointerDown, true);
+  disposeDrawCaches();
 });
 </script>
 
@@ -20877,186 +20270,6 @@ onBeforeUnmount(() => {
   border-color: rgba(225, 29, 72, 0.3);
 }
 
-/* ===== Theme Panel ===== */
-
-.theme-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.theme-card-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-
-.theme-card {
-  position: relative;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px;
-  border: 1px solid rgba(15, 23, 42, 0.09);
-  border-radius: 11px;
-  background: #ffffff;
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease;
-}
-
-.theme-card:hover {
-  border-color: rgba(15, 23, 42, 0.28);
-  box-shadow: 0 8px 18px -6px rgba(15, 23, 42, 0.1);
-  transform: translateY(-1px);
-}
-
-.theme-mini-canvas {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  height: 62px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(15, 23, 42, 0.06);
-  background-color: #f8fafc;
-  background-image: radial-gradient(rgba(148, 163, 184, 0.24) 1px, transparent 1px);
-  background-size: 10px 10px;
-}
-
-.theme-mini-root {
-  flex: 0 0 auto;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 6px;
-  font-size: 10.5px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
-}
-
-.theme-mini-connector {
-  width: 12px;
-  height: 1.5px;
-  background: rgba(148, 163, 184, 0.55);
-  border-radius: 999px;
-}
-
-.theme-mini-branches {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.theme-mini-branch-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.theme-mini-pill {
-  width: 28px;
-  height: 8px;
-  border-radius: 999px;
-}
-
-.theme-mini-leaf {
-  width: 38px;
-  height: 7px;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 0.75px rgba(15, 23, 42, 0.08);
-}
-
-.theme-card-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 2px;
-}
-
-.theme-card-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  text-align: left;
-  min-width: 0;
-}
-
-.theme-card-title {
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.3;
-}
-
-.theme-card-description {
-  color: #64748b;
-  font-size: 11px;
-  line-height: 1.3;
-}
-
-.theme-card-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-}
-
-.theme-card-icon-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  color: #64748b;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.theme-card-icon-btn:hover {
-  background: rgba(15, 23, 42, 0.07);
-  color: #0f172a;
-}
-
-.theme-card-icon-btn.is-danger:hover {
-  background: rgba(255, 228, 230, 0.9);
-  color: #be123c;
-}
-
-.theme-custom-button {
-  width: 100%;
-  height: 32px;
-  border: 1px dashed rgba(15, 23, 42, 0.2);
-  border-radius: 9px;
-  background: rgba(248, 250, 252, 0.65);
-  color: #334155;
-  font-size: 12px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  cursor: pointer;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease;
-}
-
-.theme-custom-button:hover {
-  background: #ffffff;
-  border-color: rgba(15, 23, 42, 0.42);
-  color: #0f172a;
-}
-
 .theme-dialog-overlay {
   position: fixed;
   inset: 0;
@@ -21388,277 +20601,6 @@ onBeforeUnmount(() => {
   background: rgba(60, 60, 67, 0.42);
 }
 
-.mind-close-dialog-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 3000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background:
-    radial-gradient(circle at top, rgba(34, 197, 94, 0.1), transparent 32%),
-    rgba(15, 23, 42, 0.32);
-  backdrop-filter: blur(10px) saturate(1.08);
-  -webkit-backdrop-filter: blur(10px) saturate(1.08);
-}
-
-.mind-close-dialog {
-  position: relative;
-  width: min(460px, calc(100vw - 32px));
-  overflow: hidden;
-  border-radius: 24px;
-  padding: 24px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(247, 250, 252, 0.96));
-  box-shadow:
-    0 28px 72px rgba(15, 23, 42, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(226, 232, 240, 0.92);
-}
-
-.mind-close-dialog-ornament {
-  position: absolute;
-  inset: 0 auto auto 0;
-  width: 100%;
-  height: 110px;
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 18% 18%, rgba(34, 197, 94, 0.14), transparent 34%),
-    radial-gradient(circle at 82% 0%, rgba(16, 185, 129, 0.1), transparent 26%);
-}
-
-.mind-close-dialog-brand {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-}
-
-.mind-close-dialog-logo-shell {
-  flex: 0 0 auto;
-  width: 58px;
-  height: 58px;
-  border-radius: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(240, 253, 244, 0.92));
-  border: 1px solid rgba(34, 197, 94, 0.18);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.88),
-    0 10px 24px rgba(15, 23, 42, 0.08);
-}
-
-.mind-close-dialog-logo {
-  width: 30px;
-  height: 30px;
-  display: block;
-}
-
-.mind-close-dialog-copy {
-  min-width: 0;
-  padding-top: 2px;
-}
-
-.mind-close-dialog-title {
-  margin: 0;
-  color: #0f172a;
-  font-size: 21px;
-  line-height: 1.2;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.mind-close-dialog-subtitle {
-  margin: 10px 0 0 0;
-  color: #475569;
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-.mind-close-dialog-actions {
-  position: relative;
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 26px;
-}
-
-.mind-close-dialog-button {
-  height: 38px;
-  padding: 0 16px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  cursor: pointer;
-  transition:
-    transform 0.16s ease,
-    box-shadow 0.16s ease,
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    color 0.16s ease;
-}
-
-.mind-close-dialog-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-  transform: none;
-  box-shadow: none;
-}
-
-.mind-close-dialog-button:not(:disabled):hover {
-  transform: translateY(-1px);
-}
-
-.mind-close-dialog-button--save {
-  color: #ffffff;
-  background: linear-gradient(135deg, #111827, #0f172a);
-  box-shadow: 0 12px 24px rgba(15, 23, 42, 0.16);
-}
-
-.mind-close-dialog-button--save:not(:disabled):hover {
-  box-shadow: 0 16px 28px rgba(15, 23, 42, 0.22);
-}
-
-.mind-close-dialog-button--ghost {
-  color: #0f172a;
-  background: rgba(255, 255, 255, 0.9);
-  border-color: rgba(148, 163, 184, 0.38);
-}
-
-.mind-close-dialog-button--ghost:not(:disabled):hover {
-  border-color: rgba(100, 116, 139, 0.5);
-  box-shadow: 0 10px 20px rgba(15, 23, 42, 0.08);
-}
-
-.mind-close-dialog-button--neutral {
-  color: #475569;
-  background: rgba(241, 245, 249, 0.9);
-  border-color: rgba(226, 232, 240, 0.95);
-}
-
-.mind-close-dialog-button--neutral:not(:disabled):hover {
-  color: #334155;
-  border-color: rgba(203, 213, 225, 0.98);
-}
-
-.mind-close-dialog-fade-enter-active,
-.mind-close-dialog-fade-leave-active {
-  transition: opacity 0.18s ease;
-}
-
-.mind-close-dialog-fade-enter-active .mind-close-dialog,
-.mind-close-dialog-fade-leave-active .mind-close-dialog {
-  transition:
-    transform 0.22s ease,
-    opacity 0.22s ease;
-}
-
-.mind-close-dialog-fade-enter-from,
-.mind-close-dialog-fade-leave-to {
-  opacity: 0;
-}
-
-.mind-close-dialog-fade-enter-from .mind-close-dialog,
-.mind-close-dialog-fade-leave-to .mind-close-dialog {
-  opacity: 0;
-  transform: translateY(10px) scale(0.98);
-}
-
-.mind-image-preview-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 3100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 32px;
-  background: rgba(2, 6, 23, 0.72);
-  backdrop-filter: blur(10px) saturate(1.04);
-  -webkit-backdrop-filter: blur(10px) saturate(1.04);
-}
-
-.mind-image-preview-shell {
-  position: relative;
-  max-width: min(92vw, 1400px);
-  max-height: min(90vh, 980px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-}
-
-.mind-image-preview-close {
-  position: absolute;
-  top: -10px;
-  right: -10px;
-  width: 34px;
-  height: 34px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.72);
-  color: #ffffff;
-  font-size: 22px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.22);
-}
-
-.mind-image-preview-image {
-  display: block;
-  max-width: min(92vw, 1400px);
-  max-height: min(84vh, 920px);
-  object-fit: contain;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow:
-    0 24px 60px rgba(15, 23, 42, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-
-.mind-image-preview-caption {
-  max-width: min(80vw, 960px);
-  padding: 8px 14px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.58);
-  color: rgba(255, 255, 255, 0.92);
-  font-size: 12px;
-  line-height: 1.4;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.mind-image-preview-fade-enter-active,
-.mind-image-preview-fade-leave-active {
-  transition: opacity 0.18s ease;
-}
-
-.mind-image-preview-fade-enter-active .mind-image-preview-shell,
-.mind-image-preview-fade-leave-active .mind-image-preview-shell {
-  transition:
-    transform 0.2s ease,
-    opacity 0.2s ease;
-}
-
-.mind-image-preview-fade-enter-from,
-.mind-image-preview-fade-leave-to {
-  opacity: 0;
-}
-
-.mind-image-preview-fade-enter-from .mind-image-preview-shell,
-.mind-image-preview-fade-leave-to .mind-image-preview-shell {
-  opacity: 0;
-  transform: translateY(8px) scale(0.985);
-}
-
 .mind-hidden-file-input {
   position: fixed;
   width: 0;
@@ -21793,53 +20735,6 @@ onBeforeUnmount(() => {
   -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-
-.theme-card.is-active {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
-}
-
-.edge-style-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.edge-style-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 6px 8px;
-  border-radius: 10px;
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  background: #f8fafc;
-  color: #475569;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
-}
-
-.edge-style-card:hover {
-  border-color: rgba(37, 99, 235, 0.45);
-  background: #ffffff;
-  color: #1e293b;
-}
-
-.edge-style-card.is-active {
-  border-color: #2563eb;
-  background: rgba(37, 99, 235, 0.08);
-  color: #1d4ed8;
-}
-
-.edge-style-preview {
-  width: 54px;
-  height: 26px;
-}
-
-.edge-style-label {
-  font-size: 11.5px;
-  font-weight: 500;
 }
 
 .search-label-group {

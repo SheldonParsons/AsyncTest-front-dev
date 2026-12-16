@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const RECOVERY_DIR_NAME = 'mind-recovery';
+const RECOVERY_INDEX_FILE = 'index.json';
 const RECOVERY_SCHEMA_VERSION = 1;
 const DEFAULT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const DEFAULT_MAX_DRAFTS = 30;
@@ -56,6 +57,39 @@ export function createMindRecoveryStore({ userDataPath }) {
     await fs.mkdir(recoveryDir, { recursive: true });
   }
 
+  function getIndexFilePath() {
+    return path.join(recoveryDir, RECOVERY_INDEX_FILE);
+  }
+
+  async function readIndexMap() {
+    try {
+      const raw = await fs.readFile(getIndexFilePath(), 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.drafts && typeof parsed.drafts === 'object') {
+        return { ...parsed.drafts };
+      }
+    } catch {
+      // Missing or corrupted index will be self-healed on next read/write.
+    }
+    return {};
+  }
+
+  async function writeIndexMap(draftsMap) {
+    try {
+      await ensureDir();
+      const idxPath = getIndexFilePath();
+      const tmpIdx = `${idxPath}.${process.pid}.${Date.now()}.tmp`;
+      await fs.writeFile(
+        tmpIdx,
+        JSON.stringify({ version: RECOVERY_SCHEMA_VERSION, drafts: draftsMap }),
+        'utf8'
+      );
+      await fs.rename(tmpIdx, idxPath);
+    } catch {
+      // Index is strictly an acceleration sidecar; never fail primary draft operations.
+    }
+  }
+
   async function saveDraft({ docId, filePath = null, title = null, doc }) {
     if (!doc || typeof doc !== 'object') return null;
     await ensureDir();
@@ -68,36 +102,38 @@ export function createMindRecoveryStore({ userDataPath }) {
       || (typeof doc?.manifest?.title === 'string' && doc.manifest.title.trim())
       || (filePath ? path.basename(filePath, path.extname(filePath)) : '思维导图');
 
-    const payload = {
-      version: RECOVERY_SCHEMA_VERSION,
+    const meta = {
       recoveryId,
       docId: docId || null,
       filePath: filePath ? path.resolve(filePath) : null,
       title: resolvedTitle,
       savedAt,
       nodeCount: countDocNodes(doc),
+    };
+
+    const payload = {
+      version: RECOVERY_SCHEMA_VERSION,
+      ...meta,
       doc,
     };
 
     await fs.writeFile(tmpPath, JSON.stringify(payload), 'utf8');
     await fs.rename(tmpPath, targetPath);
 
+    const indexMap = await readIndexMap();
+    indexMap[recoveryId] = meta;
+
     // If a previously unsaved doc was later saved to a filePath, remove any old doc-keyed draft too.
     if (filePath && docId) {
       const oldUnsavedId = computeRecoveryId({ docId, filePath: null });
       if (oldUnsavedId !== recoveryId) {
         await fs.rm(getDraftFilePath(oldUnsavedId), { force: true }).catch(() => {});
+        delete indexMap[oldUnsavedId];
       }
     }
+    await writeIndexMap(indexMap);
 
-    return {
-      recoveryId,
-      docId: payload.docId,
-      filePath: payload.filePath,
-      title: payload.title,
-      savedAt: payload.savedAt,
-      nodeCount: payload.nodeCount,
-    };
+    return meta;
   }
 
   async function clearDraft({ docId = null, filePath = null, recoveryId = null, onlyIfDocIdMatches = null } = {}) {
@@ -106,25 +142,38 @@ export function createMindRecoveryStore({ userDataPath }) {
     if (filePath) idsToDelete.add(computeRecoveryId({ docId, filePath }));
     if (docId) idsToDelete.add(computeRecoveryId({ docId, filePath: null }));
 
+    const indexMap = await readIndexMap();
+    let indexChanged = false;
     let cleared = 0;
     await Promise.all(
       [...idsToDelete].map(async (id) => {
         const targetPath = getDraftFilePath(id);
         try {
           if (onlyIfDocIdMatches) {
-            const raw = await fs.readFile(targetPath, 'utf8');
-            const parsed = JSON.parse(raw);
-            if (parsed?.docId && parsed.docId !== onlyIfDocIdMatches) {
+            const indexedMeta = indexMap[id];
+            if (indexedMeta && indexedMeta.docId && indexedMeta.docId !== onlyIfDocIdMatches) {
               return;
+            }
+            if (!indexedMeta) {
+              const raw = await fs.readFile(targetPath, 'utf8');
+              const parsed = JSON.parse(raw);
+              if (parsed?.docId && parsed.docId !== onlyIfDocIdMatches) {
+                return;
+              }
             }
           }
           await fs.rm(targetPath, { force: true });
+          if (id in indexMap) {
+            delete indexMap[id];
+            indexChanged = true;
+          }
           cleared += 1;
         } catch {
           // ignore
         }
       })
     );
+    if (indexChanged) await writeIndexMap(indexMap);
     return { cleared };
   }
 
@@ -151,30 +200,60 @@ export function createMindRecoveryStore({ userDataPath }) {
       throw error;
     }
 
+    const indexMap = await readIndexMap();
+    const existingIds = new Set();
+    let indexDirty = false;
     const drafts = [];
     for (const fileName of files) {
-      if (!fileName.endsWith('.json')) continue;
-      const fullPath = path.join(recoveryDir, fileName);
-      try {
-        const raw = await fs.readFile(fullPath, 'utf8');
-        const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object' || !parsed.doc) continue;
-        const recoveryId = parsed.recoveryId || fileName.slice(0, -5);
-        if (excludedRecoverySet.has(recoveryId)) continue;
-        if (parsed.docId && excludedDocSet.has(parsed.docId)) continue;
-        const normPath = normalizePathKey(parsed.filePath);
-        if (normPath && excludedFileKeySet.has(normPath)) continue;
-        drafts.push({
-          recoveryId,
-          docId: parsed.docId ?? null,
-          filePath: parsed.filePath ?? null,
-          title: parsed.title || '未命名思维导图',
-          savedAt: parsed.savedAt || null,
-          nodeCount: Number(parsed.nodeCount) || countDocNodes(parsed.doc),
-        });
-      } catch {
-        // Ignore corrupted or partial draft files gracefully.
+      if (!fileName.endsWith('.json') || fileName === RECOVERY_INDEX_FILE) continue;
+      const fallbackRecoveryId = fileName.slice(0, -5);
+      existingIds.add(fallbackRecoveryId);
+      let meta = indexMap[fallbackRecoveryId];
+      if (!meta || typeof meta !== 'object') {
+        const fullPath = path.join(recoveryDir, fileName);
+        try {
+          const raw = await fs.readFile(fullPath, 'utf8');
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== 'object' || !parsed.doc) continue;
+          const resolvedId = parsed.recoveryId || fallbackRecoveryId;
+          meta = {
+            recoveryId: resolvedId,
+            docId: parsed.docId ?? null,
+            filePath: parsed.filePath ?? null,
+            title: parsed.title || '未命名思维导图',
+            savedAt: parsed.savedAt || null,
+            nodeCount: Number(parsed.nodeCount) || countDocNodes(parsed.doc),
+          };
+          indexMap[fallbackRecoveryId] = meta;
+          indexDirty = true;
+        } catch {
+          // Ignore corrupted or partial draft files gracefully.
+          continue;
+        }
       }
+      const recoveryId = meta.recoveryId || fallbackRecoveryId;
+      if (excludedRecoverySet.has(recoveryId)) continue;
+      if (meta.docId && excludedDocSet.has(meta.docId)) continue;
+      const normPath = normalizePathKey(meta.filePath);
+      if (normPath && excludedFileKeySet.has(normPath)) continue;
+      drafts.push({
+        recoveryId,
+        docId: meta.docId ?? null,
+        filePath: meta.filePath ?? null,
+        title: meta.title || '未命名思维导图',
+        savedAt: meta.savedAt || null,
+        nodeCount: Number(meta.nodeCount) || 0,
+      });
+    }
+
+    for (const indexedId of Object.keys(indexMap)) {
+      if (!existingIds.has(indexedId)) {
+        delete indexMap[indexedId];
+        indexDirty = true;
+      }
+    }
+    if (indexDirty) {
+      await writeIndexMap(indexMap);
     }
 
     drafts.sort((left, right) => {

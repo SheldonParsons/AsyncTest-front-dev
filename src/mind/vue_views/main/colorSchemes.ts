@@ -1,15 +1,25 @@
 import type { NodeShapeStyle } from '@/mind/model/amindDoc';
 import type { MindNodeRole } from './nodeStyles';
 
-export type MindBuiltinColorSchemeKey = 'basic' | 'rainbow' | 'dark-slate' | 'dark-midnight';
+export type MindBuiltinColorSchemeKey =
+  | 'basic'
+  | 'rainbow'
+  | 'paper-warm'
+  | 'nordic-mist'
+  | 'matcha-studio'
+  | 'editorial-ink'
+  | 'dark-slate'
+  | 'dark-midnight';
 export type MindColorSchemeKey = string;
 export type MindBranchEdgeStyle = 'polyline' | 'bezier' | 'tapered';
+export type MindCanvasPattern = 'none' | 'dots' | 'grid';
 
 export type MindCanvasTheme = {
   isDark: boolean;
   canvasBg: string;
   edgeDefaultColor: string;
   summaryBracketColor: string;
+  canvasPatternColor: string;
 };
 
 export type MindColorSchemeLayerStyle = {
@@ -36,6 +46,7 @@ export type MindColorScheme = {
   canvasBg?: string;
   edgeDefaultColor?: string;
   summaryBracketColor?: string;
+  canvasPatternColor?: string;
   root: MindColorSchemeLayerStyle;
   secondary: MindColorSchemeLayerStyle;
   default: MindColorSchemeLayerStyle;
@@ -156,6 +167,221 @@ export const mindColorSchemes: ReadonlyArray<MindColorScheme> = [
     root: BASIC_ROOT,
     secondary: BASIC_SECONDARY,
     default: BASIC_DEFAULT,
+  },
+  {
+    key: 'paper-warm',
+    name: '暖纸书卷',
+    description: '低蓝光暖纸底 · 柔和人文色系',
+    isDark: false,
+    canvasBg: '#FAF8F4',
+    edgeDefaultColor: '#9C8B7A',
+    summaryBracketColor: '#7C6A58',
+    canvasPatternColor: 'rgba(120, 96, 72, 0.16)',
+    root: {
+      fill: '#2C221E',
+      stroke: 'rgba(0, 0, 0, 0)',
+      textColor: '#FAF8F4',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      fontSizePx: 32,
+    },
+    secondary: {
+      fill: '#C65D47',
+      stroke: '#C65D47',
+      textColor: '#ffffff',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      ...RAINBOW_SECONDARY_TEXT_STYLE,
+    },
+    default: {
+      fill: '#F7E7E2',
+      stroke: '#C65D47',
+      textColor: '#2C221E',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      ...RAINBOW_DEFAULT_TEXT_STYLE,
+    },
+    branches: [
+      {
+        secondary: { fill: '#C65D47', stroke: '#C65D47', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#F7E7E2', stroke: '#C65D47', textColor: '#2C221E', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#C88A36', stroke: '#C88A36', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#F7EEDB', stroke: '#C88A36', textColor: '#2C221E', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#5D8256', stroke: '#5D8256', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#E5EFE3', stroke: '#5D8256', textColor: '#2C221E', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#3D7A80', stroke: '#3D7A80', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#E1EEF0', stroke: '#3D7A80', textColor: '#2C221E', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#56638A', stroke: '#56638A', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#E6E9F2', stroke: '#56638A', textColor: '#2C221E', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#8B5A78', stroke: '#8B5A78', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#F1E6ED', stroke: '#8B5A78', textColor: '#2C221E', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+    ],
+  },
+  {
+    key: 'nordic-mist',
+    name: '北欧雾蓝',
+    description: '清透冷灰底 · 适合技术架构评审',
+    isDark: false,
+    canvasBg: '#F4F7FB',
+    edgeDefaultColor: '#7B8FA6',
+    summaryBracketColor: '#5B7088',
+    canvasPatternColor: 'rgba(51, 82, 118, 0.15)',
+    root: {
+      fill: '#172A45',
+      stroke: 'rgba(0, 0, 0, 0)',
+      textColor: '#ffffff',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      fontSizePx: 32,
+    },
+    secondary: {
+      fill: '#3B6EA5',
+      stroke: '#3B6EA5',
+      textColor: '#ffffff',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      ...RAINBOW_SECONDARY_TEXT_STYLE,
+    },
+    default: {
+      fill: '#E3EDF8',
+      stroke: '#3B6EA5',
+      textColor: '#1E293B',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      ...RAINBOW_DEFAULT_TEXT_STYLE,
+    },
+    branches: [
+      {
+        secondary: { fill: '#3B6EA5', stroke: '#3B6EA5', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#E3EDF8', stroke: '#3B6EA5', textColor: '#1E293B', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#2F8F9D', stroke: '#2F8F9D', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#DFF1F4', stroke: '#2F8F9D', textColor: '#1E293B', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#6B6BA8', stroke: '#6B6BA8', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#EAEAF6', stroke: '#6B6BA8', textColor: '#1E293B', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#4D7C8A', stroke: '#4D7C8A', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#E4EEF1', stroke: '#4D7C8A', textColor: '#1E293B', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#4F5D8C', stroke: '#4F5D8C', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#E5E8F2', stroke: '#4F5D8C', textColor: '#1E293B', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#508A78', stroke: '#508A78', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#E2F0EB', stroke: '#508A78', textColor: '#1E293B', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+    ],
+  },
+  {
+    key: 'matcha-studio',
+    name: '青岚工作室',
+    description: '微青自然底 · 清爽有序层次',
+    isDark: false,
+    canvasBg: '#F4F8F5',
+    edgeDefaultColor: '#6D8A7B',
+    summaryBracketColor: '#4E6B5D',
+    canvasPatternColor: 'rgba(45, 92, 68, 0.15)',
+    root: {
+      fill: '#1A362D',
+      stroke: 'rgba(0, 0, 0, 0)',
+      textColor: '#ffffff',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      fontSizePx: 32,
+    },
+    secondary: {
+      fill: '#2F855A',
+      stroke: '#2F855A',
+      textColor: '#ffffff',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      ...RAINBOW_SECONDARY_TEXT_STYLE,
+    },
+    default: {
+      fill: '#E1F2E8',
+      stroke: '#2F855A',
+      textColor: '#1B2E26',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      ...RAINBOW_DEFAULT_TEXT_STYLE,
+    },
+    branches: [
+      {
+        secondary: { fill: '#2F855A', stroke: '#2F855A', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#E1F2E8', stroke: '#2F855A', textColor: '#1B2E26', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#31828A', stroke: '#31828A', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#E0F0F2', stroke: '#31828A', textColor: '#1B2E26', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#4C9A70', stroke: '#4C9A70', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#E4F4EB', stroke: '#4C9A70', textColor: '#1B2E26', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#B98548', stroke: '#B98548', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#F5EDE0', stroke: '#B98548', textColor: '#1B2E26', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#C46B5E', stroke: '#C46B5E', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#F6E8E6', stroke: '#C46B5E', textColor: '#1B2E26', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+      {
+        secondary: { fill: '#6E6AA8', stroke: '#6E6AA8', textColor: '#ffffff', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_SECONDARY_TEXT_STYLE },
+        default: { fill: '#EAE9F5', stroke: '#6E6AA8', textColor: '#1B2E26', fillPreset: 'solid', borderPreset: 'none', ...RAINBOW_DEFAULT_TEXT_STYLE },
+      },
+    ],
+  },
+  {
+    key: 'editorial-ink',
+    name: '极简墨稿',
+    description: '黑白灰克制层级 · 适合打印与汇报',
+    isDark: false,
+    canvasBg: '#F7F7F5',
+    edgeDefaultColor: '#71717A',
+    summaryBracketColor: '#52525B',
+    canvasPatternColor: 'rgba(24, 24, 27, 0.14)',
+    root: {
+      fill: '#18181B',
+      stroke: 'rgba(0, 0, 0, 0)',
+      textColor: '#ffffff',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      fontSizePx: 32,
+    },
+    secondary: {
+      fill: '#3F3F46',
+      stroke: '#3F3F46',
+      textColor: '#ffffff',
+      fillPreset: 'solid',
+      borderPreset: 'none',
+      ...RAINBOW_SECONDARY_TEXT_STYLE,
+    },
+    default: {
+      fill: '#FFFFFF',
+      stroke: '#A1A1AA',
+      textColor: '#18181B',
+      fillPreset: 'solid',
+      borderPreset: 'clean',
+      strokeWidthPx: 1,
+      ...RAINBOW_DEFAULT_TEXT_STYLE,
+    },
   },
   {
     key: 'dark-slate',
@@ -397,7 +623,91 @@ export function getMindCanvasTheme(doc: any): MindCanvasTheme {
     canvasBg: scheme.canvasBg || (isDark ? '#161b22' : '#ffffff'),
     edgeDefaultColor: scheme.edgeDefaultColor || (isDark ? '#8b949e' : '#8E97A6'),
     summaryBracketColor: scheme.summaryBracketColor || (isDark ? '#8b949e' : '#64748b'),
+    canvasPatternColor: scheme.canvasPatternColor || (isDark ? 'rgba(226, 232, 240, 0.14)' : 'rgba(15, 23, 42, 0.13)'),
   };
+}
+
+export function resolveMindCanvasPattern(doc: any): MindCanvasPattern {
+  const raw = doc?.manifest?.canvasPattern;
+  if (raw === 'dots' || raw === 'grid' || raw === 'none') return raw;
+  return 'none';
+}
+
+export function setMindCanvasPattern(doc: any, pattern: MindCanvasPattern) {
+  if (!doc) return;
+  if (!doc.manifest || typeof doc.manifest !== 'object') {
+    doc.manifest = {};
+  }
+  if (pattern === 'none') {
+    delete doc.manifest.canvasPattern;
+    return;
+  }
+  doc.manifest.canvasPattern = pattern;
+}
+
+/**
+ * 在当前世界坐标系下的矩形区域内绘制细腻的点阵或网格背景（支持缩放自适应步进防摩尔纹）。
+ */
+export function drawCanvasBackgroundPattern(
+  ctx: CanvasRenderingContext2D,
+  worldRect: { x1: number; y1: number; x2: number; y2: number },
+  scale: number,
+  pattern: MindCanvasPattern,
+  patternColor: string
+) {
+  if (pattern === 'none') return;
+  const safeScale = Math.max(0.05, Number.isFinite(scale) ? scale : 1);
+  let step = pattern === 'dots' ? 24 : 28;
+  while (step * safeScale < 12) {
+    step *= 2;
+  }
+  const startX = Math.floor(worldRect.x1 / step) * step;
+  const endX = Math.ceil(worldRect.x2 / step) * step;
+  const startY = Math.floor(worldRect.y1 / step) * step;
+  const endY = Math.ceil(worldRect.y2 / step) * step;
+
+  // Guard against extreme zoomed-out pathological line counts
+  const cols = Math.ceil((endX - startX) / step);
+  const rows = Math.ceil((endY - startY) / step);
+  if (cols <= 0 || rows <= 0) return;
+  if (cols > 320 || rows > 320) {
+    const mult = Math.ceil(Math.max(cols, rows) / 240);
+    step *= mult;
+  }
+
+  const alignedStartX = Math.floor(worldRect.x1 / step) * step;
+  const alignedEndX = Math.ceil(worldRect.x2 / step) * step;
+  const alignedStartY = Math.floor(worldRect.y1 / step) * step;
+  const alignedEndY = Math.ceil(worldRect.y2 / step) * step;
+
+  ctx.save();
+  if (safeScale < 0.45) {
+    ctx.globalAlpha = Math.max(0.35, safeScale / 0.45);
+  }
+  if (pattern === 'dots') {
+    const dotSize = Math.max(1.2, 1.55 / Math.sqrt(safeScale));
+    const half = dotSize / 2;
+    ctx.fillStyle = patternColor;
+    for (let x = alignedStartX; x <= alignedEndX; x += step) {
+      for (let y = alignedStartY; y <= alignedEndY; y += step) {
+        ctx.fillRect(x - half, y - half, dotSize, dotSize);
+      }
+    }
+  } else if (pattern === 'grid') {
+    ctx.strokeStyle = patternColor;
+    ctx.lineWidth = Math.max(0.5, 0.85 / safeScale);
+    ctx.beginPath();
+    for (let x = alignedStartX; x <= alignedEndX; x += step) {
+      ctx.moveTo(x, alignedStartY);
+      ctx.lineTo(x, alignedEndY);
+    }
+    for (let y = alignedStartY; y <= alignedEndY; y += step) {
+      ctx.moveTo(alignedStartX, y);
+      ctx.lineTo(alignedEndX, y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 export function resolveMindEdgeStyle(doc: any): MindBranchEdgeStyle {

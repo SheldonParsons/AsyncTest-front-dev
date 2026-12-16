@@ -1,5 +1,6 @@
 import { ensureNodeContent, getNodePlainText } from '@/mind/core/nodeContent';
-import { toRaw } from 'vue';
+import { getNodeSummaries, getRegularChildIds, setNodeSummaries } from '@/mind/core/summaryMeta';
+import { isProxy, isReactive, toRaw } from 'vue';
 
 export const DEFAULT_ROOT_H_GAP = 30;
 const LEGACY_DEFAULT_ROOT_H_GAPS = new Set([60, 52, 44]);
@@ -221,11 +222,20 @@ function shouldNormalizeNodeContent(node: any, fallbackText = '') {
 }
 
 /**
- * 将响应式 doc 对象序列化为普通 JS 对象。
- * 在通过 electronAPI 传输数据时，必须先转换，否则结构化克隆会抛出
- * "An object could not be cloned" 错误。
+ * 将响应式 doc 对象深拷贝为独立普通 JS 对象（供会就地修改克隆体的导出/复制调用方使用）。
  */
 export function toPlainDoc(doc: any): any {
+    return JSON.parse(JSON.stringify(toRaw(doc)));
+}
+
+/**
+ * 为只读 Electron IPC 传输准备可被结构化克隆的 doc：
+ * 当 doc 已通过 markRaw 去除响应式 Proxy 时直接零拷贝返回（交给 Electron 原生 structured clone），
+ * 避免在主线程重复 JSON.stringify + JSON.parse 多 MB 文档；若仍为 Proxy 则安全回退深拷贝。
+ */
+export function toIpcDoc(doc: any): any {
+    if (!doc || typeof doc !== 'object') return doc;
+    if (!isProxy(doc) && !isReactive(doc)) return doc;
     return JSON.parse(JSON.stringify(toRaw(doc)));
 }
 
@@ -438,4 +448,184 @@ export function ensureMindRoots(doc: any): void {
     const activeMind = getActiveMind(doc);
     if (!activeMind) return;
     ensureMindBoardShape(activeMind, activeMind.title || doc?.manifest?.title || '思维导图', activeMind.id || 'mind-1');
+}
+
+export type MindBoardHealthReport = {
+    boardId: string;
+    title: string;
+    totalNodeCount: number;
+    reachableNodeCount: number;
+    unreachableNodeCount: number;
+    danglingRelationCount: number;
+    invalidSummaryCount: number;
+};
+
+export type MindDocumentHealthReport = {
+    totalUnreachableNodeCount: number;
+    totalDanglingRelationCount: number;
+    totalInvalidSummaryCount: number;
+    boards: MindBoardHealthReport[];
+};
+
+function collectBoardReachability(board: any) {
+    const nodes = board?.nodes && typeof board.nodes === 'object' ? board.nodes : {};
+    const roots = Array.isArray(board?.roots) ? board.roots : [];
+    const reachable = new Set<string>();
+    let invalidSummaryCount = 0;
+
+    const visit = (nodeId: string) => {
+        if (!nodeId || reachable.has(nodeId) || !nodes[nodeId]) return;
+        reachable.add(nodeId);
+        const node = nodes[nodeId];
+        const regularChildren = getRegularChildIds(node);
+        for (const childId of regularChildren) {
+            if (nodes[childId]) visit(childId);
+        }
+        const summaries = getNodeSummaries(node);
+        for (const summary of summaries) {
+            const validRange =
+                summary.startIndex >= 0 &&
+                summary.endIndex >= summary.startIndex &&
+                summary.endIndex < regularChildren.length &&
+                !!nodes[summary.summaryNodeId];
+            if (!validRange) {
+                invalidSummaryCount += 1;
+                continue;
+            }
+            visit(summary.summaryNodeId);
+        }
+    };
+
+    for (const root of roots) {
+        if (typeof root?.rootId === 'string' && nodes[root.rootId]) {
+            visit(root.rootId);
+        }
+    }
+
+    const allNodeIds = Object.keys(nodes);
+    const unreachableNodeIds = allNodeIds.filter((id) => !reachable.has(id));
+    const relations = Array.isArray(board?.relations) ? board.relations : [];
+    const danglingRelationCount = relations.filter(
+        (rel: any) =>
+            !rel ||
+            typeof rel.fromNodeId !== 'string' ||
+            typeof rel.toNodeId !== 'string' ||
+            rel.fromNodeId === rel.toNodeId ||
+            !reachable.has(rel.fromNodeId) ||
+            !reachable.has(rel.toNodeId)
+    ).length;
+
+    return {
+        nodes,
+        reachable,
+        unreachableNodeIds,
+        danglingRelationCount,
+        invalidSummaryCount,
+    };
+}
+
+/**
+ * 只读体检文档结构健康度（不修改原文档）：统计不可达孤立节点、悬空联系线、越界概要。
+ */
+export function inspectMindDocumentHealth(doc: any): MindDocumentHealthReport {
+    const minds = doc?.mind?.minds && typeof doc.mind.minds === 'object' ? doc.mind.minds : {};
+    const order = Array.isArray(doc?.mind?.order) ? doc.mind.order : Object.keys(minds);
+    const boards: MindBoardHealthReport[] = [];
+    let totalUnreachableNodeCount = 0;
+    let totalDanglingRelationCount = 0;
+    let totalInvalidSummaryCount = 0;
+
+    for (const boardId of order) {
+        const board = minds[boardId];
+        if (!board || typeof board !== 'object') continue;
+        const result = collectBoardReachability(board);
+        totalUnreachableNodeCount += result.unreachableNodeIds.length;
+        totalDanglingRelationCount += result.danglingRelationCount;
+        totalInvalidSummaryCount += result.invalidSummaryCount;
+        boards.push({
+            boardId,
+            title: typeof board.title === 'string' && board.title.trim() ? board.title.trim() : boardId,
+            totalNodeCount: Object.keys(result.nodes).length,
+            reachableNodeCount: result.reachable.size,
+            unreachableNodeCount: result.unreachableNodeIds.length,
+            danglingRelationCount: result.danglingRelationCount,
+            invalidSummaryCount: result.invalidSummaryCount,
+        });
+    }
+
+    return {
+        totalUnreachableNodeCount,
+        totalDanglingRelationCount,
+        totalInvalidSummaryCount,
+        boards,
+    };
+}
+
+/**
+ * 显式无损清理文档中的不可见历史残留（仅删除不可达孤立节点、悬空联系线和越界概要，不改动任何可见节点）。
+ */
+export function pruneUnreachableMindNodes(doc: any): {
+    removedNodeCount: number;
+    removedRelationCount: number;
+    removedSummaryCount: number;
+} {
+    const minds = doc?.mind?.minds && typeof doc.mind.minds === 'object' ? doc.mind.minds : {};
+    const order = Array.isArray(doc?.mind?.order) ? doc.mind.order : Object.keys(minds);
+    let removedNodeCount = 0;
+    let removedRelationCount = 0;
+    let removedSummaryCount = 0;
+
+    for (const boardId of order) {
+        const board = minds[boardId];
+        if (!board || typeof board !== 'object') continue;
+        const { nodes, reachable, unreachableNodeIds } = collectBoardReachability(board);
+
+        for (const nodeId of reachable) {
+            const node = nodes[nodeId];
+            if (!node) continue;
+            const regularChildren = getRegularChildIds(node).filter((cid) => !!nodes[cid]);
+            if (Array.isArray(node.children) && regularChildren.length !== node.children.length) {
+                node.children = regularChildren;
+            }
+            const summaries = getNodeSummaries(node);
+            if (summaries.length) {
+                const validSummaries = summaries.filter(
+                    (summary) =>
+                        summary.startIndex >= 0 &&
+                        summary.endIndex >= summary.startIndex &&
+                        summary.endIndex < regularChildren.length &&
+                        !!nodes[summary.summaryNodeId]
+                );
+                if (validSummaries.length !== summaries.length) {
+                    removedSummaryCount += summaries.length - validSummaries.length;
+                    setNodeSummaries(node, validSummaries);
+                }
+            }
+        }
+
+        for (const orphanId of unreachableNodeIds) {
+            delete nodes[orphanId];
+            removedNodeCount += 1;
+        }
+
+        if (Array.isArray(board.relations)) {
+            const beforeLen = board.relations.length;
+            board.relations = board.relations.filter(
+                (rel: any) =>
+                    rel &&
+                    typeof rel.fromNodeId === 'string' &&
+                    typeof rel.toNodeId === 'string' &&
+                    rel.fromNodeId !== rel.toNodeId &&
+                    reachable.has(rel.fromNodeId) &&
+                    reachable.has(rel.toNodeId)
+            );
+            removedRelationCount += beforeLen - board.relations.length;
+        }
+    }
+
+    return {
+        removedNodeCount,
+        removedRelationCount,
+        removedSummaryCount,
+    };
 }

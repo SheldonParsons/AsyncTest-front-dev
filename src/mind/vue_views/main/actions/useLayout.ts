@@ -204,6 +204,9 @@ export function useLayout(
                 }
                 return cached.result;
             }
+            if (measureCache.size > 10000) {
+                measureCache.clear();
+            }
             const layout = measureNodeVisualLayout(ctx, node, measureCache, { doc: props.doc, nodeId, collapseEmptyText: true });
             const markerBandH = Math.max(0, layout.height - layout.bodyHeight);
             const result = {
@@ -570,26 +573,33 @@ export function useLayout(
         ctx: CanvasRenderingContext2D
     ) {
         if (!nodes) return;
-        const regularParentIndex = new Map<string, string>();
-        for (const [candidateParentId, candidateParentNode] of Object.entries(nodes)) {
-            const childIds = getRegularChildIds(candidateParentNode);
-            childIds.forEach((childId) => {
-                if (!regularParentIndex.has(childId)) regularParentIndex.set(childId, candidateParentId);
-            });
+        const rawSummaryParents: Array<[string, any]> = [];
+        for (const [parentId, parentNode] of Object.entries(nodes)) {
+            if (parentNode && !parentNode.collapsed && getNodeSummaries(parentNode).length > 0) {
+                rawSummaryParents.push([parentId, parentNode]);
+            }
         }
-        const parentDepthCache = new Map<string, number>();
-        const resolveParentDepth = (nodeId: string): number => {
-            const cached = parentDepthCache.get(nodeId);
-            if (cached != null) return cached;
-            const parentId = regularParentIndex.get(nodeId);
-            const depth = parentId ? resolveParentDepth(parentId) + 1 : 0;
-            parentDepthCache.set(nodeId, depth);
-            return depth;
-        };
-        const summaryParents = Object.entries(nodes)
-            .filter(([, parentNode]) => !!parentNode && !parentNode.collapsed && getNodeSummaries(parentNode).length > 0)
-            .sort(([aId], [bId]) => resolveParentDepth(bId) - resolveParentDepth(aId));
-        if (!summaryParents.length) return;
+        if (!rawSummaryParents.length) return;
+        let summaryParents = rawSummaryParents;
+        if (rawSummaryParents.length > 1) {
+            const regularParentIndex = new Map<string, string>();
+            for (const [candidateParentId, candidateParentNode] of Object.entries(nodes)) {
+                const childIds = getRegularChildIds(candidateParentNode);
+                childIds.forEach((childId) => {
+                    if (!regularParentIndex.has(childId)) regularParentIndex.set(childId, candidateParentId);
+                });
+            }
+            const parentDepthCache = new Map<string, number>();
+            const resolveParentDepth = (nodeId: string): number => {
+                const cached = parentDepthCache.get(nodeId);
+                if (cached != null) return cached;
+                const parentId = regularParentIndex.get(nodeId);
+                const depth = parentId ? resolveParentDepth(parentId) + 1 : 0;
+                parentDepthCache.set(nodeId, depth);
+                return depth;
+            };
+            summaryParents = rawSummaryParents.sort(([aId], [bId]) => resolveParentDepth(bId) - resolveParentDepth(aId));
+        }
         const collapsedDescendantCountCache = new Map<string, number>();
         for (const [parentId, parentNode] of summaryParents) {
             if (!parentNode || parentNode.collapsed) continue;
@@ -790,12 +800,19 @@ export function useLayout(
         translationBlockedNodeIds = null;
     }
 
+    function invalidateNodeMeasureCache(node: object | null | undefined) {
+        if (node && typeof node === 'object') {
+            nodeMeasureCache.delete(node);
+        }
+    }
+
     return {
         layoutLocal,
         layoutBounds,
         measureCache,
         rebuildLayout,
         invalidateSubtreeHeightCache,
+        invalidateNodeMeasureCache,
         getLastLayoutPerfMetrics: () => lastLayoutPerfMetrics,
         getLastLayoutTranslationOps: () => lastLayoutTranslationOps,
         getLastLayoutChangedNodeIds: () => lastLayoutChangedNodeIds,

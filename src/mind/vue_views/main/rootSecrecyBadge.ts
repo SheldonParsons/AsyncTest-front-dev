@@ -9,19 +9,20 @@ import type { WorldRect } from './geom/rect';
 const SECRECY_FONT_FAMILY =
   '"-apple-system", "BlinkMacSystemFont", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", "Microsoft YaHei", sans-serif';
 
-export const ROOT_SECRECY_BADGE_HEIGHT_PX = 22;
-export const ROOT_SECRECY_BADGE_GAP_PX = 8;
+export const ROOT_SECRECY_BADGE_HEIGHT_PX = 24;
+export const ROOT_SECRECY_BADGE_GAP_PX = 6;
 
-const BADGE_PAD_LEFT_PX = 8;
-const BADGE_PAD_RIGHT_PX = 9.5;
-const ICON_WIDTH_PX = 10.5;
-const ICON_HEIGHT_PX = 11.5;
-const ICON_TEXT_GAP_PX = 4.5;
-const DIVIDER_GAP_PX = 6;
+const BADGE_PAD_LEFT_PX = 8.5;
+const BADGE_PAD_RIGHT_PX = 10;
+const ICON_WIDTH_PX = 11.5;
+const ICON_HEIGHT_PX = 12.5;
+const ICON_TEXT_GAP_PX = 5;
+const DIVIDER_GAP_PX = 6.5;
 const DIVIDER_WIDTH_PX = 1;
-const DIVIDER_HEIGHT_PX = 9.5;
-const LEVEL_FONT_SIZE_PX = 11;
-const META_FONT_SIZE_PX = 10.5;
+const DIVIDER_HEIGHT_PX = 10.5;
+const LEVEL_FONT_SIZE_PX = 12;
+const META_FONT_SIZE_PX = 11;
+const BADGE_CORNER_RADIUS_PX = 7;
 
 type SecrecyBadgeTheme = {
   fillTop: string;
@@ -40,46 +41,46 @@ type SecrecyBadgeTheme = {
 
 const SECRECY_BADGE_THEMES: Record<MindNodeSecrecyLevel, SecrecyBadgeTheme> = {
   secret: {
-    fillTop: '#FFFDF5',
-    fillBottom: '#FEF3C7',
-    border: 'rgba(217, 119, 6, 0.42)',
-    innerHighlight: 'rgba(255, 255, 255, 0.85)',
-    iconFill: '#D97706',
-    iconAccent: '#FFFBEB',
-    levelText: '#92400E',
-    divider: 'rgba(180, 83, 9, 0.28)',
-    metaText: '#B45309',
-    shadowColor: 'rgba(146, 64, 14, 0.10)',
+    fillTop: '#D97706',
+    fillBottom: '#B45309',
+    border: 'rgba(146, 64, 14, 0.55)',
+    innerHighlight: 'rgba(255, 255, 255, 0.24)',
+    iconFill: '#FFFFFF',
+    iconAccent: '#B45309',
+    levelText: '#FFFFFF',
+    divider: 'rgba(255, 255, 255, 0.34)',
+    metaText: 'rgba(255, 255, 255, 0.92)',
+    shadowColor: 'rgba(180, 83, 9, 0.20)',
     shadowBlur: 6,
     shadowOffsetY: 2,
   },
   confidential: {
-    fillTop: '#FFF8F8',
-    fillBottom: '#FEE2E2',
-    border: 'rgba(220, 38, 38, 0.36)',
-    innerHighlight: 'rgba(255, 255, 255, 0.82)',
-    iconFill: '#DC2626',
-    iconAccent: '#FEF2F2',
-    levelText: '#991B1B',
-    divider: 'rgba(185, 28, 28, 0.25)',
-    metaText: '#B91C1C',
-    shadowColor: 'rgba(153, 27, 27, 0.11)',
+    fillTop: '#DC2626',
+    fillBottom: '#B91C1C',
+    border: 'rgba(153, 27, 27, 0.60)',
+    innerHighlight: 'rgba(255, 255, 255, 0.22)',
+    iconFill: '#FFFFFF',
+    iconAccent: '#B91C1C',
+    levelText: '#FFFFFF',
+    divider: 'rgba(255, 255, 255, 0.34)',
+    metaText: 'rgba(255, 255, 255, 0.92)',
+    shadowColor: 'rgba(185, 28, 28, 0.22)',
     shadowBlur: 6,
     shadowOffsetY: 2,
   },
   'top-secret': {
-    fillTop: '#DC2626',
-    fillBottom: '#991B1B',
-    border: 'rgba(127, 29, 29, 0.78)',
+    fillTop: '#9F1239',
+    fillBottom: '#881337',
+    border: 'rgba(136, 19, 55, 0.72)',
     innerHighlight: 'rgba(255, 255, 255, 0.22)',
     iconFill: '#FDE68A',
-    iconAccent: '#991B1B',
+    iconAccent: '#881337',
     levelText: '#FFFFFF',
-    divider: 'rgba(255, 255, 255, 0.32)',
+    divider: 'rgba(255, 255, 255, 0.34)',
     metaText: 'rgba(255, 255, 255, 0.92)',
-    shadowColor: 'rgba(127, 29, 29, 0.26)',
-    shadowBlur: 8,
-    shadowOffsetY: 2.5,
+    shadowColor: 'rgba(136, 19, 55, 0.25)',
+    shadowBlur: 7,
+    shadowOffsetY: 2,
   },
 };
 
@@ -203,11 +204,11 @@ function measureRootSecrecyBadgeLayout(
   const badgeHeight = ROOT_SECRECY_BADGE_HEIGHT_PX;
   const bodyWidth = bodyRect.x2 - bodyRect.x1;
 
-  // Anchor cleanly to the left eyebrow edge of the root card when it fits,
+  // Anchor cleanly flush to the left eyebrow edge of the root card when it fits,
   // and center gracefully if the root card is narrower than the badge.
   const badgeX =
-    badgeWidth <= bodyWidth - 4
-      ? bodyRect.x1 + 2
+    badgeWidth <= bodyWidth
+      ? bodyRect.x1
       : bodyRect.x1 + (bodyWidth - badgeWidth) / 2;
   const badgeY = bodyRect.y1 - badgeHeight - ROOT_SECRECY_BADGE_GAP_PX;
 
@@ -262,7 +263,7 @@ export function drawRootSecrecyBadge(
   const { rect, parts } = layout;
   const width = rect.x2 - rect.x1;
   const height = rect.y2 - rect.y1;
-  const radius = height / 2;
+  const radius = Math.min(BADGE_CORNER_RADIUS_PX, height / 2);
   const theme = SECRECY_BADGE_THEMES[parts.level];
 
   ctx.save();

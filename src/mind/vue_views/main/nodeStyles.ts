@@ -5,8 +5,10 @@ import type { NodeTextStyle } from './textLayout';
 import { buildCanvasFont } from '@/mind/core/text/font';
 import type { RichTextAlign } from '@/mind/core/richText';
 import { getMindPlatformDefaultFontFamily } from '@/mind/fontRegistry.js';
+import { getNodeSummaryNodeIds } from '@/mind/core/summaryMeta';
 import { getActiveMind } from './actions/useDocUtils';
 import {
+  getMindCanvasTheme,
   getMindColorSchemeStyleForRole,
   resolveMindDocumentColorSchemeKey,
   type MindColorSchemeLayerStyle,
@@ -291,9 +293,12 @@ function buildMindNodeBranchIndexMap(doc: any): Map<string, number | null> {
       while (stack.length) {
         const currentId = stack.pop();
         if (typeof currentId !== 'string' || !nodes[currentId]) continue;
+        if (branchIndexByNodeId.has(currentId)) continue;
         branchIndexByNodeId.set(currentId, index);
         const currentChildren = Array.isArray(nodes[currentId]?.children) ? nodes[currentId].children : [];
         stack.push(...currentChildren);
+        const summaryIds = getNodeSummaryNodeIds(nodes[currentId]);
+        if (summaryIds.length) stack.push(...summaryIds);
       }
     });
   }
@@ -341,12 +346,134 @@ function resolveBaseVisualStyle(
   );
 }
 
+function parseColorRgb(color: string | null | undefined): [number, number, number] | null {
+  if (typeof color !== 'string') return null;
+  const trimmed = color.trim();
+  const shortMatch = /^#([0-9a-f]{3})$/i.exec(trimmed);
+  if (shortMatch) {
+    const [r, g, b] = shortMatch[1].split('').map((ch) => parseInt(ch + ch, 16));
+    return [r, g, b];
+  }
+  const fullMatch = /^#([0-9a-f]{6})$/i.exec(trimmed);
+  if (fullMatch) {
+    const hex = fullMatch[1];
+    return [
+      parseInt(hex.slice(0, 2), 16),
+      parseInt(hex.slice(2, 4), 16),
+      parseInt(hex.slice(4, 6), 16),
+    ];
+  }
+  const rgbMatch = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(trimmed);
+  if (rgbMatch) {
+    const alpha = rgbMatch[4] != null ? Number(rgbMatch[4]) : 1;
+    if (!Number.isFinite(alpha) || alpha <= 0) return null;
+    const r = Math.max(0, Math.min(255, Math.round(Number(rgbMatch[1]))));
+    const g = Math.max(0, Math.min(255, Math.round(Number(rgbMatch[2]))));
+    const b = Math.max(0, Math.min(255, Math.round(Number(rgbMatch[3]))));
+    return [r, g, b];
+  }
+  return null;
+}
+
+function blendHexColors(baseHex: string, accentHex: string, accentRatio: number): string {
+  const base = parseColorRgb(baseHex);
+  const accent = parseColorRgb(accentHex);
+  if (!base || !accent) return accentHex || baseHex;
+  const t = Math.max(0, Math.min(1, accentRatio));
+  const r = Math.round(base[0] * (1 - t) + accent[0] * t);
+  const g = Math.round(base[1] * (1 - t) + accent[1] * t);
+  const b = Math.round(base[2] * (1 - t) + accent[2] * t);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
+function isLegacyDefaultSummaryShape(shapeStyle: MindNodeShapeStyle | null | undefined): boolean {
+  if (!shapeStyle) return false;
+  const fill = typeof shapeStyle.fill === 'string' ? shapeStyle.fill.trim().toUpperCase() : '';
+  const stroke = typeof shapeStyle.stroke === 'string' ? shapeStyle.stroke.trim().toUpperCase() : '';
+  return fill === '#F49D00' && stroke === '#111111';
+}
+
+function isLegacyDefaultSummaryText(
+  shapeStyle: MindNodeShapeStyle | null | undefined,
+  textStyle: MindNodeTextStyleOverrides | null | undefined
+): boolean {
+  if (!isLegacyDefaultSummaryShape(shapeStyle) || !textStyle) return false;
+  const color = typeof textStyle.color === 'string' ? textStyle.color.trim().toUpperCase() : '';
+  return color === '#111111';
+}
+
+export function resolveMindSummaryVisualColors(doc: any, summaryNodeId: string | null | undefined) {
+  const schemeKey = resolveMindDocumentColorSchemeKey(doc);
+  const canvasTheme = getMindCanvasTheme(doc);
+  const branchIndex = getMindNodeBranchIndex(doc, summaryNodeId);
+  const branchSecondary =
+    branchIndex != null
+      ? getMindColorSchemeStyleForRole(schemeKey, 'secondary', { branchIndex })
+      : null;
+  const rawAccent =
+    branchSecondary?.stroke && parseColorRgb(branchSecondary.stroke)
+      ? branchSecondary.stroke
+      : branchSecondary?.fill && parseColorRgb(branchSecondary.fill)
+        ? branchSecondary.fill
+        : canvasTheme.summaryBracketColor;
+
+  if (canvasTheme.isDark) {
+    return {
+      bracketColor: blendHexColors('#94a3b8', rawAccent, 0.58),
+      fill: blendHexColors('#1e293b', rawAccent, 0.16),
+      stroke: blendHexColors('#334155', rawAccent, 0.72),
+      textColor: '#f1f5f9',
+      strokeWidthPx: 1.5,
+    };
+  }
+  const surfaceBase = parseColorRgb(canvasTheme.canvasBg) ? canvasTheme.canvasBg : '#ffffff';
+  return {
+    bracketColor: blendHexColors('#64748b', rawAccent, 0.72),
+    fill: blendHexColors(surfaceBase, rawAccent, 0.08),
+    stroke: blendHexColors(surfaceBase, rawAccent, 0.68),
+    textColor: blendHexColors('#1e293b', rawAccent, 0.18),
+    strokeWidthPx: 1.5,
+  };
+}
+
 export function getMindNodeDefaultVisualStyle(doc: any, nodeId: string | null | undefined): MindNodeDefaultVisualStyle {
   const role = getMindNodeRole(doc, nodeId);
   const renderStylePreset = resolveMindDocumentRenderStylePreset(doc);
   const branchIndex = getMindNodeBranchIndex(doc, nodeId);
   const baseStyle = resolveBaseVisualStyle(role, renderStylePreset, doc, branchIndex);
-  const shapeStyle = getNodeStyleOverrides(doc, nodeId)?.shape ?? null;
+  const activeMind = getActiveMind(doc);
+  const node = nodeId ? activeMind?.nodes?.[nodeId] ?? null : null;
+  const isSummaryNode = node?.nodeKind === 'summary';
+  const rawShapeStyle = getNodeStyleOverrides(doc, nodeId)?.shape ?? null;
+  const useSummaryDefault = isSummaryNode && (!rawShapeStyle || isLegacyDefaultSummaryShape(rawShapeStyle));
+
+  if (useSummaryDefault) {
+    const summaryColors = resolveMindSummaryVisualColors(doc, nodeId);
+    const fillPreset: MindNodeFillPreset = 'solid';
+    const borderPreset: MindNodeBorderPreset = 'clean';
+    return {
+      ...baseStyle,
+      hasBorder: true,
+      fill: summaryColors.fill,
+      stroke: summaryColors.stroke,
+      fillPreset,
+      borderPreset,
+      strokeWidthPx: summaryColors.strokeWidthPx,
+      textColor: summaryColors.textColor,
+      fontWeight: 600,
+      roughNodeOptions: ROUGH_FILL_OPTIONS_BY_PRESET[fillPreset],
+      cacheKey: [
+        baseStyle.cacheKey,
+        'summaryDefault',
+        `fill:${summaryColors.fill}`,
+        `stroke:${summaryColors.stroke}`,
+        `text:${summaryColors.textColor}`,
+        `strokeWidth:${summaryColors.strokeWidthPx}`,
+      ].join('|'),
+    };
+  }
+
+  const shapeStyle = rawShapeStyle;
   const fillPreset = shapeStyle?.fillPreset ?? baseStyle.fillPreset;
   const borderPreset = shapeStyle?.borderPreset ?? baseStyle.borderPreset;
   const fill = shapeStyle?.fill ?? baseStyle.fill;
@@ -358,6 +485,7 @@ export function getMindNodeDefaultVisualStyle(doc: any, nodeId: string | null | 
     stroke,
     fillPreset,
     borderPreset,
+    ...(Number.isFinite(shapeStyle?.strokeWidthPx) ? { strokeWidthPx: Number(shapeStyle?.strokeWidthPx) } : {}),
     roughNodeOptions: ROUGH_FILL_OPTIONS_BY_PRESET[fillPreset],
     cacheKey: [
       baseStyle.cacheKey,
@@ -372,10 +500,16 @@ export function getMindNodeDefaultVisualStyle(doc: any, nodeId: string | null | 
 
 export function buildDefaultNodeTextStyle(doc: any, nodeId: string | null | undefined): NodeTextStyle {
   const style = getMindNodeDefaultVisualStyle(doc, nodeId);
-  const textStyle = getNodeStyleOverrides(doc, nodeId)?.text ?? null;
+  const overrides = getNodeStyleOverrides(doc, nodeId);
+  const textStyle = overrides?.text ?? null;
+  const activeMind = getActiveMind(doc);
+  const isSummaryNode = !!(nodeId && activeMind?.nodes?.[nodeId]?.nodeKind === 'summary');
+  const ignoreLegacySummaryText = isSummaryNode && isLegacyDefaultSummaryText(overrides?.shape, textStyle);
   const fontFamily = textStyle?.fontFamily ?? DEFAULT_FONT_FAMILY;
   const fontSizePx = textStyle?.fontSizePx ?? style.fontSizePx;
-  const fontWeight = textStyle?.fontWeight ?? style.fontWeight;
+  const fontWeight = ignoreLegacySummaryText
+    ? style.fontWeight
+    : (textStyle?.fontWeight ?? style.fontWeight);
   const fontStyle = textStyle?.fontStyle ?? style.fontStyle;
   const lineHeightPx = Math.max(DEFAULT_LINE_HEIGHT, Math.ceil(fontSizePx * 1.3));
   return {
@@ -384,7 +518,7 @@ export function buildDefaultNodeTextStyle(doc: any, nodeId: string | null | unde
     fontWeight,
     fontStyle,
     lineHeightPx,
-    color: textStyle?.color ?? style.textColor,
+    color: ignoreLegacySummaryText ? style.textColor : (textStyle?.color ?? style.textColor),
     textAlign: textStyle?.textAlign ?? style.textAlign,
     letterSpacingPx: 0,
     canvasFontString: buildCanvasFont({

@@ -110,6 +110,14 @@
             </transition>
           </li>
 
+          <li
+            class="save-actions-item"
+            :class="{ 'is-disabled': !canSave }"
+            @click="handleAction('healthCheck')"
+          >
+            <span class="save-actions-label">文档体检与清理</span>
+          </li>
+
           <div class="save-actions-divider" />
 
           <li class="save-actions-item" @click="handleAction('quickNew')">
@@ -200,6 +208,7 @@ const emit = defineEmits<{
   (event: 'exportPng'): void;
   (event: 'exportSvg'): void;
   (event: 'exportPdf'): void;
+  (event: 'healthCheck'): void;
   (event: 'openRecent', filePath: string): void;
   (event: 'menuOpen'): void;
 }>();
@@ -265,8 +274,10 @@ function handleAction(
     | 'exportPng'
     | 'exportSvg'
     | 'exportPdf'
+    | 'healthCheck'
 ) {
   if ((action === 'save' && !props.canSave) || (action === 'saveAs' && !props.canSaveAs)) return;
+  if (action === 'healthCheck' && !props.canSave) return;
   if (action === 'openFolder' && !props.canOpenFolder) return;
   if (action === 'exportXmind' && !props.canExportXmind) return;
   if (action === 'exportMarkdown' && !props.canExportMarkdown) return;
@@ -287,6 +298,7 @@ function handleAction(
     case 'exportPng': emit('exportPng'); break;
     case 'exportSvg': emit('exportSvg'); break;
     case 'exportPdf': emit('exportPdf'); break;
+    case 'healthCheck': emit('healthCheck'); break;
   }
 }
 

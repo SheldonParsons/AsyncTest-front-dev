@@ -39,10 +39,13 @@
       </div>
     </div>
 
-    <div ref="listRef" class="mind-outliner__list" role="tree" aria-label="思维导图大纲">
-      <div class="mind-outliner__sheet">
+    <div ref="listRef" class="mind-outliner__list" role="tree" aria-label="思维导图大纲" @scroll.passive="onListScroll">
+      <div
+        class="mind-outliner__sheet"
+        :style="isVirtualized ? { paddingTop: `${virtualTopSpacerPx + 14}px`, paddingBottom: `${virtualBottomSpacerPx + 24}px` } : undefined"
+      >
         <div
-          v-for="(row, rowIndex) in rows"
+          v-for="row in renderedRows"
           :key="row.nodeId"
           class="mind-outliner__row"
           :class="{
@@ -101,7 +104,7 @@
             @focus="onInputFocus(row)"
             @input="onInputChange(row.nodeId, $event)"
             @blur="commitInputIfDirty(row.nodeId, row.text)"
-            @keydown="onInputKeyDown($event, row, rowIndex)"
+            @keydown="onInputKeyDown($event, row, row.rowIndex)"
           />
 
           <span v-if="row.labels.length" class="mind-outliner__labels">
@@ -220,6 +223,7 @@ import { resolveNodeLabelColor } from '../nodeLabels';
 import { getMindNodeDefaultVisualStyle } from '../nodeStyles';
 
 export type OutlinerRow = {
+  rowIndex: number;
   nodeId: string;
   parentId: string | null;
   indexInParent: number;
@@ -269,15 +273,35 @@ const emit = defineEmits<{
 const isMac = computed(() => (window as any)?.electronAPI?.platform === 'darwin');
 const switchShortcutHint = computed(() => (isMac.value ? '⇧⌘O' : 'Ctrl+Shift+O'));
 
+const listRef = ref<HTMLDivElement | null>(null);
+const listScrollTop = ref(0);
+const listViewportHeight = ref(720);
+const VIRTUALIZE_THRESHOLD = 200;
+const ESTIMATED_ROW_HEIGHT_PX = 40;
+const VIRTUAL_OVERSCAN_ROWS = 24;
+
 const inputRefMap = new Map<string, HTMLTextAreaElement>();
+const resizedTextByEl = new WeakMap<HTMLTextAreaElement, string>();
 const draftTextById = reactive<Record<string, string>>({});
 const draggedNodeId = ref<string | null>(null);
 const dragOverState = ref<{ nodeId: string; position: 'before' | 'inside' | 'after' } | null>(null);
 
+function onListScroll() {
+  if (!listRef.value) return;
+  listScrollTop.value = listRef.value.scrollTop;
+  if (listRef.value.clientHeight > 0) {
+    listViewportHeight.value = listRef.value.clientHeight;
+  }
+}
+
 function setInputRef(nodeId: string, el: HTMLTextAreaElement | null) {
   if (el) {
     inputRefMap.set(nodeId, el);
-    autoResizeTextarea(el);
+    const currentValue = el.value;
+    if (resizedTextByEl.get(el) !== currentValue) {
+      resizedTextByEl.set(el, currentValue);
+      autoResizeTextarea(el);
+    }
   } else {
     inputRefMap.delete(nodeId);
   }
@@ -297,16 +321,28 @@ function getLabelPillStyle(label: string) {
   };
 }
 
-function countDescendants(nodes: Record<string, any>, nodeId: string, seen = new Set<string>()): number {
-  const node = nodes[nodeId];
-  if (!node || !Array.isArray(node.children)) return 0;
-  let total = 0;
-  for (const cid of node.children) {
-    if (!nodes[cid] || seen.has(cid)) continue;
-    seen.add(cid);
-    total += 1 + countDescendants(nodes, cid, seen);
+function buildDescendantCountMap(nodes: Record<string, any>, roots: any[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  const visiting = new Set<string>();
+  const dfs = (nodeId: string): number => {
+    const cached = counts.get(nodeId);
+    if (cached !== undefined) return cached;
+    if (!nodeId || visiting.has(nodeId) || !nodes[nodeId]) return 0;
+    visiting.add(nodeId);
+    const children: string[] = Array.isArray(nodes[nodeId].children) ? nodes[nodeId].children : [];
+    let total = 0;
+    for (const cid of children) {
+      if (!nodes[cid] || visiting.has(cid)) continue;
+      total += 1 + dfs(cid);
+    }
+    visiting.delete(nodeId);
+    counts.set(nodeId, total);
+    return total;
+  };
+  for (const r of roots) {
+    if (r?.rootId) dfs(r.rootId);
   }
-  return total;
+  return counts;
 }
 
 const rows = computed<OutlinerRow[]>(() => {
@@ -314,6 +350,7 @@ const rows = computed<OutlinerRow[]>(() => {
   const activeMind = getActiveMind(props.doc);
   const nodes = activeMind?.nodes ?? {};
   const roots = Array.isArray(activeMind?.roots) ? activeMind.roots : [];
+  const descendantMap = buildDescendantCountMap(nodes, roots);
   const result: OutlinerRow[] = [];
   const visited = new Set<string>();
 
@@ -325,6 +362,7 @@ const rows = computed<OutlinerRow[]>(() => {
     const visual = getMindNodeDefaultVisualStyle(props.doc, nodeId);
     const note = getNodeNote(node);
     result.push({
+      rowIndex: result.length,
       nodeId,
       parentId,
       indexInParent,
@@ -332,7 +370,7 @@ const rows = computed<OutlinerRow[]>(() => {
       text: getNodePlainText(node),
       hasChildren: children.length > 0,
       collapsed: !!node.collapsed,
-      descendantCount: children.length > 0 ? countDescendants(nodes, nodeId) : 0,
+      descendantCount: descendantMap.get(nodeId) ?? 0,
       markers: resolveNodeMarkers(node).map((m: any) => ({ key: m.key, label: m.label, src: m.src })),
       labels: getNodeLabels(node),
       hasNote: hasNodeNote(node),
@@ -352,6 +390,28 @@ const rows = computed<OutlinerRow[]>(() => {
   return result;
 });
 
+const isVirtualized = computed(() => rows.value.length > VIRTUALIZE_THRESHOLD);
+const virtualRange = computed(() => {
+  const total = rows.value.length;
+  if (!isVirtualized.value) {
+    return { start: 0, end: total };
+  }
+  const visibleCount = Math.max(20, Math.ceil(listViewportHeight.value / ESTIMATED_ROW_HEIGHT_PX));
+  const firstVisible = Math.floor(Math.max(0, listScrollTop.value) / ESTIMATED_ROW_HEIGHT_PX);
+  const start = Math.max(0, firstVisible - VIRTUAL_OVERSCAN_ROWS);
+  const end = Math.min(total, firstVisible + visibleCount + VIRTUAL_OVERSCAN_ROWS);
+  return { start, end };
+});
+const renderedRows = computed(() => {
+  if (!isVirtualized.value) return rows.value;
+  const { start, end } = virtualRange.value;
+  return rows.value.slice(start, end);
+});
+const virtualTopSpacerPx = computed(() => (isVirtualized.value ? virtualRange.value.start * ESTIMATED_ROW_HEIGHT_PX : 0));
+const virtualBottomSpacerPx = computed(() =>
+  isVirtualized.value ? Math.max(0, (rows.value.length - virtualRange.value.end) * ESTIMATED_ROW_HEIGHT_PX) : 0
+);
+
 watch(
   rows,
   (nextRows) => {
@@ -359,30 +419,55 @@ watch(
     for (const key of Object.keys(draftTextById)) {
       if (!activeIds.has(key)) delete draftTextById[key];
     }
+    const dirtyResizeEls: HTMLTextAreaElement[] = [];
     for (const row of nextRows) {
       const el = inputRefMap.get(row.nodeId);
       if (document.activeElement !== el) {
         draftTextById[row.nodeId] = row.text;
       }
+      if (el && resizedTextByEl.get(el) !== row.text) {
+        resizedTextByEl.set(el, row.text);
+        dirtyResizeEls.push(el);
+      }
     }
-    void nextTick(() => {
-      for (const el of inputRefMap.values()) autoResizeTextarea(el);
-    });
+    if (dirtyResizeEls.length) {
+      void nextTick(() => {
+        for (const el of dirtyResizeEls) autoResizeTextarea(el);
+      });
+    }
   },
   { immediate: true }
 );
+
+async function scrollAndFocusRowIndex(index: number) {
+  const target = rows.value[index];
+  if (!target) return;
+  if (isVirtualized.value && listRef.value) {
+    const { start, end } = virtualRange.value;
+    if (index < start || index >= end) {
+      const targetScroll = Math.max(0, index * ESTIMATED_ROW_HEIGHT_PX - listViewportHeight.value / 3);
+      listRef.value.scrollTop = targetScroll;
+      listScrollTop.value = targetScroll;
+      await nextTick();
+    }
+  }
+  const el = inputRefMap.get(target.nodeId);
+  if (el) {
+    el.focus();
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+    el.scrollIntoView({ block: 'nearest' });
+  }
+}
 
 watch(
   () => props.focusNodeToken,
   async (token) => {
     if (!token?.nodeId) return;
     await nextTick();
-    const el = inputRefMap.get(token.nodeId);
-    if (el) {
-      el.focus();
-      const len = el.value.length;
-      el.setSelectionRange(len, len);
-      el.scrollIntoView({ block: 'nearest' });
+    const idx = rows.value.findIndex((r) => r.nodeId === token.nodeId);
+    if (idx >= 0) {
+      await scrollAndFocusRowIndex(idx);
     }
   }
 );
@@ -397,6 +482,7 @@ function onInputFocus(row: OutlinerRow) {
 function onInputChange(nodeId: string, event: Event) {
   const el = event.target as HTMLTextAreaElement;
   draftTextById[nodeId] = el.value;
+  resizedTextByEl.set(el, el.value);
   autoResizeTextarea(el);
 }
 
@@ -408,15 +494,7 @@ function commitInputIfDirty(nodeId: string, originalText: string) {
 }
 
 function focusRowByIndex(index: number) {
-  const target = rows.value[index];
-  if (!target) return;
-  const el = inputRefMap.get(target.nodeId);
-  if (el) {
-    el.focus();
-    const len = el.value.length;
-    el.setSelectionRange(len, len);
-    el.scrollIntoView({ block: 'nearest' });
-  }
+  void scrollAndFocusRowIndex(index);
 }
 
 function handleAddChildClick(nodeId: string) {

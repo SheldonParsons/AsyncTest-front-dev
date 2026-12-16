@@ -1,6 +1,6 @@
 <template>
-    <div class="mind-container">
-        <MindHeader>
+    <div class="mind-container" :class="{ 'is-zen-mode': isZenMode }">
+        <MindHeader v-show="!isZenMode">
             <div class="mind-header-user-section">
                 <div class="mind-header-action-item">
                     <AccountMenu :logged-in="isLoggedIn" @profile="handleAvatarClick" @login="handleAvatarClick">
@@ -37,6 +37,7 @@
                         @exportXmind="onExportXmindClick" @exportMarkdown="onExportMarkdownClick"
                         @exportJson="onExportJsonClick" @exportPng="onExportPngClick"
                         @exportSvg="onExportSvgClick" @exportPdf="onExportPdfClick"
+                        @healthCheck="onDocumentHealthCheckClick"
                         @openRecent="onOpenRecentClick" @menuOpen="loadRecentPaths" />
                     <span v-if="saveState.isSaving" class="mind-header-saving-indicator">保存中...</span>
                 </div>
@@ -94,7 +95,7 @@
                 </div>
             </div>
         </MindHeader>
-        <MindDocumentTabs :documents="documentTabs" :active-doc-id="activeDocumentId"
+        <MindDocumentTabs v-show="!isZenMode" :documents="documentTabs" :active-doc-id="activeDocumentId"
             :can-reopen-closed="canReopenClosedTab"
             @activate="activateDocument" @close="closeDocumentTab" @new="onQuickNewClick"
             @toggle-pin="togglePinDocumentTab" @save="saveDocumentTab" @save-as="saveAsDocumentTab"
@@ -121,6 +122,21 @@
                 @scaleChange="(value) => onScaleChange(session.docId, value)"
                 @viewModeChange="(value) => onViewModeChange(session.docId, value)">
             </MindMain>
+            <div v-if="isZenMode" class="mind-zen-drag-strip" aria-hidden="true"></div>
+            <transition name="mind-zen-pill-fade">
+                <button
+                    v-if="isZenMode"
+                    type="button"
+                    class="mind-zen-exit-pill"
+                    :title="`退出专注评审模式 (${zenShortcutHint})`"
+                    aria-label="退出专注评审模式"
+                    @click="toggleZenMode"
+                >
+                    <Minimize2 :size="13" :stroke-width="2" aria-hidden="true" />
+                    <span>退出专注</span>
+                    <kbd>{{ zenShortcutHint }}</kbd>
+                </button>
+            </transition>
             <div v-if="activeExternalChangeNotice || visibleRecoveryDrafts.length" class="mind-floating-notices">
                 <div v-if="activeExternalChangeNotice" class="mind-status-banner mind-status-banner--warning" role="status">
                     <div class="mind-status-banner-main">
@@ -213,7 +229,7 @@
                 <button type="button" @click="onOpenLocalClick">打开文件</button>
             </div>
         </div>
-        <MindFooter v-if="activeSession" class="mind-footer-container" :total-nodes="nodeCountState.totalNodes"
+        <MindFooter v-if="activeSession" v-show="!isZenMode" class="mind-footer-container" :total-nodes="nodeCountState.totalNodes"
             :selected-nodes="nodeCountState.selectedNodes" :boards="mindBoards" :active-board-id="activeBoardId"
             :max-boards="MAX_MIND_BOARDS"
             :has-local-file-binding="!!filePath" :scale="currentScale" :show-minimap="showMinimap"
@@ -222,6 +238,7 @@
             @duplicate-board="onDuplicateBoard" @delete-board="onDeleteBoard"
             @zoom-to="onZoomTo" @fit-to-canvas="onFitToCanvas" @center-on-root="onCenterOnRoot"
             @expand-to-level="onExpandToLevel" @toggle-minimap="toggleMinimap"
+            @toggle-zen-mode="toggleZenMode"
             @toggle-shortcuts="onToggleShortcuts" @set-view-mode="onSetViewMode"></MindFooter>
         <div v-else class="mind-empty-footer"></div>
         <UserProfileDialog ref="userProfileDialogRef" />
@@ -260,8 +277,8 @@ import { MAX_MIND_BOARDS, ensureMultiMindDoc, getActiveMind, getActiveMindId, li
 import { getNodePlainText } from '@/mind/core/nodeContent'
 import { ApiCheckProjectFileExists } from '@/api/project/index'
 import { ensureAmindFileName, getRemoteBinding, type MindRemoteBinding } from '@/mind/vue_views/remoteBinding'
-import { History, RefreshCw, RotateCcw, SquareDashed, TriangleAlert, X } from '@/components/icons/lucide'
-import { onMounted, onBeforeUnmount, ref, computed, nextTick, watch } from 'vue';
+import { History, Minimize2, RefreshCw, RotateCcw, SquareDashed, TriangleAlert, X } from '@/components/icons/lucide'
+import { onMounted, onBeforeUnmount, ref, computed, nextTick, watch, markRaw } from 'vue';
 import { useRoute } from 'vue-router';
 import { useStore } from '@/store'
 import { ApiCheckPermissionStatus, ClearServerCookie } from '@/api/layout/cookies'
@@ -284,6 +301,7 @@ type MindMainExpose = {
     exportPng?: () => Promise<boolean>;
     exportSvg?: () => Promise<boolean>;
     exportPdf?: () => Promise<boolean>;
+    runDocumentHealthCheck?: () => Promise<boolean>;
     copyBranchAsImage?: (nodeId: string) => Promise<boolean>;
     switchMindBoard: (boardId: string) => Promise<boolean>;
     renameMindBoard: (boardId: string, title: string) => Promise<boolean>;
@@ -299,6 +317,7 @@ type MindMainExpose = {
     triggerHeaderSummaryAction: () => boolean;
     triggerHeaderBoundaryAction?: () => boolean;
     zoomTo: (scale: number) => void;
+    adjustCameraOffsetForChromeDelta?: (deltaX: number, deltaY: number) => void;
     fitToCanvas?: () => void;
     centerOnRoot?: () => void;
     expandToLevel?: (level: number | 'all') => boolean;
@@ -396,7 +415,10 @@ const filePath = computed<string | null>({
 const doc = computed<any>({
     get: () => activeSession.value?.doc ?? null,
     set: (value) => {
-        if (activeSession.value) activeSession.value.doc = value;
+        if (activeSession.value) {
+            activeSession.value.doc = value && typeof value === 'object' ? markRaw(value) : value;
+            bumpDocMetaVersion();
+        }
     },
 });
 const showSearchPanel = computed<boolean>({
@@ -455,8 +477,48 @@ const nodeCountState = computed(() => activeSession.value?.nodeCountState ?? {
 });
 const hasSelectedNodes = computed(() => nodeCountState.value.selectedNodes > 0);
 const isMac = computed(() => window.electronAPI?.platform === 'darwin');
-const mindBoards = computed(() => listMindBoards(doc.value));
-const activeBoardId = computed(() => getActiveMindId(doc.value));
+const zenShortcutHint = computed(() => (isMac.value ? '⇧⌘\\' : 'Ctrl+Shift+\\'));
+const isZenMode = ref(false);
+let savedPanelsBeforeZen: { docId: string; showSearchPanel: boolean; showFormatPanel: boolean } | null = null;
+
+function toggleZenMode() {
+    if (!activeSession.value) return;
+    const entering = !isZenMode.value;
+    const topChromeHeightPx = 85; // 55px MindHeader + 30px MindDocumentTabs
+    const stageMarginXPx = 10;
+    if (entering) {
+        savedPanelsBeforeZen = {
+            docId: activeSession.value.docId,
+            showSearchPanel: activeSession.value.showSearchPanel,
+            showFormatPanel: activeSession.value.showFormatPanel,
+        };
+        activeSession.value.showSearchPanel = false;
+        activeSession.value.showFormatPanel = false;
+        isZenMode.value = true;
+        mindMainRef.value?.adjustCameraOffsetForChromeDelta?.(stageMarginXPx, topChromeHeightPx);
+    } else {
+        isZenMode.value = false;
+        if (savedPanelsBeforeZen && savedPanelsBeforeZen.docId === activeSession.value.docId) {
+            activeSession.value.showSearchPanel = savedPanelsBeforeZen.showSearchPanel;
+            activeSession.value.showFormatPanel = savedPanelsBeforeZen.showFormatPanel;
+        }
+        savedPanelsBeforeZen = null;
+        mindMainRef.value?.adjustCameraOffsetForChromeDelta?.(-stageMarginXPx, -topChromeHeightPx);
+    }
+}
+
+const docMetaVersion = ref(0);
+function bumpDocMetaVersion() {
+    docMetaVersion.value += 1;
+}
+const mindBoards = computed(() => {
+    docMetaVersion.value;
+    return listMindBoards(doc.value);
+});
+const activeBoardId = computed(() => {
+    docMetaVersion.value;
+    return getActiveMindId(doc.value);
+});
 const currentScale = computed(() => activeSession.value?.currentScale ?? 1);
 
 const documentTabs = computed(() => {
@@ -487,7 +549,10 @@ function onScaleChange(targetDocId: string, scale: number) {
 function onZoomTo(scale: number) {
     mindMainRef.value?.zoomTo(scale);
 }
-const currentRemoteBinding = computed(() => getRemoteBinding(doc.value));
+const currentRemoteBinding = computed(() => {
+    docMetaVersion.value;
+    return getRemoteBinding(doc.value);
+});
 const preferredBindingProjectId = computed(() =>
     `${currentRemoteBinding.value?.projectId ?? invalidRemoteBinding.value?.projectId ?? ""}`.trim()
 );
@@ -506,6 +571,7 @@ function getCurrentMainRootTitle() {
 }
 
 const remoteBindingDefaultFileName = computed(() => {
+    docMetaVersion.value;
     const localFileBaseName = getLocalFileBaseName(filePath.value);
     return ensureAmindFileName(localFileBaseName || getCurrentMainRootTitle() || '思维导图');
 });
@@ -527,7 +593,7 @@ function createDocumentSession(payload: any): MindDocumentSession | null {
     return {
         docId: nextDocId,
         filePath: nextFilePath,
-        doc: payload.doc,
+        doc: markRaw(payload.doc),
         recovered: isRecovered,
         showSearchPanel: false,
         showFormatPanel: false,
@@ -564,7 +630,15 @@ function applyWorkspaceSnapshot(snapshot: any) {
             continue;
         }
         const created = createDocumentSession(payload);
-        if (created) nextSessions.push(created);
+        if (created) {
+            nextSessions.push(created);
+        } else if (!payload?.doc && window.electronAPI?.amind?.docGet) {
+            void window.electronAPI.amind.docGet({ docId: incomingDocId }).then((fetched: any) => {
+                if (!fetched?.doc || openDocuments.value.some((s) => s.docId === incomingDocId)) return;
+                const hydrated = createDocumentSession(fetched);
+                if (hydrated) openDocuments.value = [...openDocuments.value, hydrated];
+            }).catch(() => {});
+        }
     }
     openDocuments.value = nextSessions;
     const nextActiveDocId = typeof snapshot?.activeDocId === 'string' ? snapshot.activeDocId : null;
@@ -707,6 +781,15 @@ function handleWorkspaceKeyDown(event: KeyboardEvent) {
     if (event.isComposing) return;
     const isMod = isMac.value ? event.metaKey : event.ctrlKey;
     const lowerKey = event.key.toLowerCase();
+
+    // ⇧⌘\ / Ctrl+Shift+\: Toggle Zen review mode
+    if (isMod && event.shiftKey && !event.altKey && (event.code === 'Backslash' || event.key === '\\' || event.key === '|')) {
+        if (!activeSession.value) return;
+        event.preventDefault();
+        event.stopPropagation();
+        toggleZenMode();
+        return;
+    }
 
     // ⇧⌘T / Ctrl+Shift+T: Reopen recently closed tab
     if (isMod && event.shiftKey && !event.altKey && lowerKey === 't') {
@@ -928,7 +1011,8 @@ onMounted(async () => {
             const targetSession = openDocuments.value.find((session) => session.docId === payload?.docId);
             if (!targetSession || !payload?.doc) return;
             ensureMultiMindDoc(payload.doc);
-            targetSession.doc = payload.doc;
+            targetSession.doc = markRaw(payload.doc);
+            bumpDocMetaVersion();
             if (Object.prototype.hasOwnProperty.call(payload, 'filePath')) {
                 targetSession.filePath = payload.filePath ?? null;
             }
@@ -1118,10 +1202,11 @@ function changeFilePath(targetDocId: string, value: any) {
 function handleDocReloaded(targetDocId: string, payload: { doc: any; filePath: string | null }) {
     const session = openDocuments.value.find((item) => item.docId === targetDocId);
     if (session) {
-        session.doc = payload.doc;
+        session.doc = payload.doc && typeof payload.doc === 'object' ? markRaw(payload.doc) : payload.doc;
         session.filePath = payload.filePath ?? session.filePath;
         session.recovered = false;
     }
+    bumpDocMetaVersion();
     clearExternalChangeNotice(targetDocId);
 }
 
@@ -1134,6 +1219,7 @@ function updateSaveState(targetDocId: string, value: { isDirty: boolean; isSavin
             clearExternalChangeNotice(targetDocId);
         }
     }
+    bumpDocMetaVersion();
 }
 
 function updateNodeCountState(targetDocId: string, value: { totalNodes: number; selectedNodes: number; canCreateSummary?: boolean; canCreateRelation?: boolean; canCreateBoundary?: boolean }) {
@@ -1425,24 +1511,29 @@ async function onOpenLocalClick() {
     }
 }
 
-function onSwitchBoard(boardId: string) {
-    void mindMainRef.value?.switchMindBoard(boardId);
+async function onSwitchBoard(boardId: string) {
+    await mindMainRef.value?.switchMindBoard(boardId);
+    bumpDocMetaVersion();
 }
 
-function onRenameBoard(payload: { boardId: string; title: string }) {
-    void mindMainRef.value?.renameMindBoard(payload.boardId, payload.title);
+async function onRenameBoard(payload: { boardId: string; title: string }) {
+    await mindMainRef.value?.renameMindBoard(payload.boardId, payload.title);
+    bumpDocMetaVersion();
 }
 
-function onAddBoard() {
-    void mindMainRef.value?.addMindBoard?.();
+async function onAddBoard() {
+    await mindMainRef.value?.addMindBoard?.();
+    bumpDocMetaVersion();
 }
 
-function onDuplicateBoard(boardId: string) {
-    void mindMainRef.value?.duplicateMindBoard?.(boardId);
+async function onDuplicateBoard(boardId: string) {
+    await mindMainRef.value?.duplicateMindBoard?.(boardId);
+    bumpDocMetaVersion();
 }
 
-function onDeleteBoard(boardId: string) {
-    void mindMainRef.value?.deleteMindBoard?.(boardId);
+async function onDeleteBoard(boardId: string) {
+    await mindMainRef.value?.deleteMindBoard?.(boardId);
+    bumpDocMetaVersion();
 }
 
 function onFitToCanvas() {
@@ -1455,6 +1546,10 @@ function onCenterOnRoot() {
 
 function onExpandToLevel(level: number | 'all') {
     mindMainRef.value?.expandToLevel?.(level);
+}
+
+function onDocumentHealthCheckClick() {
+    void mindMainRef.value?.runDocumentHealthCheck?.();
 }
 
 function toggleMinimap() {
@@ -1722,6 +1817,84 @@ function onSetViewMode(mode: 'canvas' | 'outliner') {
         min-width: 0;
         margin-left: 10px;
         margin-right: 10px;
+    }
+
+    .mind-container.is-zen-mode {
+        border-radius: 0;
+
+        .mind-document-stage {
+            margin-left: 0;
+            margin-right: 0;
+        }
+
+        :deep(.main-container) {
+            border-radius: 0;
+        }
+    }
+
+    .mind-zen-drag-strip {
+        position: absolute;
+        top: 0;
+        left: 92px;
+        right: 148px;
+        height: 28px;
+        z-index: 35;
+        -webkit-app-region: drag;
+        pointer-events: none;
+    }
+
+    .mind-zen-exit-pill {
+        position: absolute;
+        top: 12px;
+        right: 16px;
+        z-index: 44;
+        height: 30px;
+        padding: 0 11px;
+        border-radius: 999px;
+        border: 1px solid rgba(15, 23, 42, 0.12);
+        background: rgba(255, 255, 255, 0.78);
+        color: #334155;
+        font-size: 12px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        opacity: 0.56;
+        backdrop-filter: blur(12px) saturate(1.1);
+        -webkit-backdrop-filter: blur(12px) saturate(1.1);
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+        -webkit-app-region: no-drag;
+        transition: opacity 0.18s ease, background-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+
+        kbd {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 10.5px;
+            font-weight: 600;
+            padding: 1px 5px;
+            border-radius: 5px;
+            background: rgba(15, 23, 42, 0.07);
+            color: #475569;
+        }
+
+        &:hover {
+            opacity: 1;
+            background: rgba(255, 255, 255, 0.96);
+            color: #0f172a;
+            transform: translateY(-0.5px);
+            box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
+        }
+    }
+
+    .mind-zen-pill-fade-enter-active,
+    .mind-zen-pill-fade-leave-active {
+        transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+
+    .mind-zen-pill-fade-enter-from,
+    .mind-zen-pill-fade-leave-to {
+        opacity: 0;
+        transform: translateY(-6px);
     }
 
     .mind-document-surface {

@@ -293,6 +293,18 @@ export function removeNodeLabel(node: MindNodeLike | null | undefined, label: st
   );
 }
 
+/**
+ * 只读读取节点富文本结构（不深拷贝），保留原对象引用以命中布局缓存 WeakMap。
+ * 任何需要就地修改富文本的调用方必须使用 getNodeRichText()。
+ */
+export function peekNodeRichText(node: MindNodeLike | null | undefined): RichTextDocument {
+  if (!node) return richTextFromPlain('');
+  if (node.richText && Array.isArray(node.richText.blocks) && node.richText.blocks.length > 0) {
+    return node.richText;
+  }
+  return getNodeRichText(node);
+}
+
 export function getNodeRichText(node: MindNodeLike | null | undefined): RichTextDocument {
   if (!node) return richTextFromPlain('');
   if (node.richText) return normalizeRichText(cloneRichText(node.richText));
@@ -307,7 +319,14 @@ export function getNodeRichText(node: MindNodeLike | null | undefined): RichText
 }
 
 export function getNodePlainText(node: MindNodeLike | null | undefined) {
-  return richTextToPlain(getNodeRichText(node));
+  if (!node) return '';
+  if (node.richText && Array.isArray(node.richText.blocks) && node.richText.blocks.length > 0) {
+    return richTextToPlain(node.richText);
+  }
+  if (node.text && typeof node.text === 'object' && typeof node.text.plain === 'string' && !node.textLexical) {
+    return node.text.plain;
+  }
+  return richTextToPlain(peekNodeRichText(node));
 }
 
 export function setNodeRichText(node: MindNodeLike | null | undefined, richText: RichTextDocument) {

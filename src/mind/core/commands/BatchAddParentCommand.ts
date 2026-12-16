@@ -37,6 +37,8 @@ export type BatchAddParentCommandOptions = {
     trustExistingNodeMeasureCache?: boolean;
     useLayoutChangedNodeIds?: boolean;
   };
+  applyDoState?: (nodes: MindNodes) => void;
+  applyUndoState?: (nodes: MindNodes) => void;
 };
 
 export function createBatchAddParentCommand(context: BatchAddParentCommandContext, options: BatchAddParentCommandOptions): Command {
@@ -53,6 +55,7 @@ export function createBatchAddParentCommand(context: BatchAddParentCommandContex
       nodes[group.newParentId].children = [...group.childIds];
       parent.children = [...group.afterChildren];
     });
+    options.applyDoState?.(nodes);
   }
 
   function applyRemove(nodes: MindNodes) {
@@ -61,6 +64,7 @@ export function createBatchAddParentCommand(context: BatchAddParentCommandContex
       if (parent) parent.children = [...group.beforeChildren];
       delete nodes[group.newParentId];
     });
+    options.applyUndoState?.(nodes);
   }
 
   return {

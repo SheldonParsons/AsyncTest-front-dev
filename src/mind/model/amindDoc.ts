@@ -84,6 +84,8 @@ export type AmindManifest = {
     updatedAt?: string | null;
     renderStylePreset?: 'clean' | 'rough';
     colorSchemeKey?: string;
+    edgeStyle?: 'polyline' | 'bezier' | 'tapered';
+    canvasPattern?: 'none' | 'dots' | 'grid';
     [key: string]: unknown;
 };
 
