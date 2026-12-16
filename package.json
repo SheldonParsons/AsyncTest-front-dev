@@ -3,7 +3,7 @@
   "description": "AsyncTest Platform",
   "author": "Sheldon <leesheldonparsons@gmail.com>",
   "private": true,
-  "version": "3.8.0",
+  "version": "3.8.1",
   "type": "module",
   "packageManager": "yarn@1.22.22",
   "engines": {
@@ -27,7 +27,7 @@
       }
     ],
     "releaseInfo": {
-      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 优化：全面精简客户端安装包与本地磁盘占用，进一步提升后续增量更新速度与命中率。\\n#### 优化：Windows 端自动更新升级为静默覆盖并自动重启，大幅缩短更新安装等待时间。\\n#### 修复：修复 Windows 端更新重装与多窗口退出时偶发卡顿、跨盘符覆盖异常及崩溃问题。\",\"publishDate\":\"2026-12-12\"}"
+      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 思维导图\\n\\n#### 优化：全面优化千级大导图编辑重排、大纲虚拟滚动、草稿加载与切 Tab 性能，显著降低长会话内存占用。\\n#### 新增：新增暖纸、北欧雾蓝、抹茶工坊、刊物墨韵 4 套浅色主题，支持点阵/细网格画布底纹与评审专注模式（⇧⌘\\\\）。\\n#### 新增：顶部文件菜单新增「文档体检与清理」，可安全检测并清理历史残留孤儿节点。\\n#### 优化：优化根节点密级徽标与概要花括号/概要节点视觉呈现，自动适配当前主题与分支色系。\\n#### 修复：修复历史残留游离节点导致导出 XMind 报错的问题，并从源头封堵删节点与大纲拖拽的孤儿节点泄漏。\",\"publishDate\":\"2026-12-16\"}"
     },
     "publish": [
       {
