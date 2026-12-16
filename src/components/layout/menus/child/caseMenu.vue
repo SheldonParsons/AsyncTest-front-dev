@@ -6,7 +6,7 @@
       </div>
     </el-affix>
     <div ref="header" class="project-summary g-unselect" @click="enter_project_summary" id="api-project-summery">
-      <img style="width: 30px; height: 30px" src="@/assets/logo/bird-main-no-bg-1.png" alt="" />
+      <img style="width: 30px; height: 30px" src="@/assets/logo/bird-main-no-bg-1.webp" alt="" />
       <span style="margin-left: 10px">用例概览</span>
     </div>
     <div class="tree-div no-scroll" id="api-tree-div" ref="container" style="overflow: scroll;">

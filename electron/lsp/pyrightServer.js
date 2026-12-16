@@ -8,12 +8,18 @@
  */
 
 import { app, ipcMain } from 'electron';
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import JSZip from 'jszip';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const PYRIGHT_READY_MARKER = '.ready';
 
 let serverProcess = null;
 let pendingRequests = new Map(); // id → { resolve, reject, timer }
@@ -23,10 +29,96 @@ let contentLength = -1;
 let bodyBuf = Buffer.alloc(0);
 let senderWebContents = null;
 let initialized = false;
+let ensureRuntimePromise = null;
 
-function getPyrightLaunchConfig() {
+async function extractPyrightBundle(zipPath, targetDir) {
+  const readyMarkerPath = path.join(targetDir, PYRIGHT_READY_MARKER);
+  const entryPath = path.join(targetDir, 'langserver.index.js');
+  if (fs.existsSync(readyMarkerPath) && fs.existsSync(entryPath)) {
+    return entryPath;
+  }
+
+  const parentDir = path.dirname(targetDir);
+  await fsp.mkdir(parentDir, { recursive: true });
+
+  const tmpDir = `${targetDir}.tmp-${process.pid}-${Date.now()}`;
+  await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  await fsp.mkdir(tmpDir, { recursive: true });
+
+  try {
+    const zipBuffer = await fsp.readFile(zipPath);
+    const zip = await JSZip.loadAsync(zipBuffer);
+    const entries = Object.values(zip.files);
+
+    for (const entry of entries) {
+      const normalized = path.posix.normalize(entry.name);
+      if (!normalized || normalized.startsWith('..') || path.posix.isAbsolute(normalized)) {
+        continue;
+      }
+      const outPath = path.join(tmpDir, ...normalized.split('/'));
+      if (entry.dir) {
+        await fsp.mkdir(outPath, { recursive: true });
+        continue;
+      }
+      await fsp.mkdir(path.dirname(outPath), { recursive: true });
+      const data = await entry.async('nodebuffer');
+      await fsp.writeFile(outPath, data);
+    }
+
+    await fsp.writeFile(path.join(tmpDir, PYRIGHT_READY_MARKER), 'ok\n', 'utf8');
+
+    // 如果历史残余目录不完整，先清理再原子切换
+    await fsp.rm(targetDir, { recursive: true, force: true }).catch(() => {});
+    try {
+      await fsp.rename(tmpDir, targetDir);
+    } catch (renameErr) {
+      // 并发解压场景兜底：若目标目录此时已由另一路径就绪则直接复用
+      if (fs.existsSync(readyMarkerPath) && fs.existsSync(entryPath)) {
+        await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+        return entryPath;
+      }
+      throw renameErr;
+    }
+
+    // 异步清理旧版本的 pyright 缓存目录，避免长期堆积
+    void fsp.readdir(parentDir, { withFileTypes: true }).then((items) => {
+      const keepName = path.basename(targetDir);
+      return Promise.all(
+        items
+          .filter((item) => item.isDirectory() && item.name !== keepName && !item.name.startsWith(`${keepName}.tmp-`))
+          .map((item) => fsp.rm(path.join(parentDir, item.name), { recursive: true, force: true }).catch(() => {}))
+      );
+    }).catch(() => {});
+
+    return entryPath;
+  } catch (err) {
+    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+async function resolvePackagedPyrightEntry() {
+  const zipPath = path.join(process.resourcesPath, 'pyright-runtime.zip');
+  if (fs.existsSync(zipPath)) {
+    if (!ensureRuntimePromise) {
+      ensureRuntimePromise = (async () => {
+        const hash = crypto.createHash('sha256').update(await fsp.readFile(zipPath)).digest('hex').slice(0, 16);
+        const runtimeDir = path.join(app.getPath('userData'), 'pyright-runtime', hash);
+        return await extractPyrightBundle(zipPath, runtimeDir);
+      })().finally(() => {
+        ensureRuntimePromise = null;
+      });
+    }
+    return await ensureRuntimePromise;
+  }
+
+  // 兼容旧版未打包成 zip 的目录结构
+  return path.join(process.resourcesPath, 'pyright', 'langserver.index.js');
+}
+
+async function getPyrightLaunchConfig() {
   if (app.isPackaged) {
-    const entryPath = path.join(process.resourcesPath, 'pyright', 'langserver.index.js');
+    const entryPath = await resolvePackagedPyrightEntry();
     return {
       command: process.execPath,
       args: [entryPath, '--stdio'],
@@ -151,10 +243,18 @@ async function startServer(webContents) {
 
   senderWebContents = webContents;
 
-  const launch = getPyrightLaunchConfig();
+  let launch;
+  try {
+    launch = await getPyrightLaunchConfig();
+  } catch (err) {
+    console.error('[pyright] prepare runtime failed:', err);
+    return { status: 'error', message: err?.message || String(err) };
+  }
+
   serverProcess = spawn(launch.command, launch.args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: launch.env,
+    windowsHide: true,
   });
 
   serverProcess.stdout.on('data', handleServerData);
@@ -226,21 +326,61 @@ async function startServer(webContents) {
 
 /**
  * 停止 pyright 服务
+ * @param {{ immediate?: boolean }} [options]
  */
-function stopServer() {
-  if (serverProcess) {
-    try {
-      sendNotification('shutdown', null);
-      sendNotification('exit', null);
-    } catch (e) {}
-    setTimeout(() => {
-      if (serverProcess) {
-        serverProcess.kill();
-        serverProcess = null;
-      }
-    }, 1000);
-  }
+function stopServer(options = {}) {
+  const proc = serverProcess;
+  serverProcess = null;
   initialized = false;
+
+  if (!proc) return;
+
+  const pid = proc.pid;
+  if (options.immediate) {
+    try { proc.stdin?.destroy(); } catch {}
+    try { proc.stdout?.destroy(); } catch {}
+    try { proc.stderr?.destroy(); } catch {}
+    if (process.platform === 'win32' && pid) {
+      try { proc.kill(); } catch {}
+      try {
+        spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore',
+          timeout: 3000,
+        });
+      } catch {}
+    } else {
+      try { proc.kill('SIGKILL'); } catch {}
+    }
+    return;
+  }
+
+  try {
+    if (proc.stdin?.writable) {
+      const writeMsg = (message) => {
+        const json = JSON.stringify(message);
+        proc.stdin.write(`Content-Length: ${Buffer.byteLength(json, 'utf-8')}\r\n\r\n${json}`, 'utf-8');
+      };
+      writeMsg({ jsonrpc: '2.0', method: 'shutdown', params: null });
+      writeMsg({ jsonrpc: '2.0', method: 'exit', params: null });
+    }
+  } catch {}
+
+  const killTimer = setTimeout(() => {
+    try {
+      if (process.platform === 'win32' && pid) {
+        try { proc.kill(); } catch {}
+        spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore',
+          timeout: 3000,
+        });
+      } else {
+        proc.kill('SIGKILL');
+      }
+    } catch {}
+  }, 1000);
+  killTimer.unref?.();
 }
 
 /**
@@ -357,8 +497,8 @@ export function initLspMain() {
 }
 
 /**
- * 清理（app 退出时调用）
+ * 清理（app 退出/更新重装前调用：立即同步终止，防止孤儿 AsyncTest.exe 锁住安装目录）
  */
 export function cleanupLsp() {
-  stopServer();
+  stopServer({ immediate: true });
 }

@@ -10,7 +10,7 @@
  */
 
 import { ipcMain, dialog, app } from 'electron';
-import { spawn, execFile } from 'child_process';
+import { spawn, spawnSync, execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -98,8 +98,9 @@ function versionMismatchWarning(localVersion) {
 
 /**
  * 彻底终止当前运行的进程：断开 pipe、kill、销毁流
+ * @param {{ immediate?: boolean }} [options]
  */
-function forceKillRunning() {
+function forceKillRunning(options = {}) {
   if (!runningProcess) return;
   const proc = runningProcess;
   const pid = proc.pid;
@@ -115,7 +116,21 @@ function forceKillRunning() {
   try { proc.stdout.destroy(); } catch (e) {}
   try { proc.stderr.destroy(); } catch (e) {}
 
-  // 2. 杀进程
+  // 2. 按平台杀进程（Windows 使用 taskkill /T /F 彻底结束进程树）
+  if (process.platform === 'win32' && pid) {
+    try { proc.kill(); } catch {}
+    try {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+        timeout: 3000,
+      });
+    } catch (e) {
+      console.warn('[pythonRunner] taskkill failed:', e.message);
+    }
+    return;
+  }
+
   try {
     proc.kill('SIGKILL');
     console.log('[pythonRunner] proc.kill(SIGKILL) done');
@@ -133,8 +148,10 @@ function forceKillRunning() {
     }
   }
 
+  if (options.immediate) return;
+
   // 3. 500ms 后检测进程是否真的死了
-  setTimeout(() => {
+  const verifyTimer = setTimeout(() => {
     try {
       process.kill(pid, 0); // signal 0 = 检测存活
       console.error('[pythonRunner] ⚠ pid', pid, 'STILL ALIVE after SIGKILL!');
@@ -144,6 +161,7 @@ function forceKillRunning() {
       console.log('[pythonRunner] ✓ pid', pid, 'confirmed dead');
     }
   }, 500);
+  verifyTimer.unref?.();
 }
 
 /**
@@ -327,5 +345,5 @@ export function initPythonRunnerMain() {
  * 清理（app 退出时调用）
  */
 export function cleanupPythonRunner() {
-  forceKillRunning();
+  forceKillRunning({ immediate: true });
 }

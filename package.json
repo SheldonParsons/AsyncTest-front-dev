@@ -3,7 +3,7 @@
   "description": "AsyncTest Platform",
   "author": "Sheldon <leesheldonparsons@gmail.com>",
   "private": true,
-  "version": "3.7.4",
+  "version": "3.8.0",
   "type": "module",
   "packageManager": "yarn@1.22.22",
   "engines": {
@@ -22,18 +22,12 @@
         "to": "update-config.json"
       },
       {
-        "from": "node_modules/pyright",
-        "to": "pyright",
-        "filter": [
-          "langserver.index.js",
-          "LICENSE.txt",
-          "dist/**/*",
-          "!dist/**/*.map"
-        ]
+        "from": "build/generated/pyright-runtime.zip",
+        "to": "pyright-runtime.zip"
       }
     ],
     "releaseInfo": {
-      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 新增：Vibe 知识库支持文档只读保护锁，防止 AI 工具误修改或误删核心规范文档。\\n#### 新增：Vibe 知识库支持 Markdown 文档内嵌图片展示与按需查看。\\n#### 优化：提升知识库文档写入防重与检索体验稳定性。\",\"publishDate\":\"2026-12-09\"}"
+      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 优化：全面精简客户端安装包与本地磁盘占用，进一步提升后续增量更新速度与命中率。\\n#### 优化：Windows 端自动更新升级为静默覆盖并自动重启，大幅缩短更新安装等待时间。\\n#### 修复：修复 Windows 端更新重装与多窗口退出时偶发卡顿、跨盘符覆盖异常及崩溃问题。\",\"publishDate\":\"2026-12-12\"}"
     },
     "publish": [
       {
@@ -43,6 +37,10 @@
     ],
     "win": {
       "icon": "build/icon.ico",
+      "electronLanguages": [
+        "en-US",
+        "zh-CN"
+      ],
       "target": [
         {
           "target": "nsis",
@@ -67,27 +65,42 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "createDesktopShortcut": true,
-      "shortcutName": "AsyncTest"
+      "shortcutName": "AsyncTest",
+      "include": "build/installer.nsh"
     },
     "asar": true,
     "files": [
       "dist/**/*",
+      "!dist/**/*.gz",
       "electron/**/*",
-      "testbay/**/*",
-      "!testbay/tests",
-      "!testbay/tests/**/*",
+      "testbay/main/**/*",
       "THIRD_PARTY_NOTICES.md",
       "src/mind/fontRegistry.js",
       "src/mind/markerRegistry.js",
       "package.json",
       "src-rust/index.cjs",
-      "src-rust/*.node"
+      "src-rust/*.node",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/**/*.d.ts",
+      "!**/node_modules/**/*.{md,markdown}",
+      "!node_modules/xlsx/dist/!(cpexcel.js)",
+      "!node_modules/xlsx/xlsx.mjs",
+      "!node_modules/xlsx/types/**/*",
+      "!node_modules/xlsx/*.png",
+      "!node_modules/xlsx/bin/**/*",
+      "!node_modules/codepage/**/*",
+      "!node_modules/wmf/**/*"
     ],
     "asarUnpack": [
       "**/*.node"
     ],
     "mac": {
       "icon": "build/icon.icns",
+      "electronLanguages": [
+        "en",
+        "zh_CN",
+        "Base"
+      ],
       "target": [
         "dmg",
         "zip"
@@ -109,6 +122,7 @@
       "notarize": true
     },
     "dmg": {
+      "format": "ULFO",
       "contents": [
         {
           "x": 130,
@@ -132,23 +146,21 @@
     "dev": "vite",
     "test:testbay": "node --test \"testbay/tests/**/*.test.js\"",
     "dev:electron": "vite --host 127.0.0.1 --port 3333 --strictPort",
+    "prepare:pyright": "node scripts/prepare-pyright-bundle.mjs",
     "build": "vite build",
-    "build:mac:prod": "cross-env APP_ENV=public VITE_IS_ELECTRON=true vite build --mode production && node -e \"require('fs').mkdirSync('electron',{recursive:true}); require('fs').writeFileSync('electron/update-config.json', JSON.stringify({base:'https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/'}, null, 2)); console.log('wrote electron/update-config.json');\" && cross-env APP_ENV=public VITE_UPDATE_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/ UPDATE_PUBLISH_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/mac/arm64/ electron-builder --mac --arm64 --config.mac.identity=null",
-    "build:mac:internal": "cross-env APP_ENV=internal VITE_IS_ELECTRON=true vite build --mode internal && cross-env APP_ENV=internal VITE_UPDATE_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/internal/ electron-builder --mac",
-    "build:win:prod": "cross-env APP_ENV=public VITE_IS_ELECTRON=true vite build --mode production && node -e \"require('fs').writeFileSync('electron/update-config.json', JSON.stringify({base:'https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/'}, null, 2))\" && cross-env APP_ENV=public VITE_UPDATE_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/ UPDATE_PUBLISH_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/win/x64/ electron-builder --win",
-    "build:win:internal": "cross-env APP_ENV=internal VITE_IS_ELECTRON=true vite build --mode internal && node -e \"require('fs').writeFileSync('electron/update-config.json', JSON.stringify({base:'https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/internal/'}, null, 2))\" && cross-env APP_ENV=internal VITE_UPDATE_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/internal/ UPDATE_PUBLISH_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/internal/win/x64/ electron-builder --win",
+    "build:mac:prod": "yarn prepare:pyright && cross-env APP_ENV=public VITE_IS_ELECTRON=true vite build --mode production && node -e \"require('fs').mkdirSync('electron',{recursive:true}); require('fs').writeFileSync('electron/update-config.json', JSON.stringify({base:'https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/'}, null, 2)); console.log('wrote electron/update-config.json');\" && cross-env APP_ENV=public VITE_UPDATE_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/ UPDATE_PUBLISH_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/mac/arm64/ electron-builder --mac --arm64 --config.mac.identity=null",
+    "build:mac:internal": "yarn prepare:pyright && cross-env APP_ENV=internal VITE_IS_ELECTRON=true vite build --mode internal && cross-env APP_ENV=internal VITE_UPDATE_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/internal/ electron-builder --mac",
+    "build:win:prod": "yarn prepare:pyright && cross-env APP_ENV=public VITE_IS_ELECTRON=true vite build --mode production && node -e \"require('fs').writeFileSync('electron/update-config.json', JSON.stringify({base:'https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/'}, null, 2))\" && cross-env APP_ENV=public VITE_UPDATE_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/ UPDATE_PUBLISH_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/public/win/x64/ electron-builder --win",
+    "build:win:internal": "yarn prepare:pyright && cross-env APP_ENV=internal VITE_IS_ELECTRON=true vite build --mode internal && node -e \"require('fs').writeFileSync('electron/update-config.json', JSON.stringify({base:'https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/internal/'}, null, 2))\" && cross-env APP_ENV=internal VITE_UPDATE_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/internal/ UPDATE_PUBLISH_URL=https://asynctest.oss-cn-shenzhen.aliyuncs.com/core/updates/internal/win/x64/ electron-builder --win",
     "electron:dev": "cross-env VITE_IS_ELECTRON=true concurrently -k \"yarn dev:electron\" \"wait-on http://localhost:3333 && electron .\"",
     "preview": "vite preview"
   },
   "dependencies": {
-    "@lucide/vue": "1.42.0",
     "cfb": "^1.2.2",
     "electron-log": "^5.4.3",
     "electron-updater": "^6.8.3",
     "iconv-lite": "^0.4.24",
     "jszip": "3.10.1",
-    "pdfjs-dist": "6.3.289",
-    "undici": "8.9.0",
     "xlsx": "0.18.5"
   },
   "devDependencies": {
@@ -162,6 +174,7 @@
     "@lexical/rich-text": "^0.41.0",
     "@lexical/selection": "^0.41.0",
     "@lexical/utils": "^0.41.0",
+    "@lucide/vue": "1.42.0",
     "@napi-rs/cli": "^3.5.1",
     "@prantlf/jsonlint": "^14.0.3",
     "@rollup/pluginutils": "^5.4.0",

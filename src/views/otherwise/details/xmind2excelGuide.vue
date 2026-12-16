@@ -56,7 +56,7 @@
 </template>
 
 <script setup lang="ts">
-import X2EImage from '@/assets/img/guide/X2EGuide.png'
+import X2EImage from '@/assets/img/guide/X2EGuide.webp'
 const srcList = [X2EImage]
 </script>
 

@@ -300,7 +300,7 @@ function closedUploadDialog() {
 <style lang="scss" scoped>
 .tool {
   cursor: pointer;
-  background-image: url('@/assets/img/projectStyle/l-bg-2.png');
+  background-image: url('@/assets/img/projectStyle/l-bg-2.webp');
   height: var(--dyToolsHeight);
   width: var(--dyToolsWidth);
   //   margin-left: 20px;

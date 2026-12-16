@@ -55,8 +55,8 @@
           <p class="card-description">知识库 · MCP 与原文工作区</p>
         </div>
 
-        <!-- 进入掌测舱 -->
-        <div class="dashboard-card testbay-card" @click="handleEnterTestBay">
+        <!-- 进入掌测舱（仅白名单登录账号可见，全渠道生效） -->
+        <div v-if="canViewTestBay" class="dashboard-card testbay-card" @click="handleEnterTestBay">
           <div class="card-logo">
             <img class="logo-default" :src="testbayLogo" alt="掌测舱" />
             <img class="logo-hover" :src="testbayLogoLight" alt="掌测舱" />
@@ -89,22 +89,41 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import asyncTest from '@/db'
 import GlobalStatus from '@/global'
 import DialogAnimation from '@/components/common/general/dialog.vue'
 import LoginComponent from './login.vue'
 import { ApiCheckPermission } from '@/api/layout/cookies'
+import { isSessionAuthorized, readLocalAuthToken, vibeAuthState } from '@/utils/authNavigation'
+import { useCurrentUserProfile } from '@/composables/useCurrentUserProfile'
 // 掌测舱入口图标随模块一起放进 testbay/ui/assets（不再占用 public/logo）
-import testbayLogo from '@testbay/ui/assets/testbay_full.png'
-import testbayLogoLight from '@testbay/ui/assets/testbay_full_light.png'
+import testbayLogo from '@testbay/ui/assets/testbay_full.webp'
+import testbayLogoLight from '@testbay/ui/assets/testbay_full_light.webp'
+
+const TESTBAY_ALLOWED_USERNAMES = new Set(['a80646', 'a80750'])
 
 const router = useRouter()
 const loginDialogRef = ref<any>(null)
 const electronAPI = (window as any).electronAPI
 const loginRedirectOnSuccess = ref(true)
 const postLoginAction = ref<'generator' | 'vibe' | null>(null)
+const { profile: currentUserProfile, fetchProfile } = useCurrentUserProfile()
+
+// 掌测舱入口仅对白名单登录账号开放（未登录与其他账号一律隐藏，全渠道生效）
+const canViewTestBay = computed(() => {
+  void vibeAuthState.status
+  if (!isSessionAuthorized()) return false
+  const username = (currentUserProfile.value?.username || '').trim().toLowerCase()
+  return TESTBAY_ALLOWED_USERNAMES.has(username)
+})
+
+onMounted(() => {
+  if (readLocalAuthToken() && !currentUserProfile.value) {
+    void fetchProfile()
+  }
+})
 
 const emit = defineEmits(['doubleCheckLoginStatus'])
 
@@ -196,8 +215,9 @@ async function openVibeWorkbench() {
   router.push({ name: 'vibeKbWorkspace' })
 }
 
-// 进入掌测舱（本地工具，不需要登录）
+// 进入掌测舱（仅白名单登录账号可进入）
 const handleEnterTestBay = async () => {
+  if (!canViewTestBay.value) return
   if (electronAPI?.wm?.open) {
     await electronAPI.wm.open({
       key: 'testbay-workbench',

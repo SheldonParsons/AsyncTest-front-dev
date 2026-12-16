@@ -45,11 +45,42 @@ function computeFeedUrl(base) {
 
 let checkInterval = null;
 let cachedUpdateInfo = null;
+let isCheckingUpdate = false;
+let isInstallingUpdate = false;
 
-export function initUpdater(mainWindow) {
+function parseReleaseNotesPayload(rawNotes) {
+  if (typeof rawNotes === "object" && rawNotes !== null) {
+    return rawNotes;
+  }
+  if (typeof rawNotes === "string") {
+    try {
+      return JSON.parse(rawNotes);
+    } catch {
+      log.warn("releaseNotes 解析 JSON 失败，当作纯文本处理");
+      return { notes: rawNotes, isForce: rawNotes.includes("[FORCE]") };
+    }
+  }
+  return {};
+}
+
+export function initUpdater(mainWindow, options = {}) {
+  const { prepareForUpdateInstall } = options;
   log.info("electron-log file =", log.transports.file.getFile().path);
   autoUpdater.logger = log;
   autoUpdater.autoDownload = false;
+
+  const safeSendToMainWindow = (channel, ...args) => {
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
+      return false;
+    }
+    try {
+      mainWindow.webContents.send(channel, ...args);
+      return true;
+    } catch (err) {
+      log.warn(`向主窗口发送 ${channel} 失败:`, err?.message ?? String(err));
+      return false;
+    }
+  };
 
   if (!app.isPackaged) {
     autoUpdater.forceDevUpdateConfig = true;
@@ -71,8 +102,12 @@ export function initUpdater(mainWindow) {
   }
 
   const checkUpdate = () => {
+    if (isCheckingUpdate || isInstallingUpdate) return;
+    isCheckingUpdate = true;
     autoUpdater.checkForUpdates().catch((err) => {
       log.error("例行检查失败:", err?.message ?? String(err));
+    }).finally(() => {
+      isCheckingUpdate = false;
     });
   };
 
@@ -84,19 +119,7 @@ export function initUpdater(mainWindow) {
   });
 
   autoUpdater.on("update-available", (info) => {
-    let parsedNotes = {};
-    const rawNotes = info.releaseNotes;
-
-    if (typeof rawNotes === "object" && rawNotes !== null) {
-      parsedNotes = rawNotes;
-    } else if (typeof rawNotes === "string") {
-      try {
-        parsedNotes = JSON.parse(rawNotes);
-      } catch (e) {
-        log.warn("releaseNotes 解析 JSON 失败，当作纯文本处理");
-        parsedNotes = { notes: rawNotes, isForce: rawNotes.includes("[FORCE]") };
-      }
-    }
+    const parsedNotes = parseReleaseNotesPayload(info.releaseNotes);
 
     cachedUpdateInfo = {
       version: info.version,
@@ -112,7 +135,7 @@ export function initUpdater(mainWindow) {
   const sendUpdateToRenderer = () => {
     if (cachedUpdateInfo && mainWindow && !mainWindow.isDestroyed()) {
       log.info("正在向窗口发送信号, 窗口标题:", mainWindow.getTitle());
-      mainWindow.webContents.send("update-available", cachedUpdateInfo);
+      safeSendToMainWindow("update-available", cachedUpdateInfo);
     } else {
       log.error("无法发送信号：mainWindow 丢失、销毁或缓存为空");
     }
@@ -130,22 +153,23 @@ export function initUpdater(mainWindow) {
 
   autoUpdater.on("update-not-available", (info) => {
     log.info("已经是最新版:", info.version);
-    mainWindow.webContents.send("update-not-available", info.version);
+    safeSendToMainWindow("update-not-available", info.version);
   });
 
   autoUpdater.on("error", (err) => {
     log.error("更新器报错:", err);
-    mainWindow.webContents.send("updater-error", err?.message ?? String(err));
+    safeSendToMainWindow("updater-error", err?.message ?? String(err));
   });
 
   autoUpdater.on("download-progress", (progressObj) => {
-    mainWindow.webContents.send("download-progress", Math.floor(progressObj.percent));
+    safeSendToMainWindow("download-progress", Math.floor(progressObj.percent));
   });
 
   autoUpdater.on("update-downloaded", (info) => {
     log.info("更新下载完成");
-    const isForce = (info.releaseNotes || "").includes?.("[FORCE]") || false;
-    mainWindow.webContents.send("update-downloaded", { isForce });
+    const parsedNotes = parseReleaseNotesPayload(info.releaseNotes);
+    const isForce = Boolean(parsedNotes.isForce || cachedUpdateInfo?.isForce);
+    safeSendToMainWindow("update-downloaded", { isForce });
   });
 
   ipcMain.on("check-for-update", () => {
@@ -154,13 +178,49 @@ export function initUpdater(mainWindow) {
 
   ipcMain.on("start-download", () => {
     log.info("用户点击：开始下载更新");
-    autoUpdater.downloadUpdate();
+    autoUpdater.downloadUpdate().catch((err) => {
+      log.error("下载更新失败:", err?.message ?? String(err));
+      safeSendToMainWindow("updater-error", err?.message ?? String(err));
+    });
   });
 
   ipcMain.on("install-now", () => {
+    if (isInstallingUpdate) return;
+    isInstallingUpdate = true;
     log.info("用户点击：立即重启安装");
-    app["__isQuittingForUpdate"] = true;
-    autoUpdater.quitAndInstall();
+
+    // 推迟到下一轮事件循环执行，脱离当前 IPC 回调栈（规避 Windows 无边框窗口销毁 0xc000041d）
+    setTimeout(async () => {
+      try {
+        if (typeof prepareForUpdateInstall === "function") {
+          const canProceed = await prepareForUpdateInstall();
+          if (canProceed === false) {
+            log.info("用户取消了未保存确认，中止本次重启安装");
+            isInstallingUpdate = false;
+            return;
+          }
+        }
+
+        app["__isQuittingForUpdate"] = true;
+        if (process.platform === "win32") {
+          // Windows 采用静默覆盖 + 自动拉起，体验对齐 macOS
+          autoUpdater.quitAndInstall(true, true);
+          // 兜底：若安装器已拉起但 Electron 退出被未知句柄拖住，2.5 秒后强制退出释放目录锁
+          const forceExitTimer = setTimeout(() => {
+            log.warn("Windows 更新退出超时，执行 app.exit(0) 释放安装目录锁");
+            app.exit(0);
+          }, 2500);
+          forceExitTimer.unref?.();
+        } else {
+          autoUpdater.quitAndInstall();
+        }
+      } catch (err) {
+        log.error("执行重启安装失败:", err);
+        isInstallingUpdate = false;
+        app["__isQuittingForUpdate"] = false;
+        safeSendToMainWindow("updater-error", err?.message ?? String(err));
+      }
+    }, 0);
   });
 }
 

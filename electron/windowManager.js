@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 
 /**
  * WindowManager:
@@ -322,6 +322,9 @@ export class WindowManager {
     this._managedCloseHandlers.set(key, requestManagedClose);
 
     win.on('close', (event) => {
+      // 更新重装或已批准退出阶段不再拦截窗口关闭，避免阻塞 app.quit() 被 NSIS 强杀
+      if (app['__isQuittingForUpdate'] === true) return;
+
       const finalBehavior =
         closeBehavior === 'platform'
           ? 'close'

@@ -140,9 +140,9 @@ import HoverSpanAnimation from '@/views/api/public_dialog/motion_dev_component/h
 import SwitchAnimation from '@/views/api/public_dialog/motion_dev_component/switch_animation.vue'
 import HlodAnimation from '@/views/api/public_dialog/motion_dev_component/hold_animation.vue'
 import { usePointerPosition } from "motion-plus-vue"
-import SettingImage from '@/views/api/public_dialog/motion_dev_component/image/setting.png'
-import LoginImage from '@/views/api/public_dialog/motion_dev_component/image/login.png'
-import RunningImage from '@/views/api/public_dialog/motion_dev_component/image/running.png'
+import SettingImage from '@/views/api/public_dialog/motion_dev_component/image/setting.webp'
+import LoginImage from '@/views/api/public_dialog/motion_dev_component/image/login.webp'
+import RunningImage from '@/views/api/public_dialog/motion_dev_component/image/running.webp'
 import ButtonAnimation from '@/views/api/public_dialog/motion_dev_component/button_animation.vue'
 import _ from "lodash";
 import { HttpClass } from "@/utils/http";

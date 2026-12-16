@@ -47,9 +47,9 @@ import {
 } from "motion-v"
 import { Cursor } from "motion-plus-vue"
 import { usePointerPosition } from "motion-plus-vue"
-import SettingImage from '@/views/api/public_dialog/motion_dev_component/image/setting.png'
-import LoginImage from '@/views/api/public_dialog/motion_dev_component/image/login.png'
-import RunningImage from '@/views/api/public_dialog/motion_dev_component/image/running.png'
+import SettingImage from '@/views/api/public_dialog/motion_dev_component/image/setting.webp'
+import LoginImage from '@/views/api/public_dialog/motion_dev_component/image/login.webp'
+import RunningImage from '@/views/api/public_dialog/motion_dev_component/image/running.webp'
 
 const position = usePointerPosition()
 
