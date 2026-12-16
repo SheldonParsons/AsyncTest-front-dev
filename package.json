@@ -3,7 +3,7 @@
   "description": "AsyncTest Platform",
   "author": "Sheldon <leesheldonparsons@gmail.com>",
   "private": true,
-  "version": "3.8.1",
+  "version": "3.8.2",
   "type": "module",
   "packageManager": "yarn@1.22.22",
   "engines": {
@@ -27,7 +27,7 @@
       }
     ],
     "releaseInfo": {
-      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 思维导图\\n\\n#### 优化：全面优化千级大导图编辑重排、大纲虚拟滚动、草稿加载与切 Tab 性能，显著降低长会话内存占用。\\n#### 新增：新增暖纸、北欧雾蓝、抹茶工坊、刊物墨韵 4 套浅色主题，支持点阵/细网格画布底纹与评审专注模式（⇧⌘\\\\）。\\n#### 新增：顶部文件菜单新增「文档体检与清理」，可安全检测并清理历史残留孤儿节点。\\n#### 优化：优化根节点密级徽标与概要花括号/概要节点视觉呈现，自动适配当前主题与分支色系。\\n#### 修复：修复历史残留游离节点导致导出 XMind 报错的问题，并从源头封堵删节点与大纲拖拽的孤儿节点泄漏。\",\"publishDate\":\"2026-12-16\"}"
+      "releaseNotes": "{\"isForce\":false,\"notes\":\"## AsyncTest 桌面端\\n\\n#### 修复：修复 macOS 与 Windows 自动更新在阿里云 OSS 上因多段 Range 请求失败而回退全量下载的问题，升级至本版本后，后续版本将真正启用几 MB 级别的快速增量更新。\",\"publishDate\":\"2026-12-16\"}"
     },
     "publish": [
       {
