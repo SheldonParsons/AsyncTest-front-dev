@@ -207,6 +207,7 @@ function controlWindow(action: 'minimize' | 'maximizeToggle' | 'close') {
 }
 
 .vb-hdr-left {
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -252,11 +253,13 @@ function controlWindow(action: 'minimize' | 'maximizeToggle' | 'close') {
 }
 
 .vb-hdr-project {
+  flex: 0 1 210px;
   width: 210px;
-  min-width: 160px;
+  min-width: 130px;
 }
 
 .vb-hdr-nav {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -307,6 +310,7 @@ function controlWindow(action: 'minimize' | 'maximizeToggle' | 'close') {
 }
 
 .vb-hdr-right {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -399,6 +403,21 @@ function controlWindow(action: 'minimize' | 'maximizeToggle' | 'close') {
   &.is-close:hover {
     background: #e81123;
     color: #ffffff;
+  }
+}
+@media (max-width: 1120px) {
+  .vb-win-header {
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .vb-brand-ver {
+    display: none;
+  }
+
+  .vb-nav-pill {
+    padding: 0 9px;
+    font-size: 12px;
   }
 }
 </style>

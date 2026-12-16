@@ -1801,6 +1801,8 @@ defineExpose({
   display: flex;
   flex-direction: column;
   background: #f5f5f7;
+  container-type: inline-size;
+  container-name: vb-doc-main;
 }
 
 .vb-welcome {
@@ -1866,13 +1868,19 @@ defineExpose({
 }
 
 .vb-crumb-group {
+  flex: 1 1 140px;
   display: flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
+
+  .vb-icon-btn {
+    flex-shrink: 0;
+  }
 }
 
 .vb-crumb {
+  min-width: 0;
   font-size: 13px;
   font-weight: 600;
   color: #1d1d1f;
@@ -1889,6 +1897,7 @@ defineExpose({
   background: #f5f5f7;
   color: rgba(0, 0, 0, 0.65);
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .vb-hl-pill {
@@ -1899,9 +1908,11 @@ defineExpose({
   background: rgba(16, 185, 129, 0.14);
   color: #059669;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .vb-mode-tabs {
+  flex-shrink: 0;
   display: inline-flex;
   padding: 3px;
   border-radius: 980px;
@@ -1909,6 +1920,7 @@ defineExpose({
   gap: 2px;
 
   button {
+    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -1920,6 +1932,7 @@ defineExpose({
     color: rgba(0, 0, 0, 0.58);
     font-size: 12px;
     font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
 
     &.active {
@@ -1932,9 +1945,14 @@ defineExpose({
 }
 
 .vb-doc-actions {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 2px;
+
+  .vb-icon-btn {
+    flex-shrink: 0;
+  }
 }
 
 .vb-snap-banner {
@@ -2128,6 +2146,7 @@ defineExpose({
 }
 
 .vb-lock-pill {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2139,6 +2158,7 @@ defineExpose({
   color: rgba(0, 0, 0, 0.72);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.15s ease;
 
@@ -2459,6 +2479,66 @@ defineExpose({
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
   transition: transform 0.16s ease;
   transform-origin: center center;
+}
+
+@container vb-doc-main (max-width: 880px) {
+  .vb-doc-toolbar {
+    gap: 8px;
+    padding: 7px 12px;
+  }
+
+  .vb-mode-tabs button {
+    padding: 0 9px;
+  }
+
+  .vb-lock-pill {
+    padding: 0 8px;
+
+    span {
+      display: none;
+    }
+  }
+}
+
+@container vb-doc-main (max-width: 820px) {
+  .vb-preview-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .vb-outline {
+    display: none;
+  }
+
+  .vb-article-scroll {
+    padding: 18px 16px 48px;
+  }
+
+  .vb-article-card {
+    padding: 22px 24px 36px;
+  }
+}
+
+@container vb-doc-main (max-width: 720px) {
+  .vb-doc-toolbar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .vb-crumb-group {
+    flex: 1 1 100%;
+  }
+
+  .vb-doc-actions {
+    margin-left: auto;
+  }
+
+  .vb-lock-pill {
+    padding: 0 9px;
+
+    span {
+      display: inline;
+    }
+  }
 }
 
 .vb-spin {
