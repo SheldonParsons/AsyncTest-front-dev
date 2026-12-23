@@ -192,7 +192,8 @@ export class ReportService extends EventEmitter {
     const parent = parentKey ? { [parentKey]: args.parent?.[parentKey] || config[parentKey] } : {};
     const result = await this.queryAll(args.entity, parent, config, args.readPolicy);
     const items = result.items.filter(item => (!args.query || item.name.toLowerCase().includes(args.query.toLowerCase()) || item.id === args.query) && (!args.status || args.status === 'all' || item.status === args.status)).map(({ raw, ...item }) => item);
-    return ok({ ...paged(items, args, hash(result)), fetchedAt: result.fetchedAt, parent }, '已查询候选，当前选择未改变');
+    const version = hash({ items, identity: result.identity, query: args.query || '', status: args.status || '' });
+    return ok({ ...paged(items, args, version), fetchedAt: result.fetchedAt, parent }, '已查询候选，当前选择未改变');
   }
   async validateScope(config) {
     const token = await this.zentao.login(config, await this.store.password(config.passwordRef)); const labels = {};

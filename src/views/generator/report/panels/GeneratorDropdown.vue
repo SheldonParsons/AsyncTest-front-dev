@@ -1,8 +1,12 @@
 <template>
   <ComboboxRoot
+    ref="rootRef"
     :model-value="modelValue"
     :open="open"
     :disabled="disabled"
+    :ignore-filter="true"
+    :reset-search-term-on-blur="false"
+    :reset-search-term-on-select="false"
     open-on-click
     class="report-select-root"
     @update:model-value="selectOption"
@@ -10,16 +14,32 @@
   >
     <ComboboxAnchor
       class="report-select-anchor"
-      :class="{ 'is-disabled': disabled, 'has-value': !!modelValue }"
+      :class="{
+        'is-disabled': disabled,
+        'has-value': !!modelValue,
+        'is-open': open,
+      }"
     >
       <ComboboxInput
+        ref="inputRef"
         v-bind="$attrs"
         v-model="inputText"
         :display-value="displayValue"
-        :placeholder="placeholder"
+        :placeholder="inputPlaceholder"
         :disabled="disabled"
         class="report-select-input"
+        @input="onRawInput"
       />
+      <button
+        v-if="open && !disabled && inputText"
+        type="button"
+        class="report-select-clear"
+        aria-label="清空搜索"
+        @mousedown.prevent
+        @click.stop="clearSearch"
+      >
+        <X :size="14" />
+      </button>
       <span v-if="loading" class="report-select-spinner" aria-hidden="true" />
       <ComboboxTrigger
         class="report-select-trigger"
@@ -45,7 +65,7 @@
             {{ options.length ? "没有匹配项，换个关键词试试" : emptyText || "暂无可选项" }}
           </ComboboxEmpty>
           <ComboboxItem
-            v-for="option in loading || loadError ? [] : options"
+            v-for="option in loading || loadError ? [] : filteredOptions"
             :key="option.value"
             :value="option.value"
             :text-value="option.label"
@@ -63,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import {
   ComboboxRoot,
   ComboboxAnchor,
@@ -76,7 +96,8 @@ import {
   ComboboxItem,
   ComboboxItemIndicator,
 } from "reka-ui";
-import { Check, ChevronDown } from "@/components/icons/lucide";
+import { Check, ChevronDown, X } from "@/components/icons/lucide";
+import { filterReportSelectOptions } from "../selectSearch";
 import type { ReportSelectOption } from "../types";
 
 defineOptions({ inheritAttrs: false });
@@ -96,26 +117,60 @@ const emit = defineEmits<{
   change: [value: string];
   open: [];
 }>();
+const rootRef = ref<{ highlightFirstItem?: () => void } | null>(null);
+const inputRef = ref<{ $el?: HTMLInputElement } | null>(null);
 const open = ref(false);
 const inputText = ref("");
-const selectedLabel = computed(() => displayValue(props.modelValue));
+const searchQuery = ref("");
+let openedByInput = false;
 
-// 旧草稿先恢复 ID，禅道选项稍后返回。Reka 不会因 options 改变重算
-// 输入框文字，因此显式同步显示值；搜索过程中不覆盖用户正在输入的内容。
+const selectedLabel = computed(() => displayValue(props.modelValue));
+const inputPlaceholder = computed(() =>
+  open.value && selectedLabel.value ? selectedLabel.value : props.placeholder,
+);
+const filteredOptions = computed(() =>
+  filterReportSelectOptions(props.options, open.value ? searchQuery.value : ""),
+);
+
+// 旧草稿先恢复 ID，禅道选项稍后返回。关闭态同步显示已选文案；
+// 展开态仅在外部切换 modelValue 时重置搜索，避免覆盖用户正在输入的词。
 watch(
   [() => props.modelValue, selectedLabel],
   ([value], previous) => {
     if (!open.value || value !== previous?.[0]) {
+      searchQuery.value = "";
       inputText.value = selectedLabel.value;
     }
   },
   { immediate: true },
 );
+
+watch(inputText, (value) => {
+  if (open.value) searchQuery.value = value;
+});
+
+watch(
+  [filteredOptions, () => props.loading, () => props.loadError],
+  async () => {
+    if (!open.value || props.loading || props.loadError || !searchQuery.value.trim()) return;
+    await nextTick();
+    rootRef.value?.highlightFirstItem?.();
+  },
+);
+
 function displayValue(value: unknown) {
   return (
     props.options.find((option) => option.value === value)?.label ||
     (value ? "已保存的选择，等待加载" : "")
   );
+}
+function onRawInput() {
+  if (!open.value) openedByInput = true;
+}
+function clearSearch() {
+  inputText.value = "";
+  searchQuery.value = "";
+  inputRef.value?.$el?.focus?.();
 }
 function selectOption(value: unknown) {
   if (props.loading || props.loadError || typeof value !== "string" || value === props.modelValue) return;
@@ -124,8 +179,20 @@ function selectOption(value: unknown) {
 }
 function onOpen(value: boolean) {
   open.value = value;
-  if (value) emit("open");
-  else inputText.value = selectedLabel.value;
+  if (value) {
+    if (openedByInput) {
+      openedByInput = false;
+      searchQuery.value = inputText.value;
+    } else {
+      searchQuery.value = "";
+      inputText.value = "";
+    }
+    emit("open");
+  } else {
+    openedByInput = false;
+    searchQuery.value = "";
+    inputText.value = selectedLabel.value;
+  }
 }
 </script>
 
@@ -187,6 +254,30 @@ function onOpen(value: boolean) {
 }
 .report-select-input::placeholder {
   color: #adadad;
+}
+.report-select-anchor.is-open.has-value .report-select-input::placeholder {
+  color: #8a8a8a;
+}
+.report-select-clear {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 2px;
+  padding: 0;
+  color: #8a8a8a;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+  transition:
+    color 0.14s ease,
+    background 0.14s ease;
+}
+.report-select-clear:hover {
+  color: #171717;
+  background: #f4f4f4;
 }
 .report-select-spinner {
   flex-shrink: 0;

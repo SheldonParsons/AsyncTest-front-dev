@@ -160,7 +160,7 @@ export function useReportServiceProjection(state: ReportDraftState) {
       if (disposed || scopeRequests[entity] !== request) return;
       const account = state.form.zentaoUsername;
       const items: ReportSelectOption[] = []; let cursor: string | undefined;
-      do { const result = await call('report_query_scope', { workspaceId: context.workspaceId, entity, parent, readPolicy: 'online', limit: 100, ...(cursor ? { cursor } : {}) }); items.push(...result.data.items.map((item: any) => ({ value: item.id, label: item.name }))); cursor = result.data.nextCursor || undefined; } while (cursor);
+      do { const result = await call('report_query_scope', { workspaceId: context.workspaceId, entity, parent, readPolicy: cursor ? 'cached' : 'online', limit: 100, ...(cursor ? { cursor } : {}) }); items.push(...result.data.items.map((item: any) => ({ value: item.id, label: item.name }))); cursor = result.data.nextCursor || undefined; } while (cursor);
       const parentKey = ({ projects: 'productId', executions: 'projectId', testTasks: 'productId', builds: 'executionId' } as Record<string, string>)[entity];
       if (disposed || scopeRequests[entity] !== request || account !== state.form.zentaoUsername || parentKey && (parent as any)[parentKey] !== (state.form as any)[parentKey]) return;
       state.zentaoOptions[entity] = items; state.linkageStatus = { type: 'success', message: `已加载 ${items.length} 个候选` };
